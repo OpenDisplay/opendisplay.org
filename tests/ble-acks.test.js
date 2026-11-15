@@ -129,3 +129,19 @@ test('M2: a 0x0085 NACK [FF][85][err][mode] with a non-zero mode ends the upload
   b._clearDirectWriteAckTimer = () => {};
   b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x70, 0x08, 0x05), 'ff700805');
 });
+
+test('L3: a config write answered [FF][41][FE] (oversize) is a failure, not "authentication required"', async () => {
+  const run = bytes => new Promise(resolve => {
+    const b = ble();
+    b.configWriteState.ackResolve = () => resolve({ ok: true });
+    b.configWriteState.ackReject = e => resolve({ ok: false, e });
+    b.handleConfigWriteNotification(Uint8Array.from(bytes));
+  });
+  const over = await run([0xff, 0x41, 0xfe]);
+  assert.equal(over.ok, false);
+  assert.doesNotMatch(over.e.message, /Authentication/);
+  assert.match(over.e.message, /too long/);
+  const auth = await run([0x00, 0x42, 0xfe]);
+  assert.match(auth.e.message, /Authentication required/);
+  assert.equal((await run([0x00, 0x41, 0x00, 0x00])).ok, true);
+});

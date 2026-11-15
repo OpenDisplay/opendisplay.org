@@ -2629,8 +2629,10 @@ class OpenDisplayBLE {
     this._clearConfigWriteTimer();
     this._resetConfigWriteAckWaiter();
 
-    // Authentication required (0x00 0x41 0xFE / 0x00 0x42 0xFE) — 3-byte reply.
-    if (bytes.length >= 3 && bytes[2] === 0xFE) {
+    // Authentication required (0x00 0x41 0xFE / 0x00 0x42 0xFE) — 3-byte reply. [FF][41|42][FE]
+    // is the oversize refusal instead (Firmware_Unified shared/core/od_dispatch.c:149-176) and
+    // goes to the failure branch below.
+    if (responseType === 0x00 && bytes.length >= 3 && bytes[2] === 0xFE) {
       this.log('Config write requires authentication (0xFE)', 'error');
       if (reject) reject(new Error('Authentication required (0xFE)'));
       return true;
@@ -2640,7 +2642,8 @@ class OpenDisplayBLE {
     if (responseType === 0xFF) {
       // 3.0 NACK bytes: 0x01 busy drawing (retry), 0x10 secrets need a claim, 0x11 other key.
       const code = bytes.length >= 3 ? bytes[2] : null;
-      const why = { 0x01: ' (display busy drawing; retry)', 0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)' }[code] || '';
+      const why = { 0x01: ' (display busy drawing; retry)', 0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
+        0xFE: ' (frame too long for the display)' }[code] || '';
       this.log('Config write failed on device' + why, 'error');
       const err = new Error('Config write failed' + why);
       err.nackFrame = Uint8Array.from(bytes);
