@@ -119,7 +119,8 @@ test('M2: a 0x0085 NACK [FF][85][err][mode] with a non-zero mode ends the upload
     let done = null;
     b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
     b._clearDirectWriteAckTimer = () => {};
-    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x08, mode), 'ff8508'), true, 'mode ' + mode);
+    // 0x06 TEMP_RANGE: no readable reason of its own (L4 covers 0x08), so the message names the opcode.
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x06, mode), 'ff8506'), true, 'mode ' + mode);
     assert.equal(done && done.ok, false, 'mode ' + mode);
     assert.match(String(done.err && done.err.message), /0x85/);
   }
@@ -144,4 +145,33 @@ test('L3: a config write answered [FF][41][FE] (oversize) is a failure, not "aut
   const auth = await run([0x00, 0x42, 0xfe]);
   assert.match(auth.e.message, /Authentication required/);
   assert.equal((await run([0x00, 0x41, 0x00, 0x00])).ok, true);
+});
+
+test('L4: upload NACKs 0x08 (needs migration) and 0x09 (panel busy) end the upload with the reason', () => {
+  const direct = (bytes, partial = false) => {
+    const b = ble();
+    let done = null, fellBack = false;
+    b.directWriteState = { active: true, awaitingPartialStart: partial, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    b._fallbackToFullDirectWrite = () => { fellBack = true; };
+    b.handleDirectWriteNotification(Uint8Array.from(bytes), '');
+    return { done, fellBack };
+  };
+  const mig = direct([0xff, 0x70, 0x08, 0x00]);
+  assert.equal(mig.done.ok, false);
+  assert.match(mig.done.err.message, /no drive data/);
+  const busy = direct([0xff, 0x76, 0x09, 0x00], true);
+  assert.equal(busy.fellBack, false, 'a partial START refused as busy does not fall back to a full upload');
+  assert.match(busy.done.err.message, /busy/);
+  // Another partial-START refusal still falls back.
+  assert.equal(direct([0xff, 0x76, 0x01, 0x00], true).fellBack, true);
+  // PIPE: needs migration aborts instead of falling back to the legacy path.
+  const b = ble();
+  let done = null, legacy = false;
+  b.pipeWriteState = { active: true, phase: 'start', onComplete: (ok, err) => { done = { ok, err }; } };
+  b._clearPipeTimer = () => {};
+  b._fallbackToLegacyFromPipe = () => { legacy = true; };
+  b.handlePipeWriteNotification(Uint8Array.of(0xff, 0x80, 0x08, 0x00), '');
+  assert.equal(legacy, false);
+  assert.match(done.err.message, /no drive data/);
 });

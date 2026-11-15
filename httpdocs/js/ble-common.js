@@ -1318,6 +1318,19 @@ class OpenDisplayBLE {
   }
   
   /**
+   * Readable reason for a 3.x upload-start NACK, or null. Firmware_Unified
+   * shared/protocol/opendisplay_protocol.h:1338-1353: for 0x0070, 0x0076 and 0x0080,
+   * 0x08 = NEEDS_MIGRATION and 0x09 = PANEL_BUSY; for 0x0085, 0x08 = DRIVE_PANEL_BUSY.
+   */
+  static uploadNackReason(opcode, err) {
+    if (opcode === 0x70 || opcode === 0x76 || opcode === 0x80) {
+      if (err === 0x08) return 'The display has no drive data for its panel. Open it in the Toolbox to add it, then send the image again.';
+      if (err === 0x09) return 'The panel stayed busy. Wait a moment and send the image again.';
+    }
+    if (opcode === 0x85 && err === 0x08) return 'The panel stayed busy. Wait a moment and send the image again.';
+    return null;
+  }
+  /**
    * True when the device replied [0x00][cmd_lo][0xFE] (authentication required).
    */
   static isAuthRequiredResponse(bytes) {
@@ -5292,6 +5305,14 @@ class OpenDisplayBLE {
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
       const err = bytes[2];
+      // L4: a refusal no other upload path can get past (needs migration, panel busy) ends it
+      // with the reason, instead of a fallback that is refused the same way or a bare hex code.
+      const reason = OpenDisplayBLE.uploadNackReason(opcode, err);
+      if (reason) {
+        this.log(`Direct write NACK opcode 0x${opcode.toString(16)} err 0x${err.toString(16)}: ${reason}`, 'error');
+        this._abortDirectWrite(new Error(reason));
+        return true;
+      }
       if (opcode === 0x76 && this.directWriteState.awaitingPartialStart) {
         this.log(`Partial start NACK 0x${err.toString(16)}`, 'warning');
         if (err === 0x01) {
@@ -5873,6 +5894,12 @@ class OpenDisplayBLE {
     if (b0 === 0xFF && b1 === 0x80) {
       if (state.phase !== 'start') return true;
       const err = bytes.length >= 3 ? bytes[2] : 0;
+      const reason = OpenDisplayBLE.uploadNackReason(0x80, err);
+      if (reason) {  // L4: the legacy path would be refused the same way
+        this.log(`PIPE_WRITE START NACK (err 0x${err.toString(16)}): ${reason}`, 'error');
+        this._abortPipeWrite(new Error(reason));
+        return true;
+      }
       // err 0x02 = compressed flag unsupported (or, on a second try / already-
       // uncompressed partial START, the partial flag itself is unknown): the
       // device answered 0x0080 (pipe works), so retry uncompressed once, or
