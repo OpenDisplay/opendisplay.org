@@ -5124,12 +5124,13 @@ function tbV3Installable(cfg, e) {
 function tbV3Source(options, v) {
   const cfg = options.cfg, flows = v.v3.flows;
   if (cfg.type === 'esp32') {
-    // usb-update keeps NVS (config + key) and is only for a device that already runs 3.x. Every
-    // other case (new setup, or 2.x -> 3.x, where the settings cannot survive) uses usb-install.
-    const from3 = OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) === 'v3';
-    const upd = flows['usb-update'];
-    const flow = tbKeepsSettings() && from3 && upd && upd.hosted && upd.webManifest ? upd : flows['usb-install'];
-    return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig };
+    // usb-update keeps NVS (config + key) and is only for a device that already runs 3.x: the one
+    // connected over Bluetooth now, never one remembered from earlier (M5). Every other case (new
+    // setup, or 2.x -> 3.x, where the settings cannot survive) uses usb-install.
+    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
+    const flow = flows[key];
+    return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
+      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null };
   }
   const inst = flows['usb-install'];
   return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
@@ -5201,7 +5202,8 @@ async function tbApplyFirmwareChoice(board) {
   const down = OpenDisplayV3.downgradeWarning(OpenDisplayV3.firmwareGeneration(tbFirmwareVersion), src.generation || 'v2');
   document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
     + (src.generation === 'v3' ? ' (firmware 3). See the upgrade guide before installing.' : latest ? ', the latest.' : '.')
-    + (down ? ' ' + down : '') : '';
+    + (down ? ' ' + down : '')
+    + (src.keepsFor ? ' It keeps the settings of ' + src.keepsFor + ': plug in that display, not another one.' : '') : '';
   if (down) addLog(down, 'warning');
   const select = document.getElementById('tbFwVersionSelect');
   select.innerHTML = '';

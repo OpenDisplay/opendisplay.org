@@ -657,3 +657,15 @@ test('M3: the device-reported max_config and the claimed device\'s 0x27 insert a
   const c = V3.checkConfigSize(3950, 'esp32', 'v3', { deviceMax: 4000, extra: 66 });
   assert.equal(c.ok, false); assert.match(c.message, /4016 once the display adds its 66-byte security settings/);
 });
+
+test('M5: the ESP32 3.x "keep settings" flow needs a 3.x display connected now', () => {
+  const flows = { 'usb-update': { hosted: true, webManifest: 'u.json' }, 'usb-install': { hosted: true, webManifest: 'i.json' } };
+  const f = o => V3.esp32V3InstallFlow(Object.assign({ keepSettings: true, connected: true, deviceGen: 'v3', flows }, o));
+  assert.equal(f({}), 'usb-update');
+  assert.equal(f({ connected: false }), 'usb-install', 'a version remembered from an earlier connection does not count');
+  assert.equal(f({ deviceGen: 'unknown' }), 'usb-install');
+  assert.equal(f({ deviceGen: 'v2' }), 'usb-install', '2.x -> 3.x cannot keep the settings');
+  assert.equal(f({ keepSettings: false }), 'usb-install');
+  assert.equal(f({ flows: { 'usb-install': flows['usb-install'] } }), 'usb-install');
+  assert.equal(f({ flows: { 'usb-update': { hosted: false, webManifest: 'u.json' }, 'usb-install': flows['usb-install'] } }), 'usb-install');
+});

@@ -122,6 +122,18 @@
   }
 
   /**
+   * ESP32 3.x flow for the USB install. usb-update keeps NVS (config and key) and suits only a
+   * device that runs 3.x already; anything else must use usb-install. The only evidence the page
+   * has is the display connected over Bluetooth right now, so a firmware version remembered from
+   * an earlier connection never counts (M5).
+   * @returns {'usb-update'|'usb-install'}
+   */
+  function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
+    const upd = flows && flows['usb-update'];
+    return keepSettings && connected && deviceGen === 'v3' && upd && upd.hosted && upd.webManifest ? 'usb-update' : 'usb-install';
+  }
+
+  /**
    * Compare two version strings numerically, part by part. A leading "v" is ignored on either
    * side, so a "v3.0.0" release tag and a "3.0.0" one sort the same (Firmware_Unified
    * RELEASE_ARTEFACTS.md § 1 rule 5). Without this, "v3.0.0" parsed as 0 and sorted below 2.x.
@@ -1203,7 +1215,7 @@
   return {
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
-    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, esp32V3InstallFlow, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
