@@ -209,7 +209,9 @@ class RefDevice {
     switch (cmd) {
       case 0x0054: return [this.status()];
       case 0x0046: return [this.ident()];
-      case 0x0043: return [Uint8Array.of(0x00, 0x43, this.fw[0], this.fw[1], this.fw[2], 0x00)];
+      // [00][43][major][minor][shaLen][sha…][patch], as the firmware sends it (Firmware_Unified
+      // targets/nordic-zephyr/src/od_cmd_device.c:59-90, efr32bg22-slc/od_cmd_silabs.c:59-77).
+      case 0x0043: return [Uint8Array.of(0x00, 0x43, this.fw[0], this.fw[1], 7, ...Buffer.from('abc1234'), this.fw[2])];
       case 0x0044: return [S.concat(Uint8Array.of(0x00, 0x44), new Uint8Array(16))];
       case 0x0050: return [Uint8Array.of(0x00, 0x50, this.claimed ? 0x05 : 0x03)];
       case 0x0055: case 0x0056: {

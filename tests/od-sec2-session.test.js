@@ -532,3 +532,13 @@ test('M6: a plaintext hard NACK [FF][lo][00] inside a session fails the command 
   // Not sent: still dropped.
   assert.equal((await r.s.openIncoming(Uint8Array.of(0xff, 0x71, 0x00))).drop, true);
 });
+
+test('L2: the firmware version patch comes after the SHA, not from the SHA length', async () => {
+  const r = rig({ fw: [3, 0, 2] });
+  assert.deepEqual(await r.s.readFirmwareVersion(), { major: 3, minor: 0, patch: 2, text: '3.0.2' });
+  // An older build stops after the SHA: patch 0.
+  const t = { connected: true, send: async () => {}, receive: async () => Uint8Array.of(0x00, 0x43, 3, 1, 2, 0x61, 0x62) };
+  const s = new Sec2Session({ transport: t, keyStore: null, name: NAME, sleep: noSleep });
+  s._plainRequest = async () => Uint8Array.of(0x00, 0x43, 3, 1, 2, 0x61, 0x62);
+  assert.equal((await s.readFirmwareVersion()).text, '3.1.0');
+});

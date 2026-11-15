@@ -146,7 +146,12 @@
     async readFirmwareVersion() {
       const r = await this._plainRequest(Uint8Array.of(0x00, 0x43), REPLY_TIMEOUT_MS);
       if (!r || r[0] !== 0x00 || r.length < 5) return null;
-      return { major: r[2], minor: r[3], patch: r[4], text: r[2] + '.' + r[3] + '.' + r[4] };
+      // [00][43][major][minor][shaLen][sha…][patch]; the trailing patch is optional (older builds
+      // stop after the SHA). Firmware_Unified targets/nordic-zephyr/src/od_cmd_device.c:59-90,
+      // efr32bg22-slc/od_cmd_silabs.c:68-75, telink-tlsr/src/od_tlsr_cmd.c:150-156.
+      const at = 5 + r[4];
+      const patch = r.length > at ? r[at] : 0;
+      return { major: r[2], minor: r[3], patch, text: r[2] + '.' + r[3] + '.' + patch };
     }
     async readStatus() {
       const r = await this._plainRequest(Uint8Array.of(0x00, 0x54), REPLY_TIMEOUT_MS);
