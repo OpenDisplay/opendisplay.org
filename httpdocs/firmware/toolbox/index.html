@@ -919,10 +919,10 @@ async function writeConfig() {
   }
   const packetBytes = collectPacketBytes();
   if (!packetBytes) return false;
-  const fit = tbCheckConfigSize(packetBytes.length);
-  if (!fit.ok) { addLog(fit.message, 'error'); tbFlash(fit.message); return false; }
-  const driveFit = tbCheckDriveFit();
-  if (!driveFit.ok) { addLog(driveFit.message, 'error'); tbFlash(driveFit.message); return false; }
+  // Size, drive fit and secrets: the same checks as writeConfigToDevice (M7: the secrets check was missing).
+  try { tbAssertConfigFits(packetBytes); } catch (e) {
+    addLog(e.message, 'error'); tbFlash(e.message); return false;
+  }
   addLog("Writing config to device...", 'info');
   try {
     await bleLib.writeConfig(new Uint8Array(packetBytes));

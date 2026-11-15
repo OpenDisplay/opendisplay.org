@@ -252,3 +252,21 @@ test('M4: a read-back that fails after an acknowledged write is "unverified", no
   assert.equal(await wrong.api.tbMigrateIfNeeded(), 'failed');
   assert.equal(wrong.ctx.instances.packets, before);
 });
+
+test('M7: the editor\'s Write (toolbox index.html writeConfig) refuses secrets on an nRF52811 before writing', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  const src = html.slice(html.indexOf('async function writeConfig() {'), html.indexOf('async function reboot() {'));
+  assert.ok(src.length > 100, 'writeConfig found in the page');
+  const run = async (target, packets) => {
+    const w = makeWorld({ packets, identTarget: target });
+    await w.api.tbLoadDriveDb();
+    vm.runInContext(src + '\n;this.__write = writeConfig;', w.ctx);
+    w.ctx.tbConfigTarget = () => target === 4 ? 'nrf52811' : 'esp32';
+    return { ok: await w.ctx.__write(), w };
+  };
+  const withWifi = [{ uid: 'a', pid: '1', fields: {} }, { uid: 'd', pid: '38', fields: { ssid: 'home', password: 'pw' } }];
+  const bad = await run(4, withWifi);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.w.writes.length, 0, 'nothing written');
+  assert.ok(bad.w.flashes.some(m => /does not support encryption/.test(m)));
+});
