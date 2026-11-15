@@ -392,11 +392,12 @@
       for (;;) {
         const r = await this._receive(x => {
           const c = S.classifyInbound(x, { cmdLos: los });
-          return c === 'sealed' || c === 'session_gone' && x[1] === lo || c === 'oversize';
+          return c === 'sealed' || c === 'session_gone' && x[1] === lo || c === 'oversize' || c === 'hard_nack';
         }, timeoutMs);
         if (!r) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'no reply to 0x' + cmd.toString(16));
         const c = S.classifyInbound(r, { cmdLos: los });
         if (c === 'oversize') fail('frame_too_long', 'frame_too_long', 'oversize refusal (plaintext form)');
+        if (c === 'hard_nack') fail('hard_nack', null, 'the display refused 0x' + cmd.toString(16) + ' (plaintext NACK: it could not seal its reply)');
         if (c === 'session_gone') {
           this.onDisconnect();
           if (idempotent && this.store) { await this.authenticate(); return this.request(f, { timeoutMs, idempotent: false }); }
@@ -463,7 +464,8 @@
         this.onDisconnect();
         return { error: new Sec2SessionError('session_gone', 'not_authorised', 'the display ended the session'), fatal: true };
       }
-      if (c === 'plaintext' || c === 'sec_error') return { deliver: b };
+      // A hard NACK goes to the command layer as the NACK it is: it can only fail the command.
+      if (c === 'plaintext' || c === 'sec_error' || c === 'hard_nack') return { deliver: b };
       if (c !== 'sealed') return { drop: true };
       const o = await this.rl.open(b);
       if (!o.ok) {

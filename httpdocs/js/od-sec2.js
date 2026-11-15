@@ -653,6 +653,11 @@
    *                       accept in both forms; unauthenticated, so error only)
    *   'sec_error'         4-byte SEC error to a SEC opcode this client sent (advisory)
    *   'plaintext'         a reply to a plaintext-set opcode this client sent
+   *   'hard_nack'         plaintext [FF][cmd_lo][00] (or [FF][cmd_lo][00][00]) for a gated
+   *                       command this client sent: the device could not seal its reply and
+   *                       sends this on the plaintext path on purpose (Firmware_Unified
+   *                       shared/core/od_reply.c:52-71 queue_hard_nack, od_config_read.c:84-95).
+   *                       Unauthenticated, so it may only fail the command, never complete it.
    *   'discard'           anything else
    */
   function classifyInbound(frame, sent) {
@@ -663,6 +668,7 @@
     if (b.length === 3 && b[0] === 0xff && b[2] === 0xfe && los.has(b[1])) return 'oversize';
     if (b.length === 4 && b[0] === 0xff && b[1] >= 0x54 && b[1] <= 0x57 && los.has(b[1])) return 'sec_error';
     if (b.length >= 2 && (b[0] === 0x00 || b[0] === 0xff) && isPlaintextOpcode(b[1]) && los.has(b[1])) return 'plaintext';
+    if (b[0] === 0xff && los.has(b[1]) && (b.length === 3 && b[2] === 0x00 || b.length === 4 && b[2] === 0x00 && b[3] === 0x00)) return 'hard_nack';
     return 'discard';
   }
   /** A decrypted (or plaintext) response [FF][cmd_lo][code] that is a dispatcher refusal, or null. */

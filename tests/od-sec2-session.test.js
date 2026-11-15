@@ -511,3 +511,20 @@ test('rotation ACKed, then the device came back with its OLD key (reset between 
   assert.equal(r.store.get(NAME).confirmed, oldHex);
   assert.deepEqual(r.store.get(NAME).candidates, []);
 });
+
+test('M6: a plaintext hard NACK [FF][lo][00] inside a session fails the command at once, never completes it', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const r = rig({ kDev, config: cfg([{ type: 0x01, body: new Uint8Array(22) }]) });
+  r.store.addCandidate(NAME, kDev);
+  await r.s.select(); await r.s.authenticate();
+  // request(): the device's sealed reply is replaced by the hard NACK it sends when sealing fails.
+  r.tr.tamper = x => (x[0] === 0xe5 ? Uint8Array.of(0xff, 0x30, 0x00) : x);
+  await assert.rejects(r.s.request(Uint8Array.of(0x00, 0x30)), e => e.code === 'hard_nack');
+  r.tr.tamper = null;
+  // The filter for ble-common: delivered as the NACK, not dropped.
+  await r.s.sealOutgoing(Uint8Array.of(0x00, 0x40));
+  assert.deepEqual([...(await r.s.openIncoming(Uint8Array.of(0xff, 0x40, 0x00, 0x00))).deliver], [0xff, 0x40, 0x00, 0x00]);
+  assert.deepEqual([...(await r.s.openIncoming(Uint8Array.of(0xff, 0x40, 0x00))).deliver], [0xff, 0x40, 0x00]);
+  // Not sent: still dropped.
+  assert.equal((await r.s.openIncoming(Uint8Array.of(0xff, 0x71, 0x00))).drop, true);
+});

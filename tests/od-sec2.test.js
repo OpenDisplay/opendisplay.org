@@ -359,6 +359,11 @@ test('client receive classification (§ 9.5 client rules)', () => {
   assert.equal(S.classifyInbound(h('00430102030405'), sent), 'plaintext');
   assert.equal(S.classifyInbound(h('0041'), sent), 'discard'); // a plaintext ACK of a gated opcode
   assert.equal(S.classifyInbound(h('ff4110'), sent), 'discard');
+  // M6: the firmware's plaintext hard NACKs for a command in flight (od_reply.c queue_hard_nack).
+  assert.equal(S.classifyInbound(h('ff4100'), sent), 'hard_nack');
+  assert.equal(S.classifyInbound(h('ff410000'), sent), 'hard_nack');
+  assert.equal(S.classifyInbound(h('ff7100'), sent), 'discard', 'not something we sent');
+  assert.equal(S.classifyInbound(h('ff410001'), sent), 'discard');
   assert.deepEqual(S.parseRefusal(h('ff71fe')), { cmdLo: 0x71, code: 0xfe, name: 'OVERSIZE' });
   assert.equal(S.parseRefusal(h('ff4110')), null);
 });
