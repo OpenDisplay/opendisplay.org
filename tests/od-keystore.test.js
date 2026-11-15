@@ -17,7 +17,7 @@ test('candidates never replace a confirmed key; promote drops the others only on
   const r = s.get('OD1');
   assert.equal(r.confirmed, B); assert.deepEqual(r.candidates, []); assert.equal(r.sec2, true); assert.equal(r.uid, '0102030405060708');
   s.addCandidate('OD1', C); s.addCandidate('OD1', D); s.addCandidate('OD1', A);
-  assert.deepEqual(s.keysToTry('OD1'), [B, C, D], 'at most three, confirmed first');
+  assert.deepEqual(s.keysToTry('OD1'), [B, A, D], 'at most three, confirmed first, then the most recently typed');
 });
 
 test('stage() writes, reads back and puts the pending key first; refuses when storage fails', () => {
@@ -72,4 +72,24 @@ test('a damaged store reads as empty; export text names the device and its keys'
   s.promote('OD1', A);
   assert.match(s.exportText('OD1'), new RegExp('Device: OD1[\\s\\S]*Key: ' + A));
   assert.equal(s.exportText('nope'), null);
+});
+
+test('H1: a typed key is tried even when three older candidates exist', () => {
+  const s = new KS.KeyStore({ storage: KS.memoryStorage() });
+  const n = 'OD1A2B3C';
+  s.addCandidate(n, '11'.repeat(16), 'v1-store');
+  s.addCandidate(n, '22'.repeat(16), 'user');
+  s.addCandidate(n, '33'.repeat(16), 'user');
+  s.addCandidate(n, '44'.repeat(16), 'user');          // the right key, typed last
+  assert.equal(s.keysToTry(n)[0], '44'.repeat(16));
+  // Re-adding the 2.x store key on the next connect must not push the typed key out.
+  s.addCandidate(n, '11'.repeat(16), 'v1-store');
+  assert.equal(s.keysToTry(n)[0], '44'.repeat(16));
+  // Typing an older candidate again moves it to the front.
+  s.addCandidate(n, '22'.repeat(16), 'user');
+  assert.deepEqual(s.keysToTry(n).slice(0, 2), ['22'.repeat(16), '44'.repeat(16)]);
+  // The confirmed key stays first.
+  s.promote(n, '44'.repeat(16));
+  s.addCandidate(n, '55'.repeat(16), 'link');
+  assert.deepEqual(s.keysToTry(n), ['44'.repeat(16), '55'.repeat(16)]);
 });

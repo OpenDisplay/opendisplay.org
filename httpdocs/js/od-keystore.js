@@ -128,13 +128,23 @@
     }
     names() { return Object.keys(this._read().devices); }
 
-    /** Add a key that might work. Returns false (and stores nothing) for an invalid key. */
+    /**
+     * Add a key that might work. Returns false (and stores nothing) for an invalid key.
+     * A key the user just typed or opened a link with ('user', 'link') goes to the FRONT, and
+     * moves there when it is already a candidate: keysToTry() tries at most three, so a fresh
+     * key appended behind older wrong ones would never be sent. Other sources are appended.
+     */
     addCandidate(name, key, source = 'user') {
       const k = normKey(key);
       if (!k) return false;
+      const src = String(source);
+      const front = src === 'user' || src === 'link';
       this._update(name, rec => {
-        if (rec.confirmed === k || rec.candidates.some(c => c.key === k)) return rec;
-        rec.candidates.push({ key: k, source: String(source), added: this.now() });
+        if (rec.confirmed === k) return rec;
+        const i = rec.candidates.findIndex(c => c.key === k);
+        if (i >= 0 && !front) return rec;
+        const entry = i >= 0 ? rec.candidates.splice(i, 1)[0] : { key: k, source: src, added: this.now() };
+        if (front) rec.candidates.unshift(entry); else rec.candidates.push(entry);
         return rec;
       });
       return true;
@@ -173,7 +183,7 @@
         return rec;
       });
     }
-    /** Up to three keys, confirmed first, then the newest candidates (a pending key first). */
+    /** Up to three keys: the confirmed one, then candidates in stored order (typed / link keys and a staged key are kept at the front). */
     keysToTry(name) {
       const rec = this.get(name);
       if (!rec) return [];
