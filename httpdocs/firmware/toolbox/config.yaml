@@ -139,7 +139,9 @@ ble_proto:
             name: channel_sounding
             description: BLE Channel Sounding (RAS reflector) enabled when firmware supports it (nRF54)
           6:
-            name: reserved_6
+            name: pwr_pin_active_low
+            description: 'Provisional (3.0): pwr_pin switches the panel rail on when LOW (P-MOSFET high-side
+              switch). Honoured by the Telink TLSR825x target only'
           7:
             name: reserved_7
       - name: pwr_pin

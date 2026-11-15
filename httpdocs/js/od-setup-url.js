@@ -15,8 +15,8 @@
   const MAX_LEN = 2048;
   const KNOWN_FORMAT = 1;
   const KIND = Object.freeze({ 1: 'setup', 2: 'reset' });
-  /** READ_IDENT fw_target values (PROTOCOL_CHANGES_3.0 row 5). */
-  const TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840' });
+  /** READ_IDENT fw_target values (PROTOCOL_CHANGES_3.0 row 5; 0x06 Telink is provisional, row 10). */
+  const TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x' });
 
   const RE_F = /^[0-9]{1,3}$/;
   const RE_ID = /^[0-9A-Fa-f]{6}$/;

@@ -88,9 +88,17 @@ test('config size limit per target and generation', () => {
   assert.equal(V3.checkConfigSize(2144, 'bg22', 'v3').ok, true);
 });
 
-test('drive db: fallback from the six inline presets', () => {
-  assert.equal(dbFallback.size, 6);
+test('drive db: fallback from the inline presets (six glass BWRY, two Telink-only)', () => {
+  assert.equal(dbFallback.size, 8);
   for (const t of [28, 30, 54, 56, 58, 64]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
+  for (const t of [0xF001, 0xF002]) {
+    const e = dbFallback.get(t);
+    assert.equal(e.usable, false, 'Telink panel ' + t + ' is not usable outside its class');
+    assert.equal(e.onlyClass, 'telink');
+    assert.equal(V3.driveEntryFor(dbFallback, t, 'telink').usable, true, 'usable on telink');
+    assert.equal(V3.driveEntryFor(dbFallback, t, 'default').usable, false, 'not on default');
+    assert.equal(V3.driveEntryFor(dbFallback, t, 'bg22').usable, false, 'not on bg22');
+  }
 });
 
 test('drive db: generated file covers every bb_epaper preset, glass entries match the inline presets byte for byte', () => {
@@ -101,7 +109,8 @@ test('drive db: generated file covers every bb_epaper preset, glass entries matc
     if (d.drivePackets) {
       assert.equal(e.status, 'glass', d.id);
       const a = d.drivePackets.map(p => p.pid + ':' + p.raw.toLowerCase()).sort();
-      const b = e.packets.map(p => p.pid + ':' + p.raw).sort();
+      const src = d.driveClass ? e.classes[d.driveClass] : e;
+      const b = src.packets.map(p => p.pid + ':' + p.raw).sort();
       assert.deepEqual(b, a, d.id);
     }
     // The 2.x fields an old client keys on must agree with what the preset writes into 0x20.
@@ -556,4 +565,79 @@ test('m3-nrf board: NFC bus, NFC and flash packets match the firmware-tested lay
   assert.notEqual(Number(b.nfcConfig.adv_button_byte_index), Number(b.buttons.button_data_byte_index));
   assert.deepEqual([b.flashConfig.mosi_pin, b.flashConfig.sck_pin, b.flashConfig.cs_pin].map(Number), [15, 14, 12]);
   assert.equal(Number(b.flashConfig.flags) & 1, 1);
+});
+
+// ---- Telink TLSR825x (provisional target, fw_target 0x06) ------------------------------
+test('Telink: fw_target 0x06, install type and class', () => {
+  assert.equal(V3.targetClassFromIdent(0x06), 'telink');
+  assert.equal(V3.targetFromIdent(6), 'telink');
+  assert.equal(V3.FW_TARGET.TELINK, 0x06);
+  assert.equal(V3.FW_TARGET_NAME[6], 'Telink TLSR825x');
+  assert.equal(V3.targetFromInstallType('telink_tlsr'), 'telink');
+  assert.equal(V3.targetClassFromTarget('telink'), 'telink');
+  assert.deepEqual(V3.deviceTargetClass({ identTarget: 6, target: 'telink' }), { cls: 'telink', how: 'read-ident', restrictive: false });
+  assert.equal(V3.deviceTargetClass({ identTarget: 6, target: 'esp32' }).cls, V3.RESTRICTIVE_CLASS);
+  assert.equal(V3.TARGET_CLASS_LIMITS.telink.window, false);
+  assert.equal(V3.configSizeLimit('telink', 'v3'), 4096);
+  assert.equal(V3.targetSupportsEncryption('telink'), true);
+  assert.equal(V3.panelNeedsDriveData(0xF001), true);
+  assert.equal(V3.panelNeedsDriveData(0xF002), true);
+  assert.equal(V3.limitsFromIdent({ target: 6 }, null).cls, 'telink');
+});
+
+test('Telink presets: only on their own tags, 3.x only, drive data fits the class', () => {
+  const tags = presets.driverBoards.filter(b => b.installConfig && b.installConfig.type === 'telink_tlsr');
+  assert.equal(tags.length, 2);
+  const tlsrDisplays = presets.displays.filter(d => d.driveClass === 'telink');
+  assert.equal(tlsrDisplays.length, 2);
+  for (const d of tlsrDisplays) {
+    assert.equal(d.v3Only, true, d.id);
+    // Each Telink panel pairs with exactly one tag, and no other board offers it.
+    const boards = presets.driverBoards.filter(b => b.connectorPins.some(p => d.connectorPins.includes(p)));
+    assert.equal(boards.length, 1, d.id);
+    assert.equal(boards[0].installConfig.type, 'telink_tlsr', d.id);
+    assert.ok(V3.checkDrivePacketsFit(d.drivePackets, 'telink').ok, d.id);
+    const avail = V3.driveAvailability(d, dbFallback, 'v3', 'telink');
+    assert.equal(avail.selectable, true, d.id);
+    assert.equal(avail.badge, null, d.id + ' is glass-verified');
+    assert.equal(V3.driveAvailability(d, dbFallback, 'v2', 'telink').selectable, false, d.id + ' needs 3.x');
+  }
+  for (const b of tags) {
+    // No LED, buttons, NFC, external flash, touch or data bus on these tags (target README).
+    for (const k of ['led', 'buttons', 'nfcConfig', 'flashConfig', 'dataBus', 'touch']) assert.equal(b[k], undefined, b.id + ' ' + k);
+  }
+  // The 2.0in rail is a P-MOSFET switched LOW: DeviceFlags PWR_PIN | provisional PWR_PIN_ACTIVE_LOW.
+  assert.equal(tags.find(b => b.id === 'tlsr-tag-20-bwry').systemConfig.device_flags, '0x41');
+  assert.equal(tags.find(b => b.id === 'tlsr-tag-35-bwy').systemConfig.device_flags, '0x1');
+  // code_map at 0xB1 bytes 7..10, from panels.yaml (identity on both).
+  for (const d of tlsrDisplays) assert.deepEqual(V3.codeMapFromPackets(d.drivePackets), [0, 1, 2, 3], d.id);
+});
+
+test('Telink presets: a whole simple config fits 4096 B, walks under SEC2 rules, and chunks into sealed frames <= 244 B', () => {
+  const P = require('../httpdocs/js/od-sec2-policy.js');
+  const S = require('../httpdocs/js/od-sec2.js');
+  // Every packet the Toolbox's simple setup writes for these tags, at their wire sizes
+  // (0x01 system, 0x02 manufacturer, 0x04 power, 0x20 display, 0x2C data_extended 288 B), plus
+  // the 0x27 a claimed device inserts (64 B body), plus the display's own drive packets.
+  const sized = (type, n) => ({ number: 0, type, body: new Uint8Array(n) });
+  for (const d of presets.displays.filter(x => x.driveClass === 'telink')) {
+    const drive = d.drivePackets.map(p => ({ number: 0, type: Number(p.pid), body: Uint8Array.from(Buffer.from(p.raw, 'hex')) }));
+    const blob = P.buildBlob([sized(0x01, 22), sized(0x02, 22), sized(0x04, 30), sized(0x20, 46), sized(0x2C, 288), sized(0x27, 64), ...drive]);
+    assert.ok(blob.length <= 4000, d.id + ': ' + blob.length + ' B (the transfer ceiling is 4000)');
+    assert.equal(V3.checkConfigSize(blob.length, 'telink', 'v3').ok, true, d.id);
+    const w = P.walk(blob);
+    assert.ok(w.ok, d.id + ' walks: ' + (w.error || ''));
+    assert.deepEqual(w.packets.map(p => p.type), [0x01, 0x02, 0x04, 0x20, 0x2C, 0x27, ...drive.map(p => p.type)], d.id);
+    // ble-common.writeConfig: single frame <= 200 B, else [total:2][200] then 200-byte chunks.
+    const frames = blob.length <= 200 ? [2 + blob.length] : [2 + 2 + 200, ...Array.from({ length: Math.ceil((blob.length - 200) / 200) }, () => 2 + 200)];
+    for (const f of frames) assert.ok(f - 2 + S.H2D_OVERHEAD <= 244, d.id + ': sealed frame ' + (f - 2 + S.H2D_OVERHEAD));
+  }
+});
+
+test('SEC2 client walk: 0x2C data_extended is 288 B, as in the firmware (DataExtended)', () => {
+  const P = require('../httpdocs/js/od-sec2-policy.js');
+  const blob = P.buildBlob([{ number: 0, type: 0x2C, body: new Uint8Array(288) }, { number: 0, type: 0x27, body: new Uint8Array(64) }]);
+  const w = P.walk(blob);
+  assert.ok(w.ok, w.error);
+  assert.deepEqual(w.packets.map(p => p.type), [0x2C, 0x27]);
 });

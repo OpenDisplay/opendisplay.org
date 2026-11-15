@@ -164,7 +164,7 @@ function tbCheckDriveFit() {
   const cls = tbTargetClass();
   const r = V3.checkDrivePacketsFit(V3.drivePacketsOf(instances && instances.packets), cls, tbDriveLimits());
   return { ok: r.ok, message: r.ok ? '' : 'Not written: the panel drive data does not run on this device ('
-    + (cls === 'bg22' ? 'EFR32BG22' : cls) + '): ' + r.problems.join('; ') + '.' };
+    + ((V3.TARGET_CLASS_LABEL && V3.TARGET_CLASS_LABEL[cls]) || cls) + '): ' + r.problems.join('; ') + '.' };
 }
 /** Throws a friendly error when the built config would not fit the device. */
 /**

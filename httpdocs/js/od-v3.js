@@ -157,22 +157,23 @@
       case 'nrf52811': return 'nrf52811';
       case 'silabs_bg22': return 'bg22';
       case 'nrf54l15': case 'nrf54lm20': return 'nrf54';
+      case 'telink_tlsr': return 'telink';
       default: return 'unknown';
     }
   }
-  const TARGET_LABEL = { esp32: 'ESP32', nrf52840: 'nRF52840', nrf52811: 'nRF52811 (Firmware_NRF)', bg22: 'EFR32BG22', nrf54: 'nRF54', unknown: 'this device' };
+  const TARGET_LABEL = { esp32: 'ESP32', nrf52840: 'nRF52840', nrf52811: 'nRF52811 (Firmware_NRF)', bg22: 'EFR32BG22', nrf54: 'nRF54', telink: 'Telink TLSR825x', unknown: 'this device' };
   /**
    * Largest config (outer packet, header + CRC included) the target stores.
    *   BG22 3.x 3120 (shared/profiles.cmake), BG22 2.x 2048 (Firmware_Silabs, truncates silently),
    *   nRF52811 3.x 2000 (Firmware_NRF 3.0, READ_IDENT max_config), legacy Firmware_NRF 2.x 512,
-   *   ESP32 / nRF52840 / nRF54 4096.
+   *   ESP32 / nRF52840 / nRF54 4096; Telink TLSR825x 4096 (3.x only, provisional target).
    * BG22 with an unknown generation gets the 2.x cap: the smaller one is the safe one.
    */
   function configSizeLimit(target, gen) {
     switch (target) {
       case 'bg22': return gen === 'v3' ? 3120 : 2048;
       case 'nrf52811': return gen === 'v3' ? 2000 : 512;
-      case 'esp32': case 'nrf52840': case 'nrf54': return 4096;
+      case 'esp32': case 'nrf52840': case 'nrf54': case 'telink': return 4096;
       default: return 4096;
     }
   }
@@ -225,6 +226,9 @@
    *   bg22     EFR32BG22: WINDOW/FILL compiled out, so its partial modes are whole-panel only.
    *   nrf52811 Firmware_NRF 3.0 (nRF52811): no escapes (READ_IDENT escapes 0), and panel ids of its
    *            own (0xE000-0xE1FF, drive-presets-nrf52811.json), so its data is a separate file.
+   *   telink   Telink TLSR825x (provisional target): OD_EPD_WITH_WINDOW 0, so no WINDOW/FILL. Its
+   *            panels have provisional ids (0xF000-0xF0FF, panels.yaml `status: provisional`)
+   *            that are not in drive-presets.json; their packets ship inline in the display presets.
    * Since schema_minor 2 sequences stream from storage: there is no per-target sequence BYTE cap
    * any more (packets are bounded by the config size). What remains, on every target, is 128
    * steps per sequence (OD_EPD_MAX_SEQ_STEPS, a runaway bound) and 16 B for the 0xB1 sleep
@@ -234,29 +238,32 @@
   const TARGET_CLASS_LIMITS = Object.freeze({
     default: Object.freeze({ max_steps: 128, window: true, sleep_max: 20 }),
     bg22: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
-    nrf52811: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 })
+    nrf52811: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
+    telink: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 })
   });
   /** The class used when the device's class cannot be determined: the smallest interpreter. */
   const RESTRICTIVE_CLASS = 'bg22';
-  const TARGET_CLASS_LABEL = { default: 'ESP32 / nRF', bg22: 'EFR32BG22', nrf52811: 'nRF52811' };
+  const TARGET_CLASS_LABEL = { default: 'ESP32 / nRF', bg22: 'EFR32BG22', nrf52811: 'nRF52811', telink: 'Telink TLSR825x' };
   /**
    * READ_IDENT (0x0046) fw_target byte -> class. One value per MCU family (PROTOCOL_CHANGES_3.0
    * row 5, final): 0x01 ESP32, 0x02 nRF54, 0x03 EFR32BG22, 0x04 nRF52811 (Firmware_NRF 3.0),
-   * 0x05 nRF52840. Anything else is unknown (null).
+   * 0x05 nRF52840; and 0x06 Telink TLSR825x (PROVISIONAL, row 10: defined in
+   * targets/telink-tlsr/CMakeLists.txt, not yet in shared/protocol). Anything else is unknown (null).
    */
-  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05 });
-  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840' });
+  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05, TELINK: 0x06 });
+  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x' });
   function targetClassFromIdent(fwTarget) {
     switch (num(fwTarget)) {
       case 0x01: case 0x02: case 0x05: return 'default';
       case 0x03: return 'bg22';
       case 0x04: return 'nrf52811';
+      case 0x06: return 'telink';
       default: return null;
     }
   }
-  /** fw_target -> the chip family name used by targetFromIcType() ('esp32', 'nrf54', 'bg22', 'nrf52840', 'nrf52811'), or null. */
+  /** fw_target -> the chip family name used by targetFromIcType() ('esp32', 'nrf54', 'bg22', 'nrf52840', 'nrf52811', 'telink'), or null. */
   function targetFromIdent(fwTarget) {
-    return { 1: 'esp32', 2: 'nrf54', 3: 'bg22', 4: 'nrf52811', 5: 'nrf52840' }[num(fwTarget)] || null;
+    return { 1: 'esp32', 2: 'nrf54', 3: 'bg22', 4: 'nrf52811', 5: 'nrf52840', 6: 'telink' }[num(fwTarget)] || null;
   }
   /**
    * The limits a device reports in its READ_IDENT tail win over the class table; the table is
@@ -278,6 +285,7 @@
     switch (String(target || '')) {
       case 'bg22': return 'bg22';
       case 'nrf52811': return 'nrf52811';
+      case 'telink': return 'telink';
       case 'esp32': case 'nrf52840': case 'nrf54': return 'default';
       default: return null;
     }
@@ -383,9 +391,13 @@
    * are driven by their own path, not by drive packets (today).
    */
   const NRF52811_PANEL_MIN = 0xE000, NRF52811_PANEL_MAX = 0xE1FF;
+  // Provisional ids of the Telink TLSR825x tags' panels (panels.yaml 0xF001, 0xF002; PROTOCOL_CHANGES_3.0
+  // rows 12-13): outside every canonical block until ../opendisplay-protocol assigns them.
+  const TELINK_PANEL_MIN = 0xF000, TELINK_PANEL_MAX = 0xF0FF;
   function panelNeedsDriveData(panelIcType) {
     const t = num(panelIcType);
-    return t != null && t > 0 && (t < 1000 || (t >= NRF52811_PANEL_MIN && t <= NRF52811_PANEL_MAX));
+    return t != null && t > 0 && (t < 1000 || (t >= NRF52811_PANEL_MIN && t <= NRF52811_PANEL_MAX)
+      || (t >= TELINK_PANEL_MIN && t <= TELINK_PANEL_MAX));
   }
   /**
    * The panel_ic_type a simple-config display preset writes for generation `gen`. A Firmware_NRF
@@ -549,6 +561,9 @@
       const t = num(d.panelIcType);
       if (t == null || db.has(t)) continue;
       const packets = normalizePacketList(d.drivePackets);
+      // `driveClass`: the packets exist for that target class only (the Telink tags' provisional
+      // panels). The top level is then never usable; driveEntryFor() takes the class view.
+      const onlyCls = d.driveClass && Object.prototype.hasOwnProperty.call(TARGET_CLASS_LIMITS, d.driveClass) ? d.driveClass : null;
       db.set(t, {
         panelIcType: t,
         name: d.name || '',
@@ -564,6 +579,14 @@
         source: 'simple-config-presets.json',
         packets
       });
+      if (onlyCls) {
+        const e = db.get(t);
+        const view = Object.assign({}, e, { targetClass: onlyCls, limits: Object.assign({}, TARGET_CLASS_LIMITS[onlyCls]) });
+        const fit = checkDrivePacketsFit(packets, onlyCls);
+        if (!fit.ok) Object.assign(view, { usable: false, packets: [], blockedReason: 'Not available on this target: ' + fit.problems.join('; ') + '.' });
+        Object.assign(e, { classes: { [onlyCls]: view }, usable: false, packets: [], onlyClass: onlyCls,
+          blockedReason: 'Only on ' + (TARGET_CLASS_LABEL[onlyCls] || onlyCls) + ' firmware 3.x.' });
+      }
     }
     if (generated) {
       if (generated.schema != null && generated.schema !== 'opendisplay.drive_presets') {
@@ -1161,7 +1184,7 @@
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize,
-    TARGET_CLASS_LIMITS, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
+    TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
     panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported,
