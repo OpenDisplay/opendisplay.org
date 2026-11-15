@@ -296,6 +296,7 @@ test('a claimed device with the pattern off and no reset pin asks before writing
   await w.connect();
   const s27 = new Uint8Array(64); s27[0] = 1; s27.set(kDev, 1); s27[19] = P.SEC_FLAG.NO_RESET_PATTERN;
   await w.ble.writeConfig(P.buildBlob([sysPkt(), { number: 0, type: 0x27, body: s27 }]));
+  assert.ok(w.shown.some(t => /wired reflash/.test(t)), 'H2: the no-recovery warning was shown');
   assert.equal(dev.writes, 1);
   assert.ok(w.logs.some(([, m]) => /30 seconds/.test(m)), 'the 30 s reconnect note');
   assert.ok(w.ble.maxReconnectAttempts >= 5);
@@ -331,4 +332,20 @@ test('SHOW_KEY on an unclaimed display: the device stores 0; that is explained, 
   assert.ok(stored && !stored.showKeyOnScreen, 'the device stored the bit as 0');
   assert.ok(w.flashes.some(m => /only while it is claimed/.test(m) && /Nothing failed/.test(m)));
   assert.equal(w.TbSec2._state().lastStored, null, 'a later write asks again');
+});
+
+test('H2: the no-recovery warning reads the 0x27 packet, not a byte of the whole config', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [] });
+  await w.connect();
+  // Pattern on (flag clear), but the config's byte 19 (inside 0x01) carries 0x40: no warning.
+  const sys = sysPkt(); sys.body[14] = 0x40;
+  const s27 = new Uint8Array(64); s27[0] = 1; s27.set(kDev, 1);
+  await w.ble.writeConfig(P.buildBlob([sys, { number: 0, type: 0x27, body: s27 }]));
+  assert.equal(w.shown.filter(t => /wired reflash/.test(t)).length, 0, 'no spurious warning');
+  // Pattern off with a reset pin in the same write: no warning either.
+  const pin = new Uint8Array(64); pin[0] = 1; pin.set(kDev, 1); pin[19] = P.SEC_FLAG.NO_RESET_PATTERN | P.SEC_FLAG.RESET_PIN_ENABLED; pin[20] = 5;
+  await w.ble.writeConfig(P.buildBlob([sysPkt(), { number: 0, type: 0x27, body: pin }]));
+  assert.equal(w.shown.filter(t => /wired reflash/.test(t)).length, 0, 'a reset pin is a way back');
 });

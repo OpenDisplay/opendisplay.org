@@ -388,7 +388,8 @@
         buttons: [CANCEL, { id: 'ok', label: 'Show the key', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
-    if (st.claimed && P.leavesNoRecovery(blob, lastStored)) {
+    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs.
+    if (st.claimed && P.leavesNoRecovery(P.sec27Of(blob), lastStored ? P.sec27Of(lastStored) : null)) {
       const a = await ask({ title: 'No way back if the key is lost', lines: [txt('no_recovery')],
         buttons: [CANCEL, { id: 'ok', label: 'Switch it off anyway', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
