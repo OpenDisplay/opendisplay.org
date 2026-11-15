@@ -641,3 +641,19 @@ test('SEC2 client walk: 0x2C data_extended is 288 B, as in the firmware (DataExt
   assert.ok(w.ok, w.error);
   assert.deepEqual(w.packets.map(p => p.type), [0x2C, 0x27]);
 });
+
+test('M3: the device-reported max_config and the claimed device\'s 0x27 insert are part of the size check', () => {
+  // READ_IDENT max_config 4000 (od_cmd_ident.c:33-34) wins over the 4096 table value.
+  assert.equal(V3.checkConfigSize(4050, 'esp32', 'v3').ok, true, 'table only');
+  const r = V3.checkConfigSize(4050, 'esp32', 'v3', { deviceMax: 4000 });
+  assert.equal(r.ok, false); assert.equal(r.limit, 4000);
+  assert.equal(V3.checkConfigSize(4000, 'esp32', 'v3', { deviceMax: 4000 }).ok, true);
+  // A larger reported value never raises the table limit.
+  assert.equal(V3.checkConfigSize(3200, 'bg22', 'v3', { deviceMax: 4000 }).limit, 3120);
+  // Claimed, no 0x27 in the config: the device adds 66 B (od_cfg_policy.c:36, :321).
+  assert.equal(V3.sec27InsertBytes([{ pid: '1' }], true), 66);
+  assert.equal(V3.sec27InsertBytes([{ pid: '1' }, { pid: '39' }], true), 0);
+  assert.equal(V3.sec27InsertBytes([{ pid: '1' }], false), 0);
+  const c = V3.checkConfigSize(3950, 'esp32', 'v3', { deviceMax: 4000, extra: 66 });
+  assert.equal(c.ok, false); assert.match(c.message, /4016 once the display adds its 66-byte security settings/);
+});

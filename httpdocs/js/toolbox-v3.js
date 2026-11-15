@@ -153,7 +153,19 @@ function tbConfigTarget() {
   return b && b.installConfig ? V3.targetFromInstallType(b.installConfig.type) : 'unknown';
 }
 function tbCheckConfigSize(length) {
-  return V3.checkConfigSize(length, tbConfigTarget(), tbTargetGeneration());
+  const connected = !!(bleLib && bleLib.isConnected);
+  const ident = connected ? tbDeviceIdent : null;
+  // A claimed SEC2 device inserts its own 0x27 when the config has none (od-v3.js sec27InsertBytes).
+  const st = connected && tbSec2Status();
+  return V3.checkConfigSize(length, tbConfigTarget(), tbTargetGeneration(), {
+    deviceMax: ident && ident.maxConfig ? ident.maxConfig : null,
+    extra: V3.sec27InsertBytes(instances && instances.packets, !!(st && st.claimed)) });
+}
+/** The connected device's last SEC_STATUS (toolbox-sec2.js), or null on 2.x / v1. */
+function tbSec2Status() {
+  const t = typeof TbSec2 !== 'undefined' ? TbSec2 : null;
+  const l = t && t._state ? t._state().link : null;
+  return l && l.mode === 'sec2' && l.session ? l.session.status : null;
 }
 /**
  * Second line of defence before every write to a 3.x device: each drive sequence in the editor

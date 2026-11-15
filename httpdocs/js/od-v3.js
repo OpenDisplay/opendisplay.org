@@ -177,16 +177,37 @@
       default: return 4096;
     }
   }
-  function checkConfigSize(length, target, gen) {
-    const limit = configSizeLimit(target, gen);
-    const ok = length <= limit;
+  /**
+   * Bytes a CLAIMED 3.x device adds to a config written without a 0x27: it inserts its own
+   * [00][27][64-byte body] and refuses the write when the result exceeds its cap
+   * (Firmware_Unified shared/core/od_cfg_policy.c:36 INSERT_LEN, :321).
+   */
+  const SEC27_INSERT_BYTES = 2 + 64;
+  function sec27InsertBytes(packets, claimed) {
+    if (!claimed) return 0;
+    return (packets || []).some(p => p && String(p.pid) === '39') ? 0 : SEC27_INSERT_BYTES;
+  }
+  /**
+   * @param {object} [o]
+   * @param {number|null} [o.deviceMax]  READ_IDENT max_config of the connected device
+   *   (od_cmd_ident.c:33-34: min(OD_CONFIG_MAX_SIZE, the 20 x 200 transfer ceiling)); it wins
+   *   when it is smaller than the table.
+   * @param {number} [o.extra]  bytes the device adds on its side (sec27InsertBytes()).
+   */
+  function checkConfigSize(length, target, gen, { deviceMax = null, extra = 0 } = {}) {
+    const table = configSizeLimit(target, gen);
+    const dm = Number(deviceMax);
+    const limit = Number.isFinite(dm) && dm > 0 && dm < table ? dm : table;
+    const ok = length + extra <= limit;
     const genText = gen === 'v3' ? ' 3.x' : gen === 'v2' ? ' 2.x' : '';
     const who = (TARGET_LABEL[target] || TARGET_LABEL.unknown) + (target === 'unknown' ? '' : genText);
     return {
       ok, limit, length, target, who,
-      message: ok ? `${length} of ${limit} bytes (${who})`
-        : `This configuration is ${length} bytes, but ${who} stores at most ${limit} bytes. ` +
-          `Remove ${length - limit} bytes (for example an unused drive mode, Wi-Fi or Find My) before writing.`
+      extra,
+      message: ok ? `${length + extra} of ${limit} bytes (${who})`
+        : `This configuration is ${length} bytes` + (extra ? ` (${length + extra} once the display adds its ${extra}-byte security settings)` : '')
+          + `, but ${who} stores at most ${limit} bytes. ` +
+          `Remove ${length + extra - limit} bytes (for example an unused drive mode, Wi-Fi or Find My) before writing.`
     };
   }
 
@@ -1183,7 +1204,7 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, downgradeWarning, compareVersions,
-    targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize,
+    targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
