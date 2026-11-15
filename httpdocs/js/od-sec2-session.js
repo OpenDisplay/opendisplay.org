@@ -351,10 +351,14 @@
     // ---- requests ----------------------------------------------------------------------------
     /** Payload bytes after [cmd_hi][cmd_lo] that fit one frame now. */
     payloadBudget() { return this.hasSession ? this.maxFrame - S.H2D_OVERHEAD : this.maxFrame - 2; }
-    /** Config chunk sizes: [00][41][total:2][chunk] then [00][42][chunk]. */
+    /**
+     * Config chunk sizes: [00][41][total:2][chunk] then [00][42][chunk]. Fixed by the firmware,
+     * not by the frame budget: a start payload under 202 B is a single-frame config and every
+     * non-final chunk is exactly 200 B (Firmware_Unified shared/core/od_config_asm.c:33-44,
+     * :102-106). A budget too small for that fails in request() as frame_too_long.
+     */
     configChunkSizes() {
-      const b = Math.min(200, this.payloadBudget());
-      return { first: b - 2, next: b };
+      return { first: 200, next: 200 };
     }
     /**
      * Send one command and return its reply frame (plaintext view). Sealed when a session is up

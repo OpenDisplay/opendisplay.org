@@ -327,7 +327,7 @@ test('sealed requests: chunk sizes come from the limit minus the seal overhead; 
   r.store.addCandidate(NAME, kDev);
   await r.s.select(); await r.s.authenticate();
   assert.equal(r.s.payloadBudget(), 244 - 18);
-  assert.deepEqual(r.s.configChunkSizes(), { first: 198, next: 200 });
+  assert.deepEqual(r.s.configChunkSizes(), { first: 200, next: 200 }, 'L1: what od_config_asm.c accepts');
   // Too big for one sealed frame: refused before sending.
   const n = r.tr.sent.length;
   await assert.rejects(r.s.request(S.concat(Uint8Array.of(0x00, 0x30), new Uint8Array(227))), e => e.code === 'frame_too_long');
@@ -403,6 +403,10 @@ test('a large config goes out in sealed chunks that fit the frame', async () => 
   assert.ok(sealed.every(f => f.length <= 244));
   assert.equal(S.readU16le(got[0], 0), big.length);
   assert.equal(S.bytesToHex(S.concat(got[0].subarray(2), ...got.slice(1))), S.bytesToHex(big));
+  // L1: the firmware's framing (od_config_asm.c): start = [total:2][200], non-final chunks 200 B.
+  assert.equal(got[0].length, 202);
+  assert.ok(got.slice(1, -1).every(c => c.length === 200));
+  assert.ok(got[got.length - 1].length <= 200);
 });
 
 test('READ_MSD and READ_IDENT work without a session on a claimed device', async () => {
