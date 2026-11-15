@@ -65,13 +65,46 @@
       this._persist = persist;
     }
 
-    _read() {
+    /**
+     * The stored document, and whether a stored value exists that this code cannot read
+     * (corrupt JSON, or another `format`, e.g. written by a newer version of the site).
+     */
+    _load() {
+      let raw = null;
+      try { raw = this.storage ? this.storage.getItem(STORE_KEY) : null; } catch (e) { raw = null; }
+      if (raw == null || raw === '') return { d: { format: FORMAT, devices: {} }, unreadable: false };
       try {
-        const raw = this.storage && this.storage.getItem(STORE_KEY);
-        const d = raw ? JSON.parse(raw) : null;
-        if (d && d.format === FORMAT && d.devices && typeof d.devices === 'object') return d;
-      } catch (e) { /* unreadable: treat as empty, never overwrite blindly (see _write) */ }
-      return { format: FORMAT, devices: {} };
+        const d = JSON.parse(raw);
+        if (d && d.format === FORMAT && d.devices && typeof d.devices === 'object') return { d, unreadable: false };
+      } catch (e) { /* fall through */ }
+      return { d: { format: FORMAT, devices: {} }, unreadable: true };
+    }
+    /** Reads see an unreadable store as empty; writes refuse it (see _writable()). */
+    _read() { return this._load().d; }
+    /**
+     * The document to modify. An unreadable store is NEVER replaced: it may hold the only copy
+     * of other displays' keys. The caller gets Sec2StorageError and nothing is written.
+     */
+    _writable() {
+      const { d, unreadable } = this._load();
+      if (unreadable) throw new Sec2StorageError('the stored keys cannot be read (damaged, or saved by a newer version of this site); nothing was overwritten');
+      return d;
+    }
+    /** True when a stored key document exists that this version cannot read. */
+    unreadable() { return this._load().unreadable; }
+    /**
+     * Explicit user action only: keep the unreadable document under a backup entry (read back
+     * first), then start an empty store. Returns the raw text (for a download), or null when
+     * there was nothing unreadable. Throws Sec2StorageError when the copy cannot be stored.
+     */
+    quarantine() {
+      if (!this.unreadable()) return null;
+      const raw = this.storage.getItem(STORE_KEY);
+      const backup = STORE_KEY + '.unreadable.' + this.now();
+      this.storage.setItem(backup, raw);
+      if (this.storage.getItem(backup) !== raw) throw new Sec2StorageError('the backup copy did not read back');
+      this.storage.removeItem(STORE_KEY);
+      return raw;
     }
     _write(d) {
       if (!this.storage) throw new Sec2StorageError('no storage');
@@ -82,7 +115,7 @@
     _update(name, fn) {
       const n = normName(name);
       if (!n) throw new TypeError('device name required');
-      const d = this._read();
+      const d = this._writable();
       const rec = d.devices[n] || { name: n, uid: null, confirmed: null, candidates: [], sec2: false, displaySeen: false, noRotate: false };
       const out = fn(rec) || rec;
       d.devices[n] = out;
@@ -235,7 +268,7 @@
     forget(name, { unpin = false } = {}) {
       const n = normName(name);
       if (!n) return;
-      const d = this._read();
+      const d = this._writable();
       const rec = d.devices[n];
       if (!rec) return;
       if (unpin) delete d.devices[n];

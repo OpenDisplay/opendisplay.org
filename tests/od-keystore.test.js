@@ -69,6 +69,10 @@ test('a damaged store reads as empty; export text names the device and its keys'
   storage.setItem(KS.STORE_KEY, '{not json');
   const s = mk({ storage });
   assert.deepEqual(s.names(), []);
+  assert.throws(() => s.promote('OD1', A), e => e instanceof KS.Sec2StorageError, 'M1: not overwritten');
+  assert.equal(s.quarantine(), '{not json', 'explicit recovery returns the old text');
+  assert.ok([...storage._map.keys()].some(k => k.startsWith(KS.STORE_KEY + '.unreadable.')), 'and keeps a copy');
+  assert.equal(s.quarantine(), null);
   s.promote('OD1', A);
   assert.match(s.exportText('OD1'), new RegExp('Device: OD1[\\s\\S]*Key: ' + A));
   assert.equal(s.exportText('nope'), null);
@@ -92,4 +96,22 @@ test('H1: a typed key is tried even when three older candidates exist', () => {
   s.promote(n, '44'.repeat(16));
   s.addCandidate(n, '55'.repeat(16), 'link');
   assert.deepEqual(s.keysToTry(n), ['44'.repeat(16), '55'.repeat(16)]);
+});
+
+test('M1: a damaged or newer-format store is never overwritten', () => {
+  for (const raw of ['{bad json', JSON.stringify({ format: 2, devices: { OD9: { confirmed: 'aa'.repeat(16) } } })]) {
+    const st = KS.memoryStorage();
+    st.setItem(KS.STORE_KEY, raw);
+    const s = new KS.KeyStore({ storage: st });
+    assert.equal(s.unreadable(), true);
+    assert.deepEqual(s.keysToTry('OD1A2B3C'), [], 'reads see it as empty');
+    assert.throws(() => s.addCandidate('OD1A2B3C', '11'.repeat(16)), e => e instanceof KS.Sec2StorageError);
+    assert.throws(() => s.pin('OD1A2B3C'), e => e instanceof KS.Sec2StorageError);
+    assert.throws(() => s.stage('OD1A2B3C', '11'.repeat(16), 'claim'), e => e instanceof KS.Sec2StorageError, 'no claim without a place for the key');
+    assert.throws(() => s.forget('OD9'), e => e instanceof KS.Sec2StorageError);
+    assert.equal(st.getItem(KS.STORE_KEY), raw, 'left exactly as it was');
+  }
+  const fresh = new KS.KeyStore({ storage: KS.memoryStorage() });
+  assert.equal(fresh.unreadable(), false);
+  assert.equal(fresh.addCandidate('OD1', '11'.repeat(16)), true, 'an empty store is still writable');
 });

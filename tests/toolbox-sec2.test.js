@@ -349,3 +349,24 @@ test('H2: the no-recovery warning reads the 0x27 packet, not a byte of the whole
   await w.ble.writeConfig(P.buildBlob([sysPkt(), { number: 0, type: 0x27, body: pin }]));
   assert.equal(w.shown.filter(t => /wired reflash/.test(t)).length, 0, 'a reset pin is a way back');
 });
+
+test('M1: unreadable saved keys are never overwritten; the owner may set them aside with a copy', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const bad = JSON.stringify({ format: 99, devices: { OD777777: { confirmed: 'ab'.repeat(16) } } });
+  // Declined: the store is left exactly as it was, even after a v1-key session attempt.
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, beforeLoad: ls => ls.setItem('opendisplay.sec2.devices', bad),
+    answers: [dlg => { assert.match(dlg.text(), /can’t read/); return { button: 'cancel' }; }] });
+  await w.connect();
+  assert.equal(w.localStorage.getItem('opendisplay.sec2.devices'), bad);
+  // Accepted: a copy is kept, then the session stores its key in a new list.
+  const dev2 = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const w2 = world({ dev: dev2, v1Keys: { [NAME]: S.bytesToHex(kDev) }, beforeLoad: ls => ls.setItem('opendisplay.sec2.devices', bad),
+    answers: [() => ({ button: 'reset' })] });
+  w2.ctx.URL.createObjectURL = () => 'blob:x'; w2.ctx.URL.revokeObjectURL = () => {};
+  await w2.connect();
+  const keys = [];
+  for (const k of ['opendisplay.sec2.devices']) keys.push(w2.localStorage.getItem(k));
+  assert.notEqual(keys[0], bad, 'a new list');
+  assert.ok(JSON.parse(keys[0]).devices[NAME], 'holds this display');
+});

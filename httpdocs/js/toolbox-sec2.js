@@ -188,8 +188,38 @@
    * Runs first on every connect. Returns 'sec2' when this module handled security, 'v1' to let
    * the 2.x path run.
    */
+  /**
+   * M1: the stored keys cannot be read (damaged, or saved by a newer version of this site). The
+   * key store refuses to overwrite them; only the owner may set them aside, with a copy kept.
+   */
+  async function resolveUnreadableStore() {
+    const s = keyStore();
+    if (!s.unreadable || !s.unreadable()) return true;
+    const a = await ask({ title: 'Saved keys can\u2019t be read',
+      lines: ['This browser has saved display keys that this page can\u2019t read. They may be damaged, or saved by a newer version of this site (try reloading the page first).',
+        'Nothing is changed unless you choose to start a new key list. The old one is kept as a copy and downloaded.'],
+      buttons: [CANCEL, { id: 'reset', label: 'Keep a copy and start a new list', primary: true }] });
+    if (a !== 'reset') return false;
+    try {
+      const raw = s.quarantine();
+      if (raw) downloadText('opendisplay-keys-unreadable.txt', raw);
+      return true;
+    } catch (e) { tbFlash(e.message); return false; }
+  }
+  function downloadText(name, text) {
+    const doc = root.document;
+    if (!doc || !root.URL || !root.URL.createObjectURL) return;
+    const url = root.URL.createObjectURL(new root.Blob([text], { type: 'text/plain' }));
+    const a = doc.createElement('a'); a.href = url; a.download = name;
+    (doc.body || doc.documentElement).appendChild(a); a.click(); a.remove();
+    setTimeout(() => root.URL.revokeObjectURL(url), 5000);
+  }
+
   async function onConnect() {
     if (!bleLib || !bleLib.isConnected) return 'v1';
+    if (!(await resolveUnreadableStore())) {
+      addLog('Saved keys can\u2019t be read; nothing was changed.', 'warning');
+    }
     const l = attachLink();
     let sel;
     try { sel = await l.own(s => s.select()); } catch (e) {
