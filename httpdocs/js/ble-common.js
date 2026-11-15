@@ -1000,6 +1000,15 @@ class OpenDisplayBLE {
         }
       }
 
+      // Pages without their own SEC2 flow (sec2-page.js: designer, BLE Tester, battery) open a
+      // session here, before onConnect, so a claimed 3.x device is never sent the v1 login.
+      if (typeof OpenDisplayBLE.secureOnConnect === 'function') {
+        try { this.sec2Result = await OpenDisplayBLE.secureOnConnect(this); } catch (e) {
+          this.sec2Result = 'failed';
+          this.log('Security: ' + (e && e.message ? e.message : e), 'error');
+        }
+      }
+
       if (this.onConnect) {
         this.onConnect();
       }
@@ -1421,6 +1430,13 @@ class OpenDisplayBLE {
    * to try once before prompting.
    */
   async ensureAuthenticated(getUrlKey = null) {
+    // H4: a SEC2 device is never sent the v1 login; re-open its session instead (sec2-page.js).
+    if (this.sec2Link && this.sec2Link.mode === 'sec2') {
+      if (this.sec2Link.sealed) return;
+      const r = typeof OpenDisplayBLE.secureOnConnect === 'function' ? await OpenDisplayBLE.secureOnConnect(this) : 'failed';
+      if (r !== 'sec2' && r !== 'open') throw new Error('Encryption key required');
+      return;
+    }
     if (this.encryptionSession.authenticated) return;
 
     let triedUrlKey = false;
