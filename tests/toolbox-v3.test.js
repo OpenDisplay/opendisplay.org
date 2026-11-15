@@ -228,3 +228,27 @@ test('size gate follows the connected device', async () => {
   const w2 = makeWorld({ packets: carried(), firmware: '2.3.0' });
   assert.equal(w2.api.tbCheckConfigSize(2049).ok, false);
 });
+
+test('M4: a read-back that fails after an acknowledged write is "unverified", not a failure that reverts the editor', async () => {
+  // The link drops after the write: no read-back, the migrated packets stay in the editor.
+  const gone = makeWorld({ packets: carried() });
+  const origWrite = gone.ctx.bleLib.writeConfig;
+  gone.ctx.bleLib.writeConfig = async b => { await origWrite(b); gone.ctx.bleLib.isConnected = false; };
+  assert.equal(await gone.api.tbMigrateIfNeeded(), 'unverified');
+  assert.equal(gone.writes.length, 1);
+  assert.ok(gone.ctx.instances.packets.some(p => p.pid === '177'), 'migrated packets kept (0xB1 present)');
+  assert.ok(!gone.flashes.some(m => /failed/i.test(m)));
+  // The first read fails (busy loop), the second succeeds: verified as usual.
+  const busy = makeWorld({ packets: carried() });
+  const origRead = busy.ctx.bleLib.readConfig;
+  let reads = 0;
+  busy.ctx.bleLib.readConfig = cb => (++reads === 1 ? setImmediate(() => cb(null, new Error('timeout'))) : origRead(cb));
+  assert.equal(await busy.api.tbMigrateIfNeeded(), 'done');
+  assert.equal(reads, 2);
+  // A read-back that differs is still a failure and reverts.
+  const wrong = makeWorld({ packets: carried() });
+  const before = wrong.ctx.instances.packets;
+  wrong.ctx.bleLib.readConfig = cb => setImmediate(() => cb(Uint8Array.from([5, 0, 1, 0, 0]), null));
+  assert.equal(await wrong.api.tbMigrateIfNeeded(), 'failed');
+  assert.equal(wrong.ctx.instances.packets, before);
+});

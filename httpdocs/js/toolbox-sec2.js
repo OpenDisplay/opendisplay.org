@@ -446,7 +446,8 @@
         addLog(txt('show_key_not_stored'), 'info'); tbFlash(txt('show_key_not_stored'), 'info');
         lastStored = null;
       }
-      // 3.0 restarts after a config write; give it at least 30 s to come back (BG22 pauses ~24 s).
+      // reconnect_wait (shared with py-opendisplay) says 3.0 restarts after a config write; Firmware_Unified
+      // 5d4a4db reloads the config live instead. Either way, allow at least 30 s for a dropped link.
       if (link && link.mode === 'sec2') {
         bleLib.maxReconnectAttempts = Math.max(bleLib.maxReconnectAttempts || 0, 5);
         addLog(txt('reconnect_wait'), 'info');

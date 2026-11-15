@@ -236,13 +236,33 @@ async function tbWriteRawConfig(bytes) {
     await bleLib.writeConfig(bytes);
   }
 }
+/**
+ * Read the config back after an acknowledged write. Firmware_Unified (5d4a4db) does not restart
+ * after a config write: it reloads the stored config in its main loop (efr32bg22-slc
+ * opendisplay_ble.c:2218-2220, esp32-idf main.cpp:390-394 only raises the reboot flag). A busy
+ * loop or a dropped link can still make the first read fail, so try twice and give up without
+ * calling the write failed. Returns null when no read-back was possible.
+ */
+async function tbReadBackAfterWrite() {
+  for (const wait of [800, 3000]) {
+    await bleLib.delay(wait);
+    if (!bleLib.isConnected) return null;
+    try { return await tbReadRawConfig(); } catch (e) { /* try again, then report unverified */ }
+  }
+  return null;
+}
 /** Write the editor model, read it back, and check the device kept exactly that. */
 async function tbWriteAndVerify({ expectDrive }) {
   const bytes = new Uint8Array(collectPacketBytes());
   tbAssertConfigFits(bytes);
   await tbWriteRawConfig(bytes);
-  await bleLib.delay(800);
-  const back = await tbReadRawConfig();
+  const back = await tbReadBackAfterWrite();
+  if (!back) {
+    // The write was acknowledged, so the device holds the new config; it just could not be read yet.
+    const err = new Error('The configuration was written, but it could not be read back to check it. Reconnect and read the configuration to check it.');
+    err.tbUnverified = true;
+    throw err;
+  }
   const same = V3.compareConfigs(bytes, back, tbLegacySize);
   if (!same.equal) throw new Error('The device did not keep the configuration as written (' + same.reason + ').');
   if (expectDrive) {
@@ -397,6 +417,13 @@ async function tbMigrateIfNeeded(opts = {}) {
     tbFlash('Drive data added and verified. Restart the display, then send it an image to check the panel.', 'info');
     return 'done';
   } catch (err) {
+    if (err && err.tbUnverified) {
+      // M4: written and acknowledged; keep the migrated packets in the editor, never revert to the 2.x ones.
+      renderEditor();
+      addLog('Migration written; not verified: ' + err.message, 'warning');
+      tbFlash(err.message, 'info');
+      return 'unverified';
+    }
     instances.packets = before;
     renderEditor();
     addLog('Migration failed: ' + (err && err.message ? err.message : err), 'error');
@@ -469,6 +496,7 @@ async function tbRestoreConfig(backup) {
     tbFlash('Settings restored and verified. Restart the display to apply them.', 'info');
     return 'done';
   } catch (err) {
+    if (err && err.tbUnverified) { tbFlash(err.message, 'info'); return 'unverified'; }
     tbFlash('Restoring failed: ' + (err && err.message ? err.message : err));
     return 'failed';
   }
