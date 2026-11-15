@@ -5281,7 +5281,10 @@ class OpenDisplayBLE {
       return false;
     }
     
-    if (bytes.length >= 4 && bytes[0] === 0xFF && bytes[3] === 0x00 &&
+    // [FF][cmd][err][00]; for 0x0085 the fourth byte is the mode, not 0
+    // (Firmware_Unified shared/core/od_cmd_drive.c:28 { RESP_NACK, RESP_DRIVE_WRITE_START, err, mode }).
+    if (bytes.length >= 4 && bytes[0] === 0xFF &&
+        (bytes[3] === 0x00 || bytes[1] === 0x85) &&
         (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76 ||
          bytes[1] === 0x85)) {
       const opcode = bytes[1];

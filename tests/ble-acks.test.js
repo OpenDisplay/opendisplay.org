@@ -112,3 +112,20 @@ test('a sealed frame opened twice concurrently is delivered once (counter re-che
   assert.equal((await rl.open(f6)).ok, true);   // a new counter is never a duplicate
   assert.equal(rl.rxLast, 6);
 });
+
+test('M2: a 0x0085 NACK [FF][85][err][mode] with a non-zero mode ends the upload at once', () => {
+  for (const mode of [0, 1, 3]) {
+    const b = ble();
+    let done = null;
+    b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x08, mode), 'ff8508'), true, 'mode ' + mode);
+    assert.equal(done && done.ok, false, 'mode ' + mode);
+    assert.match(String(done.err && done.err.message), /0x85/);
+  }
+  // Other opcodes still need the trailing 0, so an unrelated frame is not taken for a NACK.
+  const b = ble();
+  b.directWriteState = { active: true, onComplete: () => { throw new Error('not a NACK'); } };
+  b._clearDirectWriteAckTimer = () => {};
+  b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x70, 0x08, 0x05), 'ff700805');
+});
