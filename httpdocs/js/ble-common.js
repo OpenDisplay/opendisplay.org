@@ -3938,8 +3938,27 @@ class OpenDisplayBLE {
    * @param {number[]|null} ditherWireMap - Palette index to wire value
    * @returns {Uint8Array}
    */
-  buildWireCodes(pixels, count, colorScheme, panelIcType, ditherIndices, ditherWireMap, codeMap4 = null) {
+  buildWireCodes(pixels, count, colorScheme, panelIcType, ditherIndices, ditherWireMap, codeMap4 = null, unitCodes = null) {
     const codes = new Uint8Array(count);
+    // Firmware 3.x with a measured single-pass palette (0xB0, od-calibration.js unitPalette()):
+    // unitCodes[i] is the STORED panel code of the scheme's colour i (black, white, [yellow],
+    // [red]). 0xB0 codes are panel codes already past code_map, so they go on the wire as they
+    // are: neither codeMap4 (0xB1) nor the 2.x yellow/red swap may touch them
+    // (Firmware_Unified shared/protocol/opendisplay_structs.h, DisplayCalibrationEntry).
+    const UNIT_NAMES = { 0: ['black', 'white'], 1: ['black', 'white', 'red'],
+      2: ['black', 'white', 'yellow'], 3: ['black', 'white', 'yellow', 'red'] }[colorScheme];
+    if (unitCodes && UNIT_NAMES && unitCodes.length === UNIT_NAMES.length) {
+      if (ditherIndices && ditherIndices.length === count) {
+        for (let i = 0; i < count; i++) codes[i] = unitCodes[ditherIndices[i]] ?? 0;
+        return codes;
+      }
+      for (let i = 0; i < count; i++) {
+        const p = i * 4;
+        const at = UNIT_NAMES.indexOf(this.detectColor(pixels[p], pixels[p + 1], pixels[p + 2], colorScheme));
+        codes[i] = unitCodes[at < 0 ? 0 : at] ?? 0;
+      }
+      return codes;
+    }
     // Firmware 3.x (config-driven): the 4-colour panel codes come from the device's 0xB1
     // code_map (logical index black/white/yellow/red -> panel code), applied here and nowhere
     // else -- the per-panel-id yellow/red swap of 2.x (dither.js wireMap) must not stack on it.
@@ -4317,7 +4336,7 @@ class OpenDisplayBLE {
     return out;
   }
 
-  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null, codeMap4 = null) {
+  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null, codeMap4 = null, unitCodes = null) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     let imageWidth = imageData.width;
@@ -4332,7 +4351,8 @@ class OpenDisplayBLE {
       panelIcType,
       ditherIndices,
       ditherWireMap,
-      codeMap4
+      codeMap4,
+      unitCodes
     );
 
     if (rotation === 1 || rotation === 3) {
@@ -4893,6 +4913,9 @@ class OpenDisplayBLE {
       ditherWireMap = null,
       // 3.x only: 0xB1 code_map for the 4-colour path (see buildWireCodes). null on 2.x.
       codeMap4 = null,
+      // 3.x only: stored panel codes of a measured single-pass 0xB0 palette, in scheme order.
+      // Outranks codeMap4 and the 2.x swap (see buildWireCodes).
+      unitCodes = null,
       // Multi-pass (colour scheme 10 / bwry16). Both come from the DEVICE's own
       // config -- multipassPalette from 0xB0, driveModeIndex from 0xAE -- so the
       // website never has to carry a per-unit palette or guess a mode number.
@@ -4947,7 +4970,7 @@ class OpenDisplayBLE {
       const byteData = isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
                                      multipassPalette && multipassPalette.codeMap, rotation)
-        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4);
+        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes);
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
       

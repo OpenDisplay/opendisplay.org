@@ -1110,6 +1110,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
       <script src="/js/od-texts.js"></script>
       <script src="/js/sec2-page.js"></script>
       <script src="/js/od-v3.js"></script>
+      <script src="/js/od-calibration.js"></script>
       <!-- ?v= is a cache buster, and it is load-bearing. Browsers cache ES
            modules by URL, so a plain reload keeps serving the previous
            dither.js. This page now depends on dither.js knowing colour scheme
@@ -1272,7 +1273,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const first = deviceDriveModes.modes.find(m => m.uploadable);
             if (first) sel.value = String(first.modeIndex);
             updateDriveModeNote();
-            sel.onchange = updateDriveModeNote;
+            sel.onchange = () => {
+                updateDriveModeNote();
+                // Auto's palette follows the mode (its own 0xB0), so re-pick and re-dither.
+                if (window.OpenDisplayDither) {
+                    populatePaletteSelect(window.OpenDisplayDither);
+                    getPixelData();
+                }
+            };
             addLog(`Drive modes: ` + deviceDriveModes.modes
                 .map(m => `${m.name}(${m.colours ?? '?'}c/${m.passes}p)`).join(', '), 'success');
         }
@@ -1291,7 +1299,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (!m) { note.textContent = ''; return; }
             const parts = [];
             if (m.passes > 1) parts.push(`sends ${m.passes} frames (${m.passes}x data and refresh time)`);
-            if (m.palette) parts.push(m.palette.measured ? 'measured palette' : 'nominal palette');
+            const unit = unitPaletteInfo();
+            if (unit && unit.ok) parts.push('colours measured on this unit');
+            else if (unit) parts.push('stored palette not used (see log)');
+            else if (m.palette) parts.push(m.palette.measured ? 'measured palette' : 'nominal palette');
             if (m.tempMinC !== m.tempMaxC) parts.push(`advised ${m.tempMinC}–${m.tempMaxC} °C`);
             note.textContent = parts.join(' · ');
             // The drawing palette follows the mode, so it must be rebuilt here.
@@ -3214,6 +3225,24 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }));
         }
         /**
+         * The selected SINGLE-PASS mode's own palette (config packet 0xB0), through
+         * od-calibration.js: null when the mode carries none, {ok:false, reason} when it carries
+         * one that cannot be used (not marked measured, wrong entry count), else the palette in
+         * this scheme's colour order with each entry's stored panel code.
+         * Multi-pass modes keep their own path (driveModePaletteRGB).
+         */
+        function unitPaletteInfo() {
+            if (typeof OpenDisplayCalibration === 'undefined') return null;
+            const m = (typeof selectedDriveMode === 'function') ? selectedDriveMode() : null;
+            if (!m || m.passes !== 1) return null;
+            return OpenDisplayCalibration.unitPalette(m, currentColorScheme());
+        }
+        function unitPaletteInUse() {
+            const u = unitPaletteInfo();
+            return u && u.ok ? u : null;
+        }
+        let lastUnitPaletteReason = null;
+        /**
          * Scheme the PREVIEW should quantise against.
          *
          * The colour-scheme <select> only ever holds the panel's pixel format,
@@ -3270,7 +3299,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 // Present only for a multi-pass mode. dither.js treats a device
                 // palette as outranking both the idealised scheme tables and the
                 // built-in measured ones, because it is a measurement of THIS unit.
-                devicePalette: driveModePaletteRGB()
+                devicePalette: driveModePaletteRGB(),
+                // Single-pass: the selected mode's measured 0xB0 palette. 'Auto' prefers it
+                // over the library palette for the panel type, which beats the ideal colours.
+                unitPalette: unitPaletteInUse()
             };
         }
         function syncTuneOutputs() {
@@ -3303,6 +3335,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const scheme = previewColorScheme();
             const previous = sel.value;
             const auto = lib.paletteForPanel(displayPanelIcType, scheme);
+            const unitInfo = scheme === 10 ? null : unitPaletteInfo();
+            const unit = unitInfo && unitInfo.ok && typeof lib.unitMeasured === 'function' ? unitInfo : null;
+            const fallbackLabel = auto ? `${auto.label} (measured on another unit)` : 'ideal colors';
+            const reason = unitInfo && !unitInfo.ok ? unitInfo.reason : null;
+            if (reason && reason !== lastUnitPaletteReason) {
+                addLog(`${reason} Auto uses ${fallbackLabel} instead.`, 'warning');
+            }
+            lastUnitPaletteReason = reason;
             sel.innerHTML = '';
             const add = (value, label) => {
                 const opt = document.createElement('option');
@@ -3310,7 +3350,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 opt.textContent = label;
                 sel.appendChild(opt);
             };
-            add('auto', auto ? `Auto — ${auto.label} (measured)` : 'Auto — ideal colors');
+            add('auto', unit ? 'Auto — measured on this unit'
+                : (auto ? `Auto — ${auto.label} (measured)` : 'Auto — ideal colors'));
             add('ideal', 'Ideal colors');
             const canonical = lib.canonicalScheme(scheme);
             for (const m of lib.MEASURED) {
@@ -3400,9 +3441,9 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const summary = document.getElementById('tuningSummary');
             if (summary) {
                 const label = (lib.MODES.find(m => m.value === result.modeValue) || {}).label || result.modeValue;
-                const palette = result.measuredId
-                    ? (lib.MEASURED.find(m => m.id === result.measuredId) || {}).label
-                    : 'ideal colors';
+                const palette = result.measuredLabel
+                    || (result.measuredId ? (lib.MEASURED.find(m => m.id === result.measuredId) || {}).label : null)
+                    || 'ideal colors';
                 // Without a photo nothing is dithered; don't make it look like the chosen setting was ignored.
                 summary.textContent = sourceImage
                     ? `${label} · ${palette} · ${result.ms.toFixed(0)} ms`
@@ -3949,6 +3990,13 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     + `${driveMode.passes} passes`, 'info');
             } else if (driveMode) {
                 driveExtra.driveModeIndex = driveMode.modeIndex;
+                // The unit's own palette (0xB0): every entry goes on the wire as its stored
+                // panel code, not through code_map (0xB1) or the 2.x yellow/red swap.
+                if (ditherScheme !== 10 && dither.unitCodesUsed) {
+                    driveExtra.unitCodes = dither.wireMap.slice();
+                    addLog(`Colours: ${dither.measuredLabel || 'ideal colors'}; panel codes as `
+                        + `stored on this unit for mode '${driveMode.name}'`, 'info');
+                }
             }
             bleLib.sendCanvasToDisplay(canvas, effectiveScheme, {
                 ...driveExtra,

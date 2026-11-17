@@ -157,6 +157,26 @@ function paletteForPanel(panelIcType, scheme) {
 }
 
 /**
+ * A unit palette (od-calibration.js) as a measured-palette entry, the same shape as MEASURED.
+ * Its colours are normalised to the unit's own white (see od-calibration.js for why); the
+ * realistic preview uses unit.absolute instead.
+ * @param {{colors:Array<{r:number,g:number,b:number}>, label:string}} unit
+ * @param {number} scheme
+ */
+function unitMeasured(unit, scheme) {
+  const names = paletteNames(scheme);
+  const colors = {};
+  names.forEach((n, i) => { colors[n] = { r: unit.colors[i].r, g: unit.colors[i].g, b: unit.colors[i].b }; });
+  const accent = names.includes('red') ? 'red' : (names.includes('yellow') ? 'yellow' : 'black');
+  return {
+    id: 'unit',
+    label: unit.label || 'measured on this unit',
+    scheme: canonicalScheme(scheme),
+    palette: { scheme: canonicalScheme(scheme), colors, accent },
+  };
+}
+
+/**
  * Ideal sRGB colors for a scheme, in palette-index order.
  *
  * `devicePalette` is required for scheme 10 and ignored otherwise: the library
@@ -225,6 +245,7 @@ function pickAuto(imageData) {
  * @param {string} [opts.mode] Mode value from MODES ('auto' by default)
  * @param {string} [opts.paletteId] 'auto' | 'ideal' | measured palette id
  * @param {boolean} [opts.realistic] Preview using measured RGB instead of ideal
+ * @param {object} [opts.unitPalette] od-calibration.js unitPalette() result for the connected unit
  * @returns {{indices:Uint8Array,preview:Array,wireMap:number[],ms:number,modeValue:string,measuredId:string|null,counts:Uint32Array,names:string[]}}
  */
 function dither(imageData, opts = {}) {
@@ -241,9 +262,14 @@ function dither(imageData, opts = {}) {
   }
 
   const paletteId = opts.paletteId || 'auto';
+  // The connected unit's own measured palette (0xB0, single-pass; od-calibration.js
+  // unitPalette()). It is in this scheme's palette-index order, so it stands in for a library
+  // measured palette. Order for 'auto': this unit > library palette for the panel > ideal.
+  const unit = (scheme !== BWRY16 && opts.unitPalette && opts.unitPalette.ok
+    && opts.unitPalette.colors.length === paletteNames(scheme).length) ? opts.unitPalette : null;
   let measured = null;
   if (paletteId === 'auto') {
-    measured = paletteForPanel(panelIcType, scheme);
+    measured = unit ? unitMeasured(unit, scheme) : paletteForPanel(panelIcType, scheme);
   } else if (paletteId !== 'ideal') {
     const chosen = MEASURED_BY_ID.get(paletteId);
     if (chosen && chosen.scheme === canonicalScheme(scheme)) measured = chosen;
@@ -283,9 +309,14 @@ function dither(imageData, opts = {}) {
 
   // With a device palette the measured colours ARE the honest preview, so
   // there is no idealised alternative to fall back to.
+  // A unit palette dithers against colours normalised to the unit's white; its realistic
+  // preview is the ABSOLUTE measurement (od-calibration.js).
+  const realisticColors = (unit && measured && measured.id === 'unit' && Array.isArray(unit.absolute))
+    ? unit.absolute.map((c) => ({ r: c.r, g: c.g, b: c.b }))
+    : result.palette;
   const preview = devicePalette
     ? result.palette
-    : ((measured && opts.realistic) ? result.palette : idealPalette(scheme));
+    : ((measured && opts.realistic) ? realisticColors : idealPalette(scheme));
 
   const counts = new Uint32Array(result.palette.length);
   for (let i = 0; i < result.indices.length; i++) counts[result.indices[i]]++;
@@ -293,10 +324,14 @@ function dither(imageData, opts = {}) {
   return {
     indices: result.indices,
     preview,
-    wireMap: wireMap(scheme, panelIcType),
+    // With a unit palette the wire value of each entry is its STORED panel code, whatever
+    // the colours were matched against: never the yellow/red swap table, never code_map.
+    wireMap: unit ? unit.codes.slice() : wireMap(scheme, panelIcType),
     ms,
     modeValue: auto ? modeLabelFor(mode) : modeValue,
     measuredId: measured ? measured.id : null,
+    measuredLabel: measured ? measured.label : null,
+    unitCodesUsed: Boolean(unit),
     counts,
     names: paletteNames(scheme, result.palette.length),
     devicePaletteUsed: Boolean(devicePalette),
@@ -339,6 +374,7 @@ window.OpenDisplayDither = {
   wireMap,
   canonicalScheme,
   paletteForPanel,
+  unitMeasured,
   idealPalette,
   paletteNames,
   devicePaletteToColorPalette,

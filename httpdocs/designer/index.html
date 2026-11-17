@@ -657,6 +657,7 @@
       <script src="/js/od-texts.js"></script>
       <script src="/js/sec2-page.js"></script>
       <script src="/js/od-v3.js"></script>
+      <script src="/js/od-calibration.js"></script>
   <script src="/js/pako.js"></script>
   <script>
     let currentPreset = null;
@@ -723,6 +724,21 @@
       return deviceDriveModes.modes.find(m => m.modeIndex === i) || null;
     }
 
+    /**
+     * The selected SINGLE-PASS mode's own palette (0xB0) through od-calibration.js: null when
+     * the mode has none, {ok:false, reason} when it cannot be used, else the stored panel code
+     * per scheme colour. The designer does not dither (flat graphics, nearest scheme colour),
+     * so it takes the codes; the colours stay the scheme's.
+     */
+    function unitPaletteInfo() {
+      if (typeof OpenDisplayCalibration === 'undefined') return null;
+      const m = selectedDriveMode();
+      if (!m || m.passes !== 1) return null;
+      return OpenDisplayCalibration.unitPalette(m,
+        parseInt(document.getElementById('colorSchemeSelect').value, 10) || 0);
+    }
+    let lastUnitPaletteReason = null;
+
     function updateDriveModeNote() {
       const note = document.getElementById('driveModeNote');
       const m = selectedDriveMode();
@@ -732,7 +748,17 @@
       if (m.passes > 1) {
         parts.push(`sends ${m.passes} frames (${m.passes}x the data and refresh time)`);
       }
-      if (m.palette) {
+      const unit = unitPaletteInfo();
+      const reason = unit && !unit.ok ? unit.reason : null;
+      if (reason && reason !== lastUnitPaletteReason && typeof addBLELog === 'function') {
+        addBLELog(`${reason} The panel codes come from the device's code map instead.`, 'warning');
+      }
+      lastUnitPaletteReason = reason;
+      if (unit && unit.ok) {
+        parts.push('panel codes measured on this unit');
+      } else if (unit) {
+        parts.push('stored palette not used (see log)');
+      } else if (m.palette) {
         parts.push(m.palette.measured ? 'measured palette' : 'nominal palette');
       }
       if (m.tempMinC !== m.tempMaxC) {
@@ -4203,6 +4229,13 @@
                                                { codeMap: deviceDriveModes.codeMap });
       } else if (driveMode) {
         extra.driveModeIndex = driveMode.modeIndex;
+        // The unit's own palette (0xB0): each colour goes on the wire as its stored panel
+        // code, never through code_map (0xB1) or the 2.x yellow/red swap.
+        const unit = unitPaletteInfo();
+        if (unit && unit.ok) {
+          extra.unitCodes = unit.codes.slice();
+          addBLELog(`Panel codes as measured on this unit for mode '${driveMode.name}'`, 'info');
+        }
       }
 
       addBLELog(`Sending canvas to display: ${canvas.width}x${canvas.height}, `
