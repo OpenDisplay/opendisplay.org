@@ -2670,7 +2670,7 @@
       "connectorPins": [
         24
       ],
-      "panelIcType": "3",
+      "panelIcType": "4",
       "config": {
         "pixel_width": "128",
         "pixel_height": "0xFA",
@@ -2776,11 +2776,29 @@
         "pixel_height": "0x128",
         "active_width_mm": "29",
         "active_height_mm": "67",
-        "partial_update_support": "0",
+        "partial_update_support": "1",
         "color_scheme": "0",
         "full_update_mC": "15"
       },
       "index": 7
+    },
+    {
+      "id": "ep293-128x296",
+      "name": "2.9\" Monochrome (296×128)",
+      "connectorPins": [
+        24
+      ],
+      "panelIcType": "5",
+      "config": {
+        "pixel_width": "0x80",
+        "pixel_height": "0x128",
+        "active_width_mm": "29",
+        "active_height_mm": "67",
+        "partial_update_support": "1",
+        "color_scheme": "0",
+        "full_update_mC": "15"
+      },
+      "index": 54
     },
     {
       "id": "ep29r-128x296",
@@ -2928,24 +2946,6 @@
       "index": 40
     },
     {
-      "id": "ep397-800x480-4gray",
-      "name": "3.97\" GDEM0397T81P 4-gray (800×480)",
-      "connectorPins": [
-        24
-      ],
-      "panelIcType": "70",
-      "config": {
-        "pixel_width": "0x320",
-        "pixel_height": "0x1e0",
-        "active_width_mm": "86",
-        "active_height_mm": "52",
-        "partial_update_support": "0",
-        "color_scheme": "5",
-        "full_update_mC": "16"
-      },
-      "index": 34
-    },
-    {
       "id": "ep397yr-800x480",
       "name": "3.97\" GDEM0397F81 BWRY (800×480)",
       "connectorPins": [
@@ -3063,24 +3063,6 @@
       "index": 12
     },
     {
-      "id": "ep426-800x480-4g",
-      "name": "4.26\" Monochrome 4gray (800×480)",
-      "connectorPins": [
-        24
-      ],
-      "panelIcType": "40",
-      "config": {
-        "pixel_width": "0x320",
-        "pixel_height": "0x1e0",
-        "active_width_mm": "93",
-        "active_height_mm": "56",
-        "partial_update_support": "0",
-        "color_scheme": "5",
-        "full_update_mC": "10"
-      },
-      "index": 41
-    },
-    {
       "id": "ep583-648x480",
       "name": "5.83\" Monochrome (648×480)",
       "connectorPins": [
@@ -3115,24 +3097,6 @@
         "full_update_mC": "42"
       },
       "index": 14
-    },
-    {
-      "id": "ep75-800x480-4gray",
-      "name": "7.5\" Monochrome 4-gray (800×480)",
-      "connectorPins": [
-        24
-      ],
-      "panelIcType": "60",
-      "config": {
-        "pixel_width": "0x320",
-        "pixel_height": "0x1e0",
-        "active_width_mm": "163",
-        "active_height_mm": "98",
-        "partial_update_support": "0",
-        "color_scheme": "5",
-        "full_update_mC": "42"
-      },
-      "index": 36
     },
     {
       "id": "ep73-spectra-800x480",
