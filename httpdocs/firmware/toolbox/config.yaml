@@ -138,14 +138,15 @@ ble_proto:
           5:
             name: nm420_init
             description: 'RockBase NM-EPD-420 low-power init on ESP32 (structs 2.6): peripheral and ADC
-              enable pins LOW, held LOW in deep sleep. Firmware 3.2 for nRF54 reads the same bit as BLE
-              Channel Sounding (RAS reflector).'
+              enable pins LOW, held LOW in deep sleep.'
           6:
             name: pwr_pin_active_low
             description: 'Provisional (3.0): pwr_pin switches the panel rail on when LOW (P-MOSFET high-side
               switch). Honoured by the Telink TLSR825x target only'
           7:
-            name: reserved_7
+            name: channel_sounding
+            description: 'BLE Channel Sounding reflector (nRF54L): advertise RAS 0x185B and answer ranging
+              on connect (structs 2.7; was bit 5 before firmware 3.2)'
       - name: pwr_pin
         size: 1
         description: Power pin number (if present); 0xFF if not present

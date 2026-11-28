@@ -2063,7 +2063,7 @@
       "systemConfig": {
         "ic_type": "7",
         "communication_modes": "0x1",
-        "device_flags": "0x21",
+        "device_flags": "0xa1",
         "pwr_pin": "0xff",
         "reserved": "0x0"
       },
@@ -2114,7 +2114,7 @@
       "systemConfig": {
         "ic_type": "8",
         "communication_modes": "0x1",
-        "device_flags": "0x21",
+        "device_flags": "0xa1",
         "pwr_pin": "0xff",
         "reserved": "0x0"
       },
