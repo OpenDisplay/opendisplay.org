@@ -679,15 +679,6 @@
         "clk": "7",
         "cs2": "2"
       },
-      "led": {
-        "instance_number": "0x0",
-        "led_type": "0",
-        "led_1_r": "38",
-        "led_2_g": "6",
-        "led_3_b": "16",
-        "led_4": "0",
-        "led_flags": "0x2"
-      },
       "buzzerConfig": {
         "instance_number": "0x0",
         "drive_pin": "45",
@@ -3516,7 +3507,7 @@
     },
     {
       "id": "ep133a-spectra-1200x1600",
-      "name": "13.3\" Spectra 6 Color dual-CS (1200×1600, bwgbry_split)",
+      "name": "13.3\" Spectra 6 Color dual-CS (1200×1600, bwgbry, two halves)",
       "connectorPins": [
         60
       ],
@@ -3527,14 +3518,26 @@
         "active_width_mm": "203",
         "active_height_mm": "271",
         "partial_update_support": "0",
-        "color_scheme": "8",
-        "full_update_mC": "2875"
+        "color_scheme": "4",
+        "full_update_mC": "2875",
+        "frame_split": "1"
       },
+      "driveVerified": "glass 2026-11-28: 13.3in on reTerminal E1004 (ESP32-S3), ODD89585, mode full, scheme 4 + HALVES (Firmware_Unified glass_reports, 0x0042)",
+      "drivePackets": [
+        {
+          "pid": "177",
+          "raw": "00010160ea000000010203010b0202000008010202000000"
+        },
+        {
+          "pid": "174",
+          "raw": "000066756c6c00000000000000000401000000ffffffffffffffff000000000000000015010a74000c0cd9dddd15155500050a0007f04955135d051000080107f04955135d051000050a000008000300df690008010300df6900050a0000080004a544540000050a0002503700080102503700050a00000800036003030008010360030300050a0000080002861000080102861000050a0000080002e32200080102e32200050a00000800056104b00320000801056104b0032000050a0000080007010f00282c283800050a0002b60700050a000306e02000050a0002b70100050a000305e02000050a0002b00100050a0002b10200050a0001040008010104000100080002e00100080102e0010001000800011000070002000801011000070102021201000800021201000102020000080102020000010000"
+        }
+      ],
       "index": 37
     },
     {
       "id": "ep709-spectra-1200x1600",
-      "name": "7.09\" Spectra 6 Color dual-CS (1200×1600, bwgbry_split)",
+      "name": "7.09\" Spectra 6 Color dual-CS (1200×1600, bwgbry, two halves)",
       "connectorPins": [
         60
       ],
@@ -3545,9 +3548,21 @@
         "active_width_mm": "108",
         "active_height_mm": "144",
         "partial_update_support": "0",
-        "color_scheme": "8",
-        "full_update_mC": "2875"
+        "color_scheme": "4",
+        "full_update_mC": "2875",
+        "frame_split": "1"
       },
+      "driveVerified": "glass 2026-11-28: the 13.3in panel on reTerminal E1004; same 0x0042 drive data, this panel size not on glass, mode full, scheme 4 + HALVES (Firmware_Unified glass_reports, 0x0042)",
+      "drivePackets": [
+        {
+          "pid": "177",
+          "raw": "00010160ea000000010203010b0202000008010202000000"
+        },
+        {
+          "pid": "174",
+          "raw": "000066756c6c00000000000000000401000000ffffffffffffffff000000000000000015010a74000c0cd9dddd15155500050a0007f04955135d051000080107f04955135d051000050a000008000300df690008010300df6900050a0000080004a544540000050a0002503700080102503700050a00000800036003030008010360030300050a0000080002861000080102861000050a0000080002e32200080102e32200050a00000800056104b00320000801056104b0032000050a0000080007010f00282c283800050a0002b60700050a000306e02000050a0002b70100050a000305e02000050a0002b00100050a0002b10200050a0001040008010104000100080002e00100080102e0010001000800011000070002000801011000070102021201000800021201000102020000080102020000010000"
+        }
+      ],
       "index": 42
     },
     {

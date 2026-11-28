@@ -88,9 +88,9 @@ test('config size limit per target and generation', () => {
   assert.equal(V3.checkConfigSize(2144, 'bg22', 'v3').ok, true);
 });
 
-test('drive db: fallback from the inline presets (seven glass BWRY, two Telink-only)', () => {
-  assert.equal(dbFallback.size, 9);
-  for (const t of [28, 30, 54, 56, 58, 64, 78]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
+test('drive db: fallback from the inline presets (seven glass BWRY, 0x0042, two Telink-only)', () => {
+  assert.equal(dbFallback.size, 10);
+  for (const t of [28, 30, 54, 56, 58, 64, 66, 78]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
   for (const t of [0xF001, 0xF002]) {
     const e = dbFallback.get(t);
     assert.equal(e.usable, false, 'Telink panel ' + t + ' is not usable outside its class');
@@ -117,7 +117,9 @@ test('drive db: generated file covers every bb_epaper preset, glass entries matc
     }
     // The 2.x fields an old client keys on must agree with what the preset writes into 0x20.
     // (A 3.x-only display never meets a 2.x client.)
-    if (!d.v3Only && e.legacy && e.legacy.color_scheme != null) assert.equal(Number(d.config.color_scheme), e.legacy.color_scheme, d.id + ' color_scheme');
+    // A scheme 4 + HALVES preset goes to 2.x as scheme 8 (v2DisplayFields).
+    const v2Scheme = (V3.v2DisplayFields(d.config, 'v2') || d.config).color_scheme;
+    if (!d.v3Only && e.legacy && e.legacy.color_scheme != null) assert.equal(Number(v2Scheme), e.legacy.color_scheme, d.id + ' color_scheme');
   }
 });
 
@@ -172,7 +174,8 @@ test('drive db: blocked entries are not usable and say why; the 4.2in palette is
     }
   }
   assert.equal(V3.driveEntryFor(db, 78, 'default').usable, true);
-  assert.equal(V3.driveEntryFor(db, 78, 'bg22').usable, false);
+  // Firmware_Unified ddc789f marks 0x004E glass in every target view (its one report is an EE04).
+  assert.equal(V3.driveEntryFor(db, 78, 'bg22').usable, generated.panels['0x004E'].targets.bg22.verified === 'glass');
   assert.equal(V3.driveEntryFor(db, 51, 'default').usable, false);
   // Firmware 3.2.0: the 4.2in palette is an i1Pro measurement (OD01AAA9), no longer a doubt.
   // The doubt flag itself stays data-driven (fixture).

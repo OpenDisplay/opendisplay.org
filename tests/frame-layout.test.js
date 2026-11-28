@@ -180,3 +180,30 @@ test('0x004E preset: 3.x only, glass, its layout in its config, drive bytes equa
   assert.equal(V3.v3DisplayFields(d.config, db.get(78), 'v3'), null, 'the preset already writes the entry layout');
   assert.equal(V3.driveEntryFor(db, 78, 'default').usable, true);
 });
+
+test('0x0042 presets (13.3in, 7.09in): scheme 4 + HALVES on 3.x, glass drive bytes inline; scheme 8 on 2.x', () => {
+  for (const id of ['ep133a-spectra-1200x1600', 'ep709-spectra-1200x1600']) {
+    const d = presets.displays.find(x => x.id === id);
+    assert.ok(d, id);
+    assert.notEqual(d.v3Only, true, id + ' still offered to 2.x devices');
+    assert.deepEqual([d.config.color_scheme, d.config.frame_split], ['4', '1'], id);
+    assert.deepEqual(d.drivePackets.map(p => p.pid + ':' + p.raw), generated.panels['0x0042'].packets.map(p => p.id + ':' + p.body_hex), id);
+    assert.equal(V3.v3DisplayFields(d.config, db.get(66), 'v3'), null, id + ': already the 3.2 form');
+    const v2 = V3.v2DisplayFields(d.config, 'v2');
+    assert.equal(v2.color_scheme, '8', id);
+    for (const k of V3.FRAME_LAYOUT_FIELDS) assert.equal(v2[k], '0x0', id + ' ' + k);
+    assert.equal(V3.v2DisplayFields(d.config, 'unknown').color_scheme, '8', 'an unknown version is written like 2.x');
+    assert.equal(V3.v2DisplayFields(d.config, 'v3'), null);
+  }
+  assert.equal(generated.panels['0x0042'].verified, 'glass');
+  assert.equal(V3.driveEntryFor(db, 66, 'default').usable, true);
+  // Other presets are never touched for 2.x.
+  assert.equal(V3.v2DisplayFields({ color_scheme: '4', frame_split: '0x0' }, 'v2'), null);
+  assert.equal(V3.v2DisplayFields({ color_scheme: '3', frame_split: '1' }, 'v2'), null);
+});
+
+test('reTerminal E1004: no LED packet (its old led_1_r was the panel reset pin, GPIO 38)', () => {
+  const b = presets.driverBoards.find(x => x.id === 'reterminal-e1004');
+  assert.equal(b.led, undefined);
+  assert.equal(b.displayPins.reset, '38');
+});

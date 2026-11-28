@@ -532,6 +532,20 @@
     return Object.keys(change).length ? { fields: change, lines } : null;
   }
 
+  /**
+   * The inverse for a 2.x target: firmware 2.x has no frame layout (offsets 33-41 are reserved
+   * there) and draws a two-controller 6-colour panel as colour scheme 8. A preset written as
+   * scheme 4 + frame_split HALVES goes to 2.x as scheme 8 with the layout bytes zero; any other
+   * preset is unchanged (null).
+   */
+  function v2DisplayFields(fields, gen) {
+    if (isConfigDriven(gen) || !fields) return null;
+    if (num(fields.color_scheme) !== SCHEME_BWGBRY || num(fields.frame_split) !== 1) return null;
+    const change = { color_scheme: String(SCHEME_BWGBRY_SPLIT) };
+    for (const k of FRAME_LAYOUT_FIELDS) change[k] = '0x0';
+    return change;
+  }
+
   /** Statuses whose packets may be written to a device. 'differs' (replay mismatch) is not. */
   const USABLE_STATUS = Object.freeze(['glass', 'equivalent']);
   /**
@@ -1304,7 +1318,7 @@
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,
     identifyPreset, planMigration, applyMigration, describePlan,
-    FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields,
+    FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields, v2DisplayFields,
     crc16ccitt, outerCrc, walkConfig, compareConfigs, verifyDriveReadback,
     parseReadIdent, NACK, explainNack, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
     makeBackup, parseBackup, backupFileName

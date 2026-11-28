@@ -4480,7 +4480,7 @@ function createDisplayConfig(display, driverBoardId) {
       ? `${config.rotation}`
       : '0');
 
-  return {
+  const fields = {
     instance_number: '0x0',
     display_technology: '1',
     // 2.x id or the 3.0 drive preset id (v3PanelIcType), by the firmware the config is for.
@@ -4521,6 +4521,11 @@ function createDisplayConfig(display, driverBoardId) {
     row_order: config.row_order || '0x0',
     reserved: '0x0'
   };
+  // A scheme 4 + HALVES preset (0x0042) goes to firmware 2.x as scheme 8, its old form.
+  if (typeof OpenDisplayV3 !== 'undefined' && typeof tbTargetGeneration === 'function') {
+    Object.assign(fields, OpenDisplayV3.v2DisplayFields(fields, tbTargetGeneration()) || {});
+  }
+  return fields;
 }
 
 
