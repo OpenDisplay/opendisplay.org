@@ -1111,6 +1111,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
       <script src="/js/sec2-page.js"></script>
       <script src="/js/od-v3.js"></script>
       <script src="/js/od-calibration.js"></script>
+      <script src="/js/od-frame-layout.js"></script>
       <!-- ?v= is a cache buster, and it is load-bearing. Browsers cache ES
            modules by URL, so a plain reload keeps serving the previous
            dither.js. This page now depends on dither.js knowing colour scheme
@@ -1133,6 +1134,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         let canvasRotation = 0; // extra rotation chosen by the user via the rotate button
         let transmissionModes = null;
         let displayPanelIcType = null; // needed for EP426/EP368 4-gray LUT v2
+        let displayFrameLayout = null; // 0x20 frame layout fields (firmware 3.2); used on 3.x only
         let displayPartialUpdateSupport = 0;
         const partialDemo = {
             running: false,
@@ -1239,6 +1241,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
          * (identity when the device carries none -- it cannot drive without 0xB1 anyway); on
          * 2.x / unknown null, so the 2.x per-panel-id mapping stays exactly as it was.
          */
+        /**
+         * Firmware 3.x: the device's 0x20 frame layout (all zero = the linear frame). The device
+         * forwards uploaded bytes unchanged, so the encoder packs the frame in this order. 2.x /
+         * unknown: null (2.x ignores those bytes and packs scheme 8 itself).
+         */
+        function deviceFrameLayout() {
+            if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview))) return null;
+            return displayFrameLayout || OpenDisplayFrameLayout.IDENTITY;
+        }
         function deviceCodeMap4() {
             if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview))) return null;
             return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
@@ -3798,7 +3809,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 canvas, scheme, displayRotation, widthInput, heightInput, displayPanelIcType,
                 usable ? usable.indices : null,
                 usable ? usable.wireMap : null,
-                deviceCodeMap4()
+                deviceCodeMap4(), null, deviceFrameLayout()
             );
             downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), `opendisplay-${canvas.width}x${canvas.height}-scheme${scheme}.bin`);
             addLog(`Exported ${bytes.length} bytes for color scheme ${scheme}.`, 'info');
@@ -4009,6 +4020,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 ditherIndices: dither.indices,
                 ditherWireMap: dither.wireMap,
                 codeMap4: deviceCodeMap4(),
+                frameLayout: deviceFrameLayout(),
                 onProgress: extraOptions.onProgress || ((current, total) => {
                     const progress = Math.floor((current / total) * 100);
                     setProgressBar(true, progress);
@@ -4331,6 +4343,18 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     displayRotation = (deviceRotation + canvasRotation) % 4;
                     transmissionModes = tm;
                     displayPanelIcType = displayCfg.panelIcType != null ? Number(displayCfg.panelIcType) : null;
+                    displayFrameLayout = displayCfg.frameLayout || null;
+                    if (displayFrameLayout && !OpenDisplayFrameLayout.isDefault(displayFrameLayout)) {
+                        const l = displayFrameLayout;
+                        addLog(`Frame layout: split ${l.frame_split}, scan 0x${l.frame_scan.toString(16)}, `
+                            + `part ${l.part_width}/${l.part_stride}, row order ${l.row_order}, `
+                            + `invert ${l.plane_invert}, pack ${l.pixel_pack} (firmware 3.2)`, 'info');
+                    }
+                    if (Number(colorScheme) === 8 && deviceFrameLayout()) {
+                        addLog('This device stores colour scheme 8, which firmware 3.2 no longer accepts: '
+                            + 'it refuses uploads until the configuration is written again with colour scheme 4 '
+                            + 'and frame split "halves". Open the Toolbox (Edit configuration), which offers that rewrite.', 'warning');
+                    }
                     displayPartialUpdateSupport = Number(displayCfg.partialUpdateSupport) || 0;
                     setPartialDemoUI(displayPartialUpdateSupport > 0);
                     if (displayPartialUpdateSupport === 2) {

@@ -136,8 +136,10 @@ ble_proto:
             description: 74AHC1G79 D-FF power latch; pwr_pin_2=D (hold data), pwr_pin_3=CP (clock). No
               power-button poll; command 0x0052 releases latch
           5:
-            name: channel_sounding
-            description: BLE Channel Sounding (RAS reflector) enabled when firmware supports it (nRF54)
+            name: nm420_init
+            description: 'RockBase NM-EPD-420 low-power init on ESP32 (structs 2.6): peripheral and ADC
+              enable pins LOW, held LOW in deep sleep. Firmware 3.2 for nRF54 reads the same bit as BLE
+              Channel Sounding (RAS reflector).'
           6:
             name: pwr_pin_active_low
             description: 'Provisional (3.0): pwr_pin switches the panel rail on when LOW (P-MOSFET high-side
@@ -717,6 +719,9 @@ ble_proto:
           77:
             name: ep42r3_400x300
             description: DEPG0420 / GDEY042Z98 4.2" B/W/R (SSD1683)
+          78:
+            name: ep579yr_792x272
+            description: GDEY0579F52 5.79" BWRY (two IST7158; frame_split halves, row_order fold; firmware 3.2)
           1000:
             name: uc8176_420_bw
             description: UC8176 4.2" B/W
@@ -918,8 +923,9 @@ ble_proto:
             description: 7color
           8:
             name: bwgbry_split
-            description: Spectra 6 same nibbles as bwgbry, packed left-half plane then right-half plane
-              (dual-CS panels, no device framebuffer)
+            description: 'Retired (firmware 3.2 refuses uploads to a device that stores it). Firmware 2.x:
+              Spectra 6 same nibbles as bwgbry, packed left-half plane then right-half plane (dual-CS
+              panels). Firmware 3.x: write bwgbry (4) with frame_split halves; the bytes are the same.'
           10:
             name: bwry16
             description: 'BWRY driven multi-pass for 16 colours. Pixel packing is IDENTICAL to bwry
@@ -993,9 +999,98 @@ ble_proto:
       - name: full_update_mC
         size: 2
         description: Energy consumed for a full update in mC
+      - name: frame_split
+        size: 1
+        description: 'Frame layout (structs 2.5, firmware 3.2): how the frame is cut into parts, one
+          per controller. All seven layout fields 0 = the plain linear frame. The device forwards
+          uploaded bytes unchanged, so the host packs the frame in this layout; firmware 3.2 refuses
+          undefined values.'
+        enum:
+          0:
+            name: none
+            description: one part, the whole frame
+          1:
+            name: halves
+            description: left part, then right part (one IMAGE_SLICE each)
+      - name: frame_scan
+        size: 1
+        description: Frame layout order within each part (bitfield; bits 4-7 must be 0)
+        bits:
+          0:
+            name: column_major
+            description: packed bytes are sent column by column
+          1:
+            name: mirror_x
+            description: columns of each part reversed
+          2:
+            name: mirror_y
+            description: rows of each part reversed
+          3:
+            name: lsb_first
+            description: first pixel in the least significant bits of a byte
+          4:
+            name: reserved_4
+          5:
+            name: reserved_5
+          6:
+            name: reserved_6
+          7:
+            name: reserved_7
+      - name: part_width
+        size: 2
+        description: Columns each part carries on the wire; 0 = width / parts. Must be 0 without frame_split
+      - name: part_stride
+        size: 2
+        description: Panel column where the next part starts, relative to this one; 0 = part_width. Must
+          be 0 without frame_split
+      - name: plane_invert
+        size: 1
+        description: Invert the bits of a plane on the wire (bitfield; bits 2-7 must be 0)
+        bits:
+          0:
+            name: plane_0
+            description: invert plane 0
+          1:
+            name: plane_1
+            description: invert plane 1 (two-plane schemes only)
+          2:
+            name: reserved_2
+          3:
+            name: reserved_3
+          4:
+            name: reserved_4
+          5:
+            name: reserved_5
+          6:
+            name: reserved_6
+          7:
+            name: reserved_7
+      - name: pixel_pack
+        size: 1
+        description: Byte packing of the frame
+        enum:
+          0:
+            name: scheme
+            description: as color_scheme packs
+          1:
+            name: nibble
+            description: one pixel per nibble, the 2-bit code in the low bits
+      - name: row_order
+        size: 1
+        description: Order the rows of each part are sent in
+        enum:
+          0:
+            name: linear
+            description: top to bottom
+          1:
+            name: fold
+            description: h-1, 0, h-2, 1, ... (an odd height ends on the middle row)
+          2:
+            name: interleave
+            description: rows y and y+1 as one stream; per column (x, y+1) then (x, y)
       - name: reserved
-        size: 13
-        description: Reserved bytes for future use
+        size: 4
+        description: Reserved bytes, must be 0 (firmware 3.2 refuses a config that sets them)
     33:
       name: led
       required: false
@@ -1091,6 +1186,9 @@ ble_proto:
             name: npm1300
             description: Nordic nPM1300 PMIC. Bit-bang I2C via data_bus (bus_id); default addr 0x6B. Voltage
               in MSD 14–15; packed SOC/charging byte like BQ27220 (SOC estimated from VBAT)
+          7:
+            name: aht20
+            description: AHT20 (I2C 0x38). Wake-time sample in the SHT40 3-byte MSD format
           8:
             name: pcf8563_rtc
             description: NXP PCF8563 / BM8563 RTC (I2C 0x51) as a power-off wake source. With pwr_latch, deep sleep releases the latch and the RTC INT powers the board back on (M5Paper). Publishes no MSD data (msd_data_start_byte 0xFF)

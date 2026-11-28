@@ -397,13 +397,16 @@
       if (pid === 0xAE) {
         if (b.length < 37) { problems.push('0xAE body shorter than its 37-byte head'); continue; }
         const len = b[35] | (b[36] << 8);
-        if (37 + len !== b.length) { problems.push('0xAE mode ' + b[1] + ': seq_len ' + len + ' does not match the body'); continue; }
-        seq = b.subarray(37); what = 'mode ' + b[1]; cap = null;  // streamed: no byte cap
+        // A v1 mode tail may follow seq (Firmware_Unified docs/REFRESH_MODES.md: 4 B, host
+        // information; the device ignores it and refuses only a seq that overruns the body).
+        if (37 + len > b.length) { problems.push('0xAE mode ' + b[1] + ': seq_len ' + len + ' overruns the body'); continue; }
+        seq = b.subarray(37, 37 + len); what = 'mode ' + b[1]; cap = null;  // streamed: no byte cap
       } else {
         if (b.length < 13) { problems.push('0xB1 body shorter than its 13-byte head'); continue; }
-        if (13 + b[12] !== b.length) { problems.push('0xB1: sleep_seq_len ' + b[12] + ' does not match the body'); continue; }
+        // A v1 panel tail (9 B: lut_family, busy_timeout_s, ...) may follow sleep_seq.
+        if (13 + b[12] > b.length) { problems.push('0xB1: sleep_seq_len ' + b[12] + ' overruns the body'); continue; }
         if (!b[12]) continue;
-        seq = b.subarray(13); what = 'sleep sequence'; cap = L.sleep_max;
+        seq = b.subarray(13, 13 + b[12]); what = 'sleep sequence'; cap = L.sleep_max;
       }
       const w = walkSequence(seq);
       if (!w.ok) { problems.push(what + ': ' + w.error); continue; }
@@ -480,6 +483,55 @@
     }
     return out;
   }
+  // ---- frame layout (DisplayConfig 0x20 offsets 33-41, structs 2.5, firmware 3.2) ------------
+  const FRAME_LAYOUT_FIELDS = ['frame_split', 'frame_scan', 'part_width', 'part_stride', 'plane_invert', 'pixel_pack', 'row_order'];
+  /** A drive preset's `frame_layout` object as all seven fields (missing = 0), or null without one. */
+  function frameLayoutOfEntry(fl) {
+    if (!fl || typeof fl !== 'object') return null;
+    const out = {};
+    for (const k of FRAME_LAYOUT_FIELDS) out[k] = num(fl[k]) || 0;
+    return out;
+  }
+  /** The frame layout an editor 0x20 packet stores (missing fields read as 0). */
+  function frameLayoutOfFields(fields) {
+    const out = {};
+    for (const k of FRAME_LAYOUT_FIELDS) out[k] = num(fields && fields[k]) || 0;
+    return out;
+  }
+  function sameFrameLayout(a, b) { return FRAME_LAYOUT_FIELDS.every(k => (a[k] || 0) === (b[k] || 0)); }
+  const SCHEME_BWGBRY_SPLIT = 8, SCHEME_BWGBRY = 4;
+  /**
+   * What firmware 3.x needs in 0x20 for this panel, next to the drive packets: the entry's frame
+   * layout, and colour scheme 4 + frame_split HALVES instead of the retired scheme 8 (the same
+   * bytes; 3.2 refuses uploads to a device that stores 8). 2.x is untouched: its firmware
+   * ignores the layout bytes and still needs scheme 8.
+   * @param {object} fields the 0x20 editor fields (color_scheme, frame_split, ...)
+   * @param {object|null} entry drive db entry (driveEntryFor), may be null
+   * @param {string} gen firmwareGeneration()
+   * @returns {null | {fields: object, lines: string[]}} the fields to change, or null when none
+   */
+  function v3DisplayFields(fields, entry, gen) {
+    if (!isConfigDriven(gen) || !fields) return null;
+    const change = {}, lines = [];
+    const scheme = num(fields.color_scheme);
+    let want = entry && entry.frameLayout ? Object.assign({}, entry.frameLayout) : null;
+    if (scheme === SCHEME_BWGBRY_SPLIT) {
+      change.color_scheme = String(SCHEME_BWGBRY);
+      lines.push('Change: colour scheme 8 (retired in firmware 3.2) to colour scheme 4 with frame split "halves" (the same bytes)');
+      want = want || Object.assign(frameLayoutOfFields({}), { frame_split: 1 });
+      if (!want.frame_split) want.frame_split = 1;
+    }
+    if (want) {
+      const have = frameLayoutOfFields(fields);
+      if (!sameFrameLayout(have, want)) {
+        for (const k of FRAME_LAYOUT_FIELDS) if ((have[k] || 0) !== (want[k] || 0)) change[k] = '0x' + want[k].toString(16);
+        lines.push('Change: frame layout to ' + FRAME_LAYOUT_FIELDS.filter(k => want[k]).map(k => k + ' ' + want[k]).join(', ')
+          + (FRAME_LAYOUT_FIELDS.some(k => want[k]) ? '' : 'linear') + ' (firmware 3.2 panel byte order)');
+      }
+    }
+    return Object.keys(change).length ? { fields: change, lines } : null;
+  }
+
   /** Statuses whose packets may be written to a device. 'differs' (replay mismatch) is not. */
   const USABLE_STATUS = Object.freeze(['glass', 'equivalent']);
   /**
@@ -495,7 +547,9 @@
   function driveView(src, cls) {
     const status = String(src.status || (src.packets && src.packets.length ? 'equivalent' : 'blocked'));
     const packets = normalizePacketList((src.packets || []).map(p => ({ pid: p.id != null ? p.id : p.pid, raw: p.body_hex != null ? p.body_hex : p.raw })));
-    let usable = USABLE_STATUS.includes(status) && packets.length > 0;
+    // Data reported on glass is writable whatever its replay status: a hand-written panel with no
+    // 2.x driver (0x004E) has no equivalence to check, so its status stays 'untested'.
+    let usable = (USABLE_STATUS.includes(status) || normalizeVerified(src.verified) === 'glass') && packets.length > 0;
     let blockedReason = '';
     // The client's own caps, not the file's `limits`: the check must not trust the data it checks.
     const limits = cls ? Object.assign({}, TARGET_CLASS_LIMITS[normalizeClass(cls)]) : null;
@@ -549,6 +603,9 @@
       notes,
       paletteVerified: paletteDoubt ? false : null,
       aliasOf: e.alias_of || null,
+      // Firmware 3.2 (schema_minor 5): the 0x20 frame layout and colour scheme the preset writes.
+      frameLayout: frameLayoutOfEntry(e.frame_layout || (src && src.frame_layout)),
+      colorScheme: num(e.color_scheme != null ? e.color_scheme : (src && src.color_scheme)),
       source: 'drive_presets.json'
     };
     // schema_minor >= 1: one view per target class. `alternatives[]` (minor 1 only, untested
@@ -891,7 +948,25 @@
    * @returns {{needed:boolean, blocked:boolean, reason:string, panelIcType:number|null, targetClass:string,
    *            entry, add:Array, remove:Array}}
    */
-  function planMigration({ packets, gen, db, deviceSaysNeedsMigration = false, panelIcType = null, targetClass = null,
+  function planMigration(opts = {}) {
+    const plan = planDriveMigration(opts);
+    if (plan.native || !isConfigDriven(opts.gen)) return plan;
+    // Firmware 3.2: 0x20 must also carry the panel's frame layout, and scheme 8 is retired.
+    const disp = findPacket(opts.packets, PID.DISPLAY);
+    if (!disp) return plan;
+    const entry = plan.entry || (plan.panelIcType != null ? driveEntryFor(opts.db, plan.panelIcType, plan.targetClass) : null);
+    const change = v3DisplayFields(disp.fields, entry, opts.gen);
+    if (!change) return plan;
+    plan.display = change;
+    if (!plan.needed) {
+      plan.needed = true;
+      plan.reason = num(disp.fields.color_scheme) === SCHEME_BWGBRY_SPLIT
+        ? 'colour scheme 8 is retired: firmware 3.2 refuses uploads until the display settings use colour scheme 4 with frame split "halves"'
+        : 'the display settings do not carry this panel\'s frame layout (firmware 3.2)';
+    }
+    return plan;
+  }
+  function planDriveMigration({ packets, gen, db, deviceSaysNeedsMigration = false, panelIcType = null, targetClass = null,
     chip = null, builtinDriver = null } = {}) {
     const cls = normalizeClass(targetClass);
     const plan = { needed: false, blocked: false, reason: '', panelIcType: null, targetClass: cls, entry: null, add: [], remove: [] };
@@ -982,10 +1057,14 @@
         disp.fields = Object.assign({}, disp.fields, { panel_ic_type: String(plan.panelIcType) });
       }
     }
+    if (plan.display && plan.display.fields) {
+      const disp = findPacket(out, PID.DISPLAY);
+      if (disp) disp.fields = Object.assign({}, disp.fields, plan.display.fields);
+    }
     return out;
   }
   function describePlan(plan) {
-    const lines = [];
+    const lines = plan.display && plan.display.lines ? plan.display.lines.slice() : [];
     for (const p of plan.add || []) lines.push('Add: ' + (p.summary ? p.summary.text : decodeDrivePacket(p.pid, p.raw).text));
     for (const p of plan.remove || []) {
       const id = Number(normalizePid(p.pid));
@@ -1225,6 +1304,7 @@
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,
     identifyPreset, planMigration, applyMigration, describePlan,
+    FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields,
     crc16ccitt, outerCrc, walkConfig, compareConfigs, verifyDriveReadback,
     parseReadIdent, NACK, explainNack, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
     makeBackup, parseBackup, backupFileName

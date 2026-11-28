@@ -1315,6 +1315,8 @@ const EDITOR_FIELD_LABELS = {
   min_wake_time_seconds: 'Stay awake at least (s)', screen_timeout_seconds: 'Screen timeout (s)',
   display_technology: 'Technology', panel_ic_type: 'Panel', rotation: 'Rotation', partial_update_support: 'Partial refresh', color_scheme: 'Colors',
   transmission_modes: 'Transfer modes', full_update_mC: 'Charge per full refresh (mC)',
+  frame_split: 'Frame split', frame_scan: 'Frame scan', part_width: 'Part width', part_stride: 'Part stride',
+  plane_invert: 'Invert planes', pixel_pack: 'Pixel packing', row_order: 'Row order',
   reset_pin: 'Reset', busy_pin: 'Busy', dc_pin: 'DC', cs_pin: 'CS', cs_pin_2: 'CS 2', data_pin: 'Data', clk_pin: 'Clock',
   led_type: 'LED type', led_1_r: 'Red', led_2_g: 'Green', led_3_b: 'Blue', led_4: 'LED 4', led_flags: 'Options',
   sensor_type: 'Sensor', bus_id: 'Bus', i2c_addr_7bit: 'I\u00b2C address', msd_data_start_byte: 'Advertising data byte',
@@ -4508,6 +4510,15 @@ function createDisplayConfig(display, driverBoardId) {
     reserved_pin_7: '0xFF',
     reserved_pin_8: '0xFF',
     full_update_mC: config.full_update_mC,
+    // Firmware 3.2 frame layout (0x20 offsets 33-41). A 3.x-only preset names it in its config;
+    // for the others tbSyncDrivePackets() takes it from the drive database on a 3.x target.
+    frame_split: config.frame_split || '0x0',
+    frame_scan: config.frame_scan || '0x0',
+    part_width: config.part_width || '0x0',
+    part_stride: config.part_stride || '0x0',
+    plane_invert: config.plane_invert || '0x0',
+    pixel_pack: config.pixel_pack || '0x0',
+    row_order: config.row_order || '0x0',
     reserved: '0x0'
   };
 }

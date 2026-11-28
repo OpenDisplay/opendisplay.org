@@ -140,8 +140,14 @@ function tbSyncDrivePackets() {
   const d = simpleConfigSelections && simpleConfigSelections.display;
   if (!d) return;
   const gen = tbTargetGeneration();
-  instances.packets = V3.syncDrivePackets(instances.packets, tbDriveEntryFor(d), gen,
+  const entry = tbDriveEntryFor(d);
+  instances.packets = V3.syncDrivePackets(instances.packets, entry, gen,
     () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tbTargetClass());
+  // Firmware 3.2: the 0x20 the preset writes carries the panel's frame layout, and colour scheme
+  // 4 + frame split "halves" in place of the retired scheme 8. 2.x keeps the preset as it is.
+  const disp = instances.packets.find(p => String(p.pid) === '32' && p.fields);
+  const change = disp && V3.v3DisplayFields(disp.fields, entry, gen);
+  if (change) disp.fields = Object.assign({}, disp.fields, change.fields);
 }
 
 // ---- config size ---------------------------------------------------------------
@@ -391,11 +397,13 @@ async function tbMigrateIfNeeded(opts = {}) {
   }
   const e = plan.entry;
   const lines = V3.describePlan(plan);
-  if (e && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is converted from the 2.x driver and untested on glass.');
+  // Only 0x20 changes (firmware 3.2: the retired scheme 8, or the panel's frame layout).
+  const displayOnly = !plan.add.length && !plan.remove.length && !!plan.display;
+  if (e && plan.add.length && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is converted from the 2.x driver and untested on glass.');
   if (e && e.paletteVerified === false) lines.push('Its 16-colour palette was not measured on this panel.');
   lines.push('Everything else in the configuration (name, power, buttons, Wi-Fi, encryption) stays as it is.');
   const ans = await tbAskMigration({
-    title: opts.restoring ? 'Restore and update the settings' : 'Add the panel drive data',
+    title: opts.restoring ? 'Restore and update the settings' : (displayOnly ? 'Update the display settings' : 'Add the panel drive data'),
     text: name + ' runs firmware ' + tbFirmwareVersion + '. '
       + (plan.add.length ? 'It needs the drive data for its panel'
         + (ident.display ? ' (' + ident.display.name + ')' : ' (panel id ' + plan.panelIcType + ')') + ' to show anything. ' : '')
@@ -403,7 +411,7 @@ async function tbMigrateIfNeeded(opts = {}) {
     lines
   });
   if (!ans.ok) return 'declined';
-  if (!(await tbConfirmUntested(e, ident.display ? ident.display.name : 'panel id ' + plan.panelIcType))) return 'declined';
+  if (plan.add.length && !(await tbConfirmUntested(e, ident.display ? ident.display.name : 'panel id ' + plan.panelIcType))) return 'declined';
   const before = instances.packets;
   tbMigrationInFlight = true;
   try {
@@ -414,7 +422,8 @@ async function tbMigrateIfNeeded(opts = {}) {
     editorMarkClean();
     renderEditor();
     addLog('Migration written and verified by read-back.', 'success');
-    tbFlash('Drive data added and verified. Restart the display, then send it an image to check the panel.', 'info');
+    tbFlash(displayOnly ? 'Display settings updated and verified. Restart the display, then send it an image to check the panel.'
+      : 'Drive data added and verified. Restart the display, then send it an image to check the panel.', 'info');
     return 'done';
   } catch (err) {
     if (err && err.tbUnverified) {

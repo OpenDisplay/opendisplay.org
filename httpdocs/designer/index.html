@@ -658,6 +658,7 @@
       <script src="/js/sec2-page.js"></script>
       <script src="/js/od-v3.js"></script>
       <script src="/js/od-calibration.js"></script>
+      <script src="/js/od-frame-layout.js"></script>
   <script src="/js/pako.js"></script>
   <script>
     let currentPreset = null;
@@ -4171,6 +4172,8 @@
             ? bleLib.baseColorScheme(displayCfg.colorScheme)
             : displayCfg.colorScheme;
           displayConfig.panelIcType = displayCfg.panelIcType != null ? Number(displayCfg.panelIcType) : null;
+          // 0x20 frame layout (firmware 3.2): the encoder packs 3.x frames in this order.
+          displayConfig.frameLayout = displayCfg.frameLayout || null;
           // The 2.x / 3.x gate for the 4-colour code mapping (see deviceCodeMap4).
           try {
             bleLib.readFirmwareVersion((v, err) => { designerFirmwareVersion = v && !err ? v : null; });
@@ -4250,6 +4253,8 @@
           useFastRefresh: false,
           panelIcType: displayConfig.panelIcType,
           codeMap4: deviceCodeMap4(),
+          // 3.x: the device's frame layout (identity when it has none); 2.x: null.
+          frameLayout: deviceCodeMap4() ? (displayConfig.frameLayout || OpenDisplayFrameLayout.IDENTITY) : null,
           ...extra,
           onProgress: (current, total) => {
             const progress = Math.floor((current / total) * 100);

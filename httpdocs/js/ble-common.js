@@ -3353,6 +3353,14 @@ class OpenDisplayBLE {
     } else {
       result.fullUpdateMc = null;
     }
+    // Frame layout (structs 2.5, firmware 3.2): offsets 33-41, reserved 42-45. Read at fixed
+    // offsets so an older config.yaml cannot hide them. 0 everywhere = the linear frame.
+    result.frameLayout = packetData.length >= 46 ? {
+      frame_split: packetData[33], frame_scan: packetData[34],
+      part_width: readUint16(35), part_stride: readUint16(37),
+      plane_invert: packetData[39], pixel_pack: packetData[40], row_order: packetData[41],
+      reserved: Array.from(packetData.slice(42, 46))
+    } : null;
     
     return result;
   }
@@ -4222,7 +4230,16 @@ class OpenDisplayBLE {
     return out;
   }
 
-  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0) {
+  /** od-frame-layout.js (window.OpenDisplayFrameLayout, or require() under node). */
+  static frameLayoutLib() {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    const lib = g.OpenDisplayFrameLayout || (typeof window !== 'undefined' && window.OpenDisplayFrameLayout)
+      || (typeof require === 'function' ? require('./od-frame-layout.js') : null);
+    if (!lib) throw new Error('od-frame-layout.js is not loaded: this firmware 3.2 panel needs it to pack the frame');
+    return lib;
+  }
+
+  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null) {
     if (!palette || !Array.isArray(palette.codes) || !palette.codes.length) {
       throw new Error(
         'bwry16 needs the measured palette from the device (config packet 0xB0). ' +
@@ -4284,7 +4301,10 @@ class OpenDisplayBLE {
       for (let i = 0; i < w * h; i++) {
         codes[i] = palette.codes[idx[i]][p] & 3;
       }
-      const frame = this.packWireCodes2bpp(codes, w, h, rotation);
+      // Each pass is packed with the device's frame layout (3.x), passes concatenated as before.
+      const frame = frameLayout
+        ? this._layOutRotated2bpp(codes, w, h, rotation, frameLayout, codeMap && codeMap.length === 4 ? codeMap[1] : 1)
+        : this.packWireCodes2bpp(codes, w, h, rotation);
       for (let i = 0; i < frame.length; i++) out.push(frame[i]);
     }
     return out;
@@ -4304,6 +4324,26 @@ class OpenDisplayBLE {
     const f = (t) => (t > d * d * d ? Math.cbrt(t) : t / (3 * d * d) + 4 / 29);
     const fx = f(X), fy = f(Y), fz = f(Z);
     return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+
+  /** Rotate like packWireCodes2bpp, then lay the 2-bit codes out with a 3.2 frame layout. */
+  _layOutRotated2bpp(codes, w, h, rotation, frameLayout, white) {
+    let src = codes, sw = w, sh = h;
+    if (rotation === 1 || rotation === 3) {
+      src = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const nx = rotation === 1 ? h - 1 - y : y;
+          const ny = rotation === 1 ? x : w - 1 - x;
+          src[ny * h + nx] = codes[y * w + x];
+        }
+      }
+      sw = h; sh = w;
+    } else if (rotation === 2) {
+      src = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) src[i] = codes[w * h - 1 - i];
+    }
+    return OpenDisplayBLE.frameLayoutLib().layOutPlane(src, sw, sh, 2, frameLayout, { white });
   }
 
   /** Pack per-pixel 2-bit codes MSB-first, 4 pixels per byte, with rotation. */
@@ -4336,7 +4376,12 @@ class OpenDisplayBLE {
     return out;
   }
 
-  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null, codeMap4 = null, unitCodes = null) {
+  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null, codeMap4 = null, unitCodes = null, frameLayout = null) {
+    // Firmware 3.2 frame layout (DisplayConfig 0x20 offsets 33-41, od-frame-layout.js). Pass it
+    // for 3.x devices only (null on 2.x, whose firmware ignores those bytes and still knows
+    // scheme 8). Checked before any pixel work so a refused layout fails fast.
+    const FL = frameLayout ? OpenDisplayBLE.frameLayoutLib() : null;
+    if (FL && Number(colorScheme) === 8) throw new FL.FrameLayoutError(FL.RETIRED_SPLIT_REASON);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     let imageWidth = imageData.width;
@@ -4389,6 +4434,14 @@ class OpenDisplayBLE {
       codes = rotated;
       imageWidth = origWidth;
       imageHeight = origHeight;
+    }
+
+    if (FL) {
+      // One packer for every 3.x frame: an all-zero layout gives the linear frame below, byte
+      // for byte. Columns a part covers past the panel's edge carry the scheme's white code.
+      const white = this.buildWireCodes(new Uint8ClampedArray([255, 255, 255, 255]), 1, colorScheme,
+        panelIcType, null, null, codeMap4, unitCodes)[0];
+      return Array.from(FL.packFrame(codes, imageWidth, imageHeight, colorScheme, frameLayout, { white }));
     }
 
     const byteData = [];
@@ -4916,6 +4969,9 @@ class OpenDisplayBLE {
       // 3.x only: stored panel codes of a measured single-pass 0xB0 palette, in scheme order.
       // Outranks codeMap4 and the 2.x swap (see buildWireCodes).
       unitCodes = null,
+      // 3.x only: the device's 0x20 frame layout (od-frame-layout.js fromDisplayBody / fromFields).
+      // null on 2.x. Every 3.x frame is packed through it; scheme 8 is refused (retired in 3.2).
+      frameLayout = null,
       // Multi-pass (colour scheme 10 / bwry16). Both come from the DEVICE's own
       // config -- multipassPalette from 0xB0, driveModeIndex from 0xAE -- so the
       // website never has to carry a per-unit palette or guess a mode number.
@@ -4940,9 +4996,16 @@ class OpenDisplayBLE {
       this.log(`Encryption enabled: Using reduced chunk size ${DIRECT_WRITE_CHUNK_SIZE} bytes (encrypted size: ${DIRECT_WRITE_CHUNK_SIZE + ENCRYPTION_OVERHEAD} bytes)`, 'info');
     }
 
-    const partialMode = partialUpdateSupport === true
+    let partialMode = partialUpdateSupport === true
       ? PARTIAL_UPDATE_REGION
       : (Number(partialUpdateSupport) || PARTIAL_UPDATE_NONE);
+    // A partial window is sent row-major and linear. With any frame layout other than the
+    // identity that would land in the wrong place (or uninverted), so send the full frame.
+    // (py-opendisplay falls back the same way; split partials are a later definition.)
+    if (frameLayout && partialMode > PARTIAL_UPDATE_NONE && !OpenDisplayBLE.frameLayoutLib().isDefault(frameLayout)) {
+      this.log('This panel takes its frame in a split or reordered layout: sending a full frame instead of a partial update.', 'info');
+      partialMode = PARTIAL_UPDATE_NONE;
+    }
     const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0;
     let paletteBuffer = null;
     let paletteWidth = 0;
@@ -4969,8 +5032,8 @@ class OpenDisplayBLE {
       }
       const byteData = isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
-                                     multipassPalette && multipassPalette.codeMap, rotation)
-        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes);
+                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout)
+        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout);
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
       

@@ -88,9 +88,9 @@ test('config size limit per target and generation', () => {
   assert.equal(V3.checkConfigSize(2144, 'bg22', 'v3').ok, true);
 });
 
-test('drive db: fallback from the inline presets (six glass BWRY, two Telink-only)', () => {
-  assert.equal(dbFallback.size, 8);
-  for (const t of [28, 30, 54, 56, 58, 64]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
+test('drive db: fallback from the inline presets (seven glass BWRY, two Telink-only)', () => {
+  assert.equal(dbFallback.size, 9);
+  for (const t of [28, 30, 54, 56, 58, 64, 78]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
   for (const t of [0xF001, 0xF002]) {
     const e = dbFallback.get(t);
     assert.equal(e.usable, false, 'Telink panel ' + t + ' is not usable outside its class');
@@ -107,7 +107,9 @@ test('drive db: generated file covers every bb_epaper preset, glass entries matc
     const e = db.get(Number(d.panelIcType));
     assert.ok(e, d.id + ' has an entry');
     if (d.drivePackets) {
-      assert.equal(e.status, 'glass', d.id);
+      // `verified`, not `status`: a hand-written panel with no 2.x driver (0x004E) has no
+      // equivalence to check, so its status says untested while its data is on glass.
+      assert.equal(e.verified, 'glass', d.id);
       const a = d.drivePackets.map(p => p.pid + ':' + p.raw.toLowerCase()).sort();
       const src = d.driveClass ? e.classes[d.driveClass] : e;
       const b = src.packets.map(p => p.pid + ':' + p.raw).sort();
@@ -158,13 +160,26 @@ test('drive db: blocked entries are not usable and say why; the 4.2in palette is
   assert.match(bg.blockedReason, /^Not available on this target \(EFR32BG22\): the drive data needs WINDOW\.$/);
   assert.equal(V3.driveEntryFor(cx, 2, null).usable, false);
   assert.equal(V3.driveEntryFor(cx, 2, 'default').usable, true);
-  // Shipped data (schema_minor 2): every Firmware_Unified panel is driveable on both classes
-  // (drive-presets-nrf52811.json panels are nRF52811-only, see the nRF52811 tests).
+  // Shipped data: a class view is driveable when its data is replay-equivalent or on glass.
+  // Firmware 3.2.0 has two hand-written panels with no 2.x driver: 0x004E (on glass on ESP32,
+  // untested on BG22) and 0x0033 (untested anywhere). drive-presets-nrf52811.json panels are
+  // nRF52811-only, see the nRF52811 tests.
   for (const [t, e] of db) {
     if (e.onlyClass) continue;
-    for (const cls of ['default', 'bg22']) assert.ok(V3.driveEntryFor(db, t, cls).usable, t + ' ' + cls);
+    for (const cls of ['default', 'bg22']) {
+      const v = V3.driveEntryFor(db, t, cls);
+      assert.equal(v.usable, ['glass', 'equivalent'].includes(v.status) || v.verified === 'glass', t + ' ' + cls);
+    }
   }
-  assert.equal(db.get(58).paletteVerified, false);
+  assert.equal(V3.driveEntryFor(db, 78, 'default').usable, true);
+  assert.equal(V3.driveEntryFor(db, 78, 'bg22').usable, false);
+  assert.equal(V3.driveEntryFor(db, 51, 'default').usable, false);
+  // Firmware 3.2.0: the 4.2in palette is an i1Pro measurement (OD01AAA9), no longer a doubt.
+  // The doubt flag itself stays data-driven (fixture).
+  assert.equal(db.get(58).paletteVerified, null);
+  const doubt = V3.buildDriveDb({ generated: { schema: 'opendisplay.drive_presets', schema_version: 1,
+    panels: { '0x003A': Object.assign({}, generated.panels['0x003A'], { notes: ['palette borrowed from a sibling panel, not measured'] }) } } });
+  assert.equal(doubt.get(58).paletteVerified, false);
   const alias = db.get(1004);
   assert.equal(alias.aliasOf, '0x003A');
   assert.equal(alias.packets.length, db.get(58).packets.length);
@@ -187,9 +202,10 @@ test('driveAvailability: 3.x blocks undriveable panels per target class, badges 
   assert.equal(V3.driveAvailability(byId('ep154-152x152'), db, 'v3', 'bg22').selectable, true);
   for (const cls of ['default', 'bg22']) {
     assert.equal(V3.driveAvailability(byId('ep29yr-168x384'), db, 'v3', cls).badge, null, cls);
-    assert.equal(V3.driveAvailability(byId('ep42-400x300'), db, 'v3', cls).badge, 'untested', cls);
-    assert.equal(V3.badgeText(V3.driveAvailability(byId('ep42-400x300'), db, 'v3', cls)), 'untested on glass');
-    assert.ok(V3.driveAvailability(byId('ep42yr-400x300'), db, 'v3', cls).paletteWarning);
+    // 0x0002: on glass on ESP32 (3.2.0), replay-equivalent only on BG22.
+    assert.equal(V3.driveAvailability(byId('ep42-400x300'), db, 'v3', cls).badge, cls === 'bg22' ? 'untested' : null, cls);
+    if (cls === 'bg22') assert.equal(V3.badgeText(V3.driveAvailability(byId('ep42-400x300'), db, 'v3', cls)), 'untested on glass');
+    assert.ok(!V3.driveAvailability(byId('ep42yr-400x300'), db, 'v3', cls).paletteWarning);
     // FastEPD / IT8951 boards are not drive-packet panels.
     assert.equal(V3.driveAvailability(byId('m5-paper-960x540'), db, 'v3', cls).selectable, true);
     // Without the generated file, a panel without inline drive data is blocked on 3.x.
@@ -253,7 +269,7 @@ test('checkDrivePacketsFit: the pre-write gate per class (128 steps, WINDOW/FILL
 test('syncDrivePackets: switching panels removes the previous panel\'s packets', () => {
   const base = [{ pid: '32', fields: { panel_ic_type: '30' } }, { pid: '178', raw: 'aabb' }, { pid: '46', rawLegacy: '00' }];
   const after29 = V3.syncDrivePackets(base, db.get(30), 'v3', null, 'default');
-  assert.equal(after29.filter(p => V3.isDrivePid(p.pid)).length, 6);
+  assert.equal(after29.filter(p => V3.isDrivePid(p.pid)).length, 7);  // 0xB1, 2 x 0xAE, 2 x 0xAF, 2 x 0xB0
   assert.ok(after29.some(p => p.pid === '178'), '0xB2 kept');
   assert.ok(!after29.some(p => p.pid === '46'), 'burned dropped on v3');
   const afterMono = V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'default');
@@ -265,7 +281,7 @@ test('syncDrivePackets: switching panels removes the previous panel\'s packets',
   // Default-class packets handed over for a BG22 (or an unknown class) are not added.
   assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid)).length, 0);
   assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3').filter(p => V3.isDrivePid(p.pid)).length, 0);
-  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'default').filter(p => V3.isDrivePid(p.pid)).length, 4);
+  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'default').filter(p => V3.isDrivePid(p.pid)).length, 6);
   const bg2 = V3.syncDrivePackets(after29, V3.driveEntryFor(db, 2, 'bg22'), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid));
   assert.deepEqual(bg2.map(p => p.raw), generated.panels['0x0002'].targets.bg22.packets.map(p => p.body_hex));
   // v2: never adds, keeps burned packets.
@@ -291,7 +307,7 @@ test('planMigration / applyMigration: adds drive data, keeps everything else', (
   assert.equal(plan.needed, true);
   assert.equal(plan.blocked, false);
   assert.equal(plan.panelIcType, 30);
-  assert.equal(plan.add.length, 6);
+  assert.equal(plan.add.length, 7);
   assert.equal(plan.remove.length, 1);
   assert.ok(V3.describePlan(plan).some(l => /colour16/.test(l)));
   const out = V3.applyMigration(pk, plan);
