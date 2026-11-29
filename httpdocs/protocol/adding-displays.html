@@ -226,20 +226,22 @@ table code {
     <div class="code-block">python3 .github/scripts/sync-drive-presets.py /path/to/Firmware_Unified
 python3 .github/scripts/sync-drive-presets.py /path/to/Firmware_Unified --check   # CI: exit 1 when stale</div>
     <p>It writes <code>httpdocs/firmware/toolbox/drive-presets.json</code>. Mention the Firmware_Unified commit in the commit message.</p>
-    <p>nRF52811 (Firmware_NRF 3.0) has its own panel ids (0xE000-0xE1FF) and its own file, <code>httpdocs/firmware/toolbox/drive-presets-nrf52811.json</code>, used only for that target. It holds only presets checked on a real panel; to offer a display on 3.x, give it a <code>v3PanelIcType</code> from that file:</p>
+    <p>nRF52811 (Firmware_NRF 3.0) has its own panel ids (0xE000-0xE1FF) and its own file, <code>httpdocs/firmware/toolbox/drive-presets-nrf52811.json</code>, used only for that target. It holds only presets checked on a real panel; a display preset names its 3.x panel id in its <code>drive</code> (Step 4):</p>
     <div class="code-block">python3 .github/scripts/sync-drive-presets.py --src /path/to/Firmware_NRF/presets/drive_presets_nrf52811.json \
   --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json</div>
   </div>
 
   <div class="col panel">
     <h2>Step 4: Add a display preset</h2>
-    <p>Add the display to <code>httpdocs/firmware/toolbox/simple-config-presets.json</code> (<code>displays</code>), with a new <code>id</code> and a new <code>index</code>, and register both in <code>simple-config-id-registry.json</code>. Ids and indexes are permanent once published.</p>
+    <p>Display, board and power presets live in Firmware_Unified <code>presets/simple_config/</code> (one YAML file per display in <code>displays/</code>). Add the display there in a pull request to Firmware_Unified, as its <code>README.md</code> describes: a new <code>id</code>, the next free <code>index</code> in <code>index_registry.json</code> (ids and indexes are permanent once published), the 0x20 fields, and a <code>drive:</code> naming the panel's drive data. Do not add presets to the website.</p>
     <ul>
-      <li><code>panelIcType</code> is the database key. It is still written into the display packet: 3.x firmware treats it as informational, while older clients use it, with <code>color_scheme</code>, to pick colour codes. Keep both accurate.</li>
-      <li><code>config</code> holds the size, the active area and the colour scheme. The pins come from the board preset.</li>
-      <li>Do not copy drive packets into the preset; the Toolbox takes them from the database.</li>
+      <li>The panel id is still written into the display packet: 3.x firmware treats it as informational, while older clients use it, with <code>color_scheme</code>, to pick colour codes. Keep both accurate.</li>
+      <li>The pins come from the board preset.</li>
+      <li>Do not copy drive packets into the preset; the generator takes them from the database.</li>
     </ul>
-    <div class="code-block">python3 .github/scripts/validate-simple-config-presets.py
+    <p>Then bring the generated file to the website (it is also attached to every firmware release):</p>
+    <div class="code-block">python3 .github/scripts/sync-simple-config-presets.py /path/to/Firmware_Unified
+python3 .github/scripts/sync-simple-config-presets.py --release &lt;tag&gt;
 node --test tests/</div>
   </div>
 

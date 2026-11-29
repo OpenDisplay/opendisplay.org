@@ -120,8 +120,11 @@ test('encoder: BWR two planes go through the layout per plane; refused layouts t
 const V3 = require('../httpdocs/js/od-v3.js');
 const TOOLBOX = path.join(ROOT, 'firmware', 'toolbox');
 const generated = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'drive-presets.json'), 'utf8'));
-const presets = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'simple-config-presets.json'), 'utf8'));
-const db = V3.buildDriveDb({ generated, displays: presets.displays });
+// The presets the 3.x setup tool composes from (Firmware_Unified simple_config_presets.json).
+const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(
+  JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'simple_config_presets.json'), 'utf8')),
+  require('./helpers/toolbox-compose.js').schemaOf());
+const db = V3.buildDriveDb({ generated, presets });
 
 test('drive db carries frame_layout and colour scheme (3.2.0: 0x004E, 0x002B, 0x0042, 0x0033)', () => {
   assert.deepEqual(db.get(78).frameLayout, { frame_split: 1, frame_scan: 0, part_width: 0, part_stride: 0, plane_invert: 0, pixel_pack: 0, row_order: 1 });
@@ -176,7 +179,8 @@ test('0x004E preset: 3.x only, glass, its layout in its config, drive bytes equa
   assert.equal(d.v3Only, true);
   assert.equal(Number(d.panelIcType), 78);
   assert.deepEqual([d.config.color_scheme, d.config.frame_split, d.config.row_order], ['3', '1', '1']);
-  assert.deepEqual(d.drivePackets.map(p => p.pid + ':' + p.raw), generated.panels['0x004E'].packets.map(p => p.id + ':' + p.body_hex));
+  assert.equal(d.drive.default.verified, 'glass');
+  assert.deepEqual(d.drive.default.packets.map(p => p.pid + ':' + p.raw), generated.panels['0x004E'].packets.map(p => p.id + ':' + p.body_hex));
   assert.equal(V3.v3DisplayFields(d.config, db.get(78), 'v3'), null, 'the preset already writes the entry layout');
   assert.equal(V3.driveEntryFor(db, 78, 'default').usable, true);
 });
@@ -187,7 +191,7 @@ test('0x0042 presets (13.3in, 7.09in): scheme 4 + HALVES on 3.x, glass drive byt
     assert.ok(d, id);
     assert.notEqual(d.v3Only, true, id + ' still offered to 2.x devices');
     assert.deepEqual([d.config.color_scheme, d.config.frame_split], ['4', '1'], id);
-    assert.deepEqual(d.drivePackets.map(p => p.pid + ':' + p.raw), generated.panels['0x0042'].packets.map(p => p.id + ':' + p.body_hex), id);
+    assert.deepEqual(d.drive.default.packets.map(p => p.pid + ':' + p.raw), generated.panels['0x0042'].packets.map(p => p.id + ':' + p.body_hex), id);
     assert.equal(V3.v3DisplayFields(d.config, db.get(66), 'v3'), null, id + ': already the 3.2 form');
     const v2 = V3.v2DisplayFields(d.config, 'v2');
     assert.equal(v2.color_scheme, '8', id);

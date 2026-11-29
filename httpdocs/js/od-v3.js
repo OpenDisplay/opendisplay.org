@@ -476,12 +476,23 @@
       || (t >= TELINK_PANEL_MIN && t <= TELINK_PANEL_MAX));
   }
   /**
-   * The panel_ic_type a simple-config display preset writes for generation `gen`. A Firmware_NRF
-   * display keeps its 2.x id in `panelIcType` (2.x devices read it) and names its 3.0 drive
-   * preset in `v3PanelIcType`; a 3.x-only display (`v3Only`) has the 3.0 id in `panelIcType`.
+   * The panel_ic_type a simple-config display preset writes for generation `gen` and drive
+   * class `cls`. `panelIcType` is the 2.x id (a 3.x-only display, `v3Only`, has its 3.0 id
+   * there); on 3.x the display's `drive[cls].panel_ic_type` wins (simple_config_presets.json),
+   * then the legacy `v3PanelIcType`.
    */
-  function displayPanelIcType(display, gen) {
+  function displayPanelIcType(display, gen, cls) {
     if (!display) return null;
+    // simple_config_presets.json: each drive class names its own panel id (an nRF52811 panel
+    // has an id of its own; a 3.x-only display has no 2.x id).
+    if (isConfigDriven(gen) && display.drive) {
+      const view = display.drive[normalizeClass(cls)];
+      if (view && view.panel_ic_type != null) return num(view.panel_ic_type);
+      // No view for this class: the 3.x id of another class (a Firmware_NRF panel on an ESP32
+      // is then refused as "not on this target" instead of passing as a 2.x id).
+      const other = Object.values(display.drive).find(v => v && v.panel_ic_type != null);
+      if (other) return num(other.panel_ic_type);
+    }
     if (isConfigDriven(gen) && display.v3PanelIcType != null && display.v3PanelIcType !== '') return num(display.v3PanelIcType);
     return num(display.panelIcType);
   }
@@ -587,7 +598,9 @@
   }
 
   /** Statuses whose packets may be written to a device. 'differs' (replay mismatch) is not. */
-  const USABLE_STATUS = Object.freeze(['glass', 'equivalent']);
+  // 'provisional' (a Telink panel in panels.yaml) and 'profile' (a full config tested on
+  // glass, presets/simple_config) come from simple_config_presets.json only.
+  const USABLE_STATUS = Object.freeze(['glass', 'equivalent', 'provisional', 'profile']);
   /**
    * One panel of Firmware_Unified panels/generated/drive_presets.json (schema
    * "opendisplay.drive_presets" v1, panels/README.md). `panels` is the whole map so an
@@ -675,13 +688,16 @@
    * One lookup table, two sources:
    *  - `generated`: Firmware_Unified panels/generated/drive_presets.json (vendored as
    *    toolbox/drive-presets.json by .github/scripts/sync-drive-presets.sh). Wins when present.
-   *  - `displays`: the six toolbox display presets that carry drivePackets inline (fallback
-   *    until the generated file exists). Their status comes from display.driveVerified.
+   *  - `presets`: the adapted simple_config_presets.json (od-simple-presets.js); each display's
+   *    `drive` views fill panel ids the other sources do not have.
+   *  - `displays`: legacy presets with inline drivePackets (none ship any more; kept for old
+   *    callers). Their status comes from display.driveVerified.
    * @returns {Map<number, object>} panel_ic_type -> entry
    */
-  function buildDriveDb({ generated = null, displays = [], classFiles = {} } = {}) {
+  function buildDriveDb({ generated = null, displays = [], classFiles = {}, presets = null } = {}) {
     const db = new Map();
     db.natives = new Map();
+
     // A class-specific file (drive-presets-nrf52811.json): its panels exist on that class only,
     // so the top level is never usable and driveEntryFor() uses the class view.
     for (const [cls, doc] of Object.entries(classFiles || {})) {
@@ -756,7 +772,54 @@
           controllerClass: e.controller_class || '', displayPins: e.display_pins || {}, packets });
       }
     }
+    // simple_config_presets.json (od-simple-presets.js toToolboxPresets): the drive data of every
+    // display, per class. Alone (buildDriveDb({ presets })) it is what the setup tool's choices
+    // use; next to `generated` it fills the panels that file does not have (Telink).
+    if (presets) addPresetDrive(db, presets.displays || []);
     return db;
+  }
+  /**
+   * Drive entries from the displays of simple_config_presets.json. Views of one panel id are
+   * merged into one entry with a view per class; a panel that only one class has (nRF52811,
+   * Telink) is usable on that class only. Built-in controller panels (status 'native') go to
+   * db.natives, as from drive-presets.json: the setup tool adds their 0xB3 when it connects.
+   */
+  function addPresetDrive(db, displays) {
+    const panels = {};
+    for (const d of displays) {
+      for (const [cls, v] of Object.entries((d && d.drive) || {})) {
+        const t = num(v && v.panel_ic_type);
+        if (t == null || !Object.prototype.hasOwnProperty.call(TARGET_CLASS_LIMITS, cls)) continue;
+        if (v.status === 'native') {
+          if (!db.natives.has(t)) {
+            db.natives.set(t, { panelIcType: t, name: v.name || '', board: '', controllerClass: v.controller_class || 'IT8951',
+              displayPins: {}, onlyTargets: v.only_targets || null,
+              packets: normalizePacketList(v.packets || []).filter(p => p.pid === PID.DISPLAY_CONTROLLER || p.pid === PID.DISPLAY_MODE) });
+          }
+          continue;
+        }
+        const p = panels[t] || (panels[t] = { panel_ic_type: t, name: v.name || '', targets: {}, legacy: null });
+        if (!p.targets[cls]) p.targets[cls] = v;
+        if (!p.frame_layout && v.frame_layout) p.frame_layout = v.frame_layout;
+        if (d.panelIcType != null && num(d.panelIcType) === t && d.config) {
+          p.legacy = { panel_ic_type: t, color_scheme: num(d.config.color_scheme) };
+        }
+      }
+    }
+    for (const [k, p] of Object.entries(panels)) {
+      const top = p.targets.default || null;
+      const src = Object.assign({}, p, top ? { status: top.status, verified: top.verified, modes: top.modes, packets: top.packets } : { status: 'blocked', packets: [] });
+      const entry = entryFromGenerated(k, src, panels);
+      if (!entry) continue;
+      entry.source = 'simple_config_presets.json';
+      const classes = Object.keys(p.targets);
+      if (!top && classes.length === 1) {
+        const only = classes[0];
+        Object.assign(entry, { usable: false, packets: [], onlyClass: only,
+          blockedReason: 'Only on ' + (TARGET_CLASS_LABEL[only] || only) + ' firmware 3.x.' });
+      }
+      if (!db.has(entry.panelIcType)) db.set(entry.panelIcType, entry);
+    }
   }
   /** The 0xB3 entry of a native-controller panel id (3000-3005), or null. */
   function nativeControllerFor(db, panelIcType) {
@@ -794,7 +857,7 @@
    * stay dark).
    */
   function driveAvailability(display, db, gen, cls) {
-    const t = displayPanelIcType(display, gen);
+    const t = displayPanelIcType(display, gen, cls);
     const needsDrive = panelNeedsDriveData(t);
     const entry = driveEntryFor(db, t, cls);
     const res = { selectable: true, needsDrive, entry, badge: null, reason: '', targetClass: normalizeClass(cls) };
@@ -813,8 +876,9 @@
     if (!isConfigDriven(gen) || !needsDrive) return res;
     if (!entry || !entry.usable) {
       res.selectable = false;
+      const why = display && display.noDrive && display.noDrive[res.targetClass];
       res.reason = entry && entry.blockedReason ? entry.blockedReason
-        : 'Not yet available for firmware 3.x: no drive data for panel_ic_type ' + t + '.';
+        : 'Not yet available for firmware 3.x: no drive data for panel_ic_type ' + t + (why ? ' (' + why + ')' : '') + '.';
       res.reason += ' Keep this display on firmware 2.x for now.';
       return res;
     }
@@ -969,8 +1033,11 @@
     const disp = findPacket(packets, PID.DISPLAY);
     const sys = findPacket(packets, PID.SYSTEM);
     // An index that disagrees with the stored panel is not trusted (the editor may have changed 0x20).
-    // A display preset is named by its 2.x id or its 3.0 drive preset id (v3PanelIcType).
-    const idsOf = d => [num(d.panelIcType), num(d.v3PanelIcType)].filter(x => x != null);
+    // A display preset is named by its 2.x id or by the panel id of any of its drive views
+    // (simple_config_presets.json: an nRF52811 panel has a 3.0 id of its own).
+    const idsOf = d => [num(d.panelIcType), num(d.v3PanelIcType)]
+      .concat(Object.values(d.drive || {}).map(v => v && num(v.panel_ic_type)))
+      .filter(x => x != null);
     if (res.display && disp && num(disp.fields.panel_ic_type) != null &&
         !idsOf(res.display).includes(num(disp.fields.panel_ic_type))) {
       res.display = null; res.how.display = null;

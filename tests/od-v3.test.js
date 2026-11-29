@@ -7,11 +7,15 @@ const path = require('node:path');
 const V3 = require('../httpdocs/js/od-v3.js');
 
 const TOOLBOX = path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox');
-const presets = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'simple-config-presets.json'), 'utf8'));
+// The presets the setup tool uses: Firmware_Unified simple_config_presets.json, adapted
+// (od-simple-presets.js) to the toolbox shape with each display's drive data per class.
+const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(
+  JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'simple_config_presets.json'), 'utf8')),
+  require('./helpers/toolbox-compose.js').schemaOf());
 const generated = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'drive-presets.json'), 'utf8'));
-const dbFallback = V3.buildDriveDb({ displays: presets.displays });
+const dbFallback = V3.buildDriveDb({ presets });
 const nrf52811Doc = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'drive-presets-nrf52811.json'), 'utf8'));
-const db = V3.buildDriveDb({ generated, classFiles: { nrf52811: nrf52811Doc }, displays: presets.displays });
+const db = V3.buildDriveDb({ generated, classFiles: { nrf52811: nrf52811Doc }, presets });
 
 // Legacy body sizes from the schema the toolbox ships (pid -> bytes).
 const SIZES = { 1: 22, 2: 22, 4: 30, 32: 46, 33: 22, 35: 30, 36: 30, 37: 30, 38: 160, 39: 64, 40: 32, 41: 32, 42: 32, 43: 32, 44: 288, 45: 128 };
@@ -88,9 +92,16 @@ test('config size limit per target and generation', () => {
   assert.equal(V3.checkConfigSize(2144, 'bg22', 'v3').ok, true);
 });
 
-test('drive db: fallback from the inline presets (seven glass BWRY, 0x0042, two Telink-only)', () => {
-  assert.equal(dbFallback.size, 10);
+test('drive db from simple_config_presets.json alone: every class view, Telink and nRF52811 only on their class', () => {
   for (const t of [28, 30, 54, 56, 58, 64, 66, 78]) assert.ok(dbFallback.get(t).usable, 'panel ' + t);
+  for (const t of [0xE002, 0xE011]) {
+    assert.equal(dbFallback.get(t).onlyClass, 'nrf52811');
+    assert.equal(V3.driveEntryFor(dbFallback, t, 'nrf52811').usable, true);
+    assert.equal(V3.driveEntryFor(dbFallback, t, 'default').usable, false);
+  }
+  // Built-in controller panels (E1003, Inkplate, M5Paper) are natives, as from drive-presets.json.
+  assert.ok(dbFallback.natives.get(3000));
+  assert.equal(dbFallback.get(3000), undefined);
   for (const t of [0xF001, 0xF002]) {
     const e = dbFallback.get(t);
     assert.equal(e.usable, false, 'Telink panel ' + t + ' is not usable outside its class');
@@ -101,20 +112,19 @@ test('drive db: fallback from the inline presets (seven glass BWRY, 0x0042, two 
   }
 });
 
-test('drive db: generated file covers every bb_epaper preset, glass entries match the inline presets byte for byte', () => {
+test('drive db: the presets file and drive-presets.json carry the same bytes for every display', () => {
   for (const d of presets.displays) {
-    if (!V3.panelNeedsDriveData(d.panelIcType)) continue;
-    const e = db.get(Number(d.panelIcType));
-    assert.ok(e, d.id + ' has an entry');
-    if (d.drivePackets) {
-      // `verified`, not `status`: a hand-written panel with no 2.x driver (0x004E) has no
-      // equivalence to check, so its status says untested while its data is on glass.
-      assert.equal(e.verified, 'glass', d.id);
-      const a = d.drivePackets.map(p => p.pid + ':' + p.raw.toLowerCase()).sort();
-      const src = d.driveClass ? e.classes[d.driveClass] : e;
-      const b = src.packets.map(p => p.pid + ':' + p.raw).sort();
-      assert.deepEqual(b, a, d.id);
+    for (const cls of ['default', 'bg22']) {
+      const v = d.drive[cls];
+      if (!v || v.source !== 'panels/generated/drive_presets.json') continue;
+      const g = generated.panels[v.key];
+      const gv = g && (g.alias_of ? generated.panels[g.alias_of] : g).targets[cls];
+      assert.ok(gv, d.id + ' ' + cls + ': ' + v.key + ' in drive-presets.json');
+      assert.deepEqual(v.packets.map(p => p.pid + ':' + p.raw), gv.packets.map(p => p.id + ':' + p.body_hex), d.id + ' ' + cls);
     }
+    if (!V3.panelNeedsDriveData(d.panelIcType) || d.v3Only) continue;
+    const e = db.get(Number(d.panelIcType));
+    if (!e) continue;
     // The 2.x fields an old client keys on must agree with what the preset writes into 0x20.
     // (A 3.x-only display never meets a 2.x client.)
     // A scheme 4 + HALVES preset goes to 2.x as scheme 8 (v2DisplayFields).
@@ -211,8 +221,8 @@ test('driveAvailability: 3.x blocks undriveable panels per target class, badges 
     assert.ok(!V3.driveAvailability(byId('ep42yr-400x300'), db, 'v3', cls).paletteWarning);
     // FastEPD / IT8951 boards are not drive-packet panels.
     assert.equal(V3.driveAvailability(byId('m5-paper-960x540'), db, 'v3', cls).selectable, true);
-    // Without the generated file, a panel without inline drive data is blocked on 3.x.
-    assert.equal(V3.driveAvailability(byId('ep42-400x300'), dbFallback, 'v3', cls).selectable, false);
+    // simple_config_presets.json alone carries every display's drive data.
+    assert.equal(V3.driveAvailability(byId('ep42-400x300'), dbFallback, 'v3', cls).selectable, true);
   }
 });
 
@@ -460,9 +470,9 @@ test('glass BWRY panels carry the identity code_map, in the database and the web
     const key = '0x' + id.toString(16).toUpperCase().padStart(4, '0');
     const fromDb = generated.panels[key].packets.map(p => ({ pid: String(p.id), raw: p.body_hex }));
     assert.deepEqual(V3.codeMapFromPackets(fromDb), [0, 1, 2, 3], key + ' drive-presets.json');
-    const disp = presets.displays.find(d => Number(d.panelIcType) === id && Array.isArray(d.drivePackets));
-    assert.ok(disp, key + ': website preset with drive packets');
-    assert.deepEqual(V3.codeMapFromPackets(disp.drivePackets), [0, 1, 2, 3], key + ' ' + disp.id);
+    const disp = presets.displays.find(d => Number(d.panelIcType) === id && d.drive.default);
+    assert.ok(disp, key + ': preset with drive packets');
+    assert.deepEqual(V3.codeMapFromPackets(disp.drive.default.packets), [0, 1, 2, 3], key + ' ' + disp.id);
   }
 });
 
@@ -504,7 +514,7 @@ const GLASS_NRF = ['ssd1619-420-bwr', 'uc8179-750-bwr', 'uc8151-029-bwr', 'ssd16
 
 test('nRF52811: only displays with a glass-checked 3.0 preset are offered on 3.x', () => {
   for (const d of nrfDisplays) {
-    const t = V3.displayPanelIcType(d, 'v3');
+    const t = V3.displayPanelIcType(d, 'v3', 'nrf52811');
     if (!GLASS_NRF.includes(d.id)) {
       // No preset ships for it: refused on 3.x (there is no built-in driver), still fine on 2.x.
       const a = V3.driveAvailability(d, db, 'v3', 'nrf52811');
@@ -531,7 +541,8 @@ test('nRF52811: only displays with a glass-checked 3.0 preset are offered on 3.x
 test('nRF52811: 2.x keeps the 2.x id; 3.x-only displays are not offered on 2.x', () => {
   const d29 = presets.displays.find(d => d.id === 'ssd1619-029-bwr');
   assert.equal(V3.displayPanelIcType(d29, 'v2'), 1016);
-  assert.equal(V3.displayPanelIcType(d29, 'v3'), 0xE011);
+  assert.equal(V3.displayPanelIcType(d29, 'v3', 'nrf52811'), 0xE011);
+  assert.equal(V3.displayPanelIcType(d29, 'v3', 'default'), 0xE011, 'no default-class view: the nRF52811 id, refused there');
   assert.equal(V3.driveAvailability(d29, db, 'v2', 'nrf52811').selectable, true);
   const bwy = presets.displays.find(d => d.id === 'ssd1619-420-bwy');
   assert.equal(V3.driveAvailability(bwy, db, 'v2', 'nrf52811').selectable, false);
@@ -610,7 +621,7 @@ test('Telink: fw_target 0x06, install type and class', () => {
 test('Telink presets: only on their own tags, 3.x only, drive data fits the class', () => {
   const tags = presets.driverBoards.filter(b => b.installConfig && b.installConfig.type === 'telink_tlsr');
   assert.equal(tags.length, 2);
-  const tlsrDisplays = presets.displays.filter(d => d.driveClass === 'telink');
+  const tlsrDisplays = presets.displays.filter(d => d.drive.telink);
   assert.equal(tlsrDisplays.length, 2);
   for (const d of tlsrDisplays) {
     assert.equal(d.v3Only, true, d.id);
@@ -618,10 +629,11 @@ test('Telink presets: only on their own tags, 3.x only, drive data fits the clas
     const boards = presets.driverBoards.filter(b => b.connectorPins.some(p => d.connectorPins.includes(p)));
     assert.equal(boards.length, 1, d.id);
     assert.equal(boards[0].installConfig.type, 'telink_tlsr', d.id);
-    assert.ok(V3.checkDrivePacketsFit(d.drivePackets, 'telink').ok, d.id);
+    assert.ok(V3.checkDrivePacketsFit(d.drive.telink.packets, 'telink').ok, d.id);
     const avail = V3.driveAvailability(d, dbFallback, 'v3', 'telink');
     assert.equal(avail.selectable, true, d.id);
-    assert.equal(avail.badge, null, d.id + ' is glass-verified');
+    // The badge follows the presets file (Firmware_Unified glass_reports.yaml).
+    assert.equal(avail.badge, d.drive.telink.verified === 'glass' ? null : 'untested', d.id);
     assert.equal(V3.driveAvailability(d, dbFallback, 'v2', 'telink').selectable, false, d.id + ' needs 3.x');
   }
   for (const b of tags) {
@@ -629,10 +641,10 @@ test('Telink presets: only on their own tags, 3.x only, drive data fits the clas
     for (const k of ['led', 'buttons', 'nfcConfig', 'flashConfig', 'dataBus', 'touch']) assert.equal(b[k], undefined, b.id + ' ' + k);
   }
   // The 2.0in rail is a P-MOSFET switched LOW: DeviceFlags PWR_PIN | provisional PWR_PIN_ACTIVE_LOW.
-  assert.equal(tags.find(b => b.id === 'tlsr-tag-20-bwry').systemConfig.device_flags, '0x41');
-  assert.equal(tags.find(b => b.id === 'tlsr-tag-35-bwy').systemConfig.device_flags, '0x1');
+  assert.equal(Number(tags.find(b => b.id === 'tlsr-tag-20-bwry').systemConfig.device_flags), 0x41);
+  assert.equal(Number(tags.find(b => b.id === 'tlsr-tag-35-bwy').systemConfig.device_flags), 0x1);
   // code_map at 0xB1 bytes 7..10, from panels.yaml (identity on both).
-  for (const d of tlsrDisplays) assert.deepEqual(V3.codeMapFromPackets(d.drivePackets), [0, 1, 2, 3], d.id);
+  for (const d of tlsrDisplays) assert.deepEqual(V3.codeMapFromPackets(d.drive.telink.packets), [0, 1, 2, 3], d.id);
 });
 
 test('Telink presets: a whole simple config fits 4096 B, walks under SEC2 rules, and chunks into sealed frames <= 244 B', () => {
@@ -642,8 +654,8 @@ test('Telink presets: a whole simple config fits 4096 B, walks under SEC2 rules,
   // (0x01 system, 0x02 manufacturer, 0x04 power, 0x20 display, 0x2C data_extended 288 B), plus
   // the 0x27 a claimed device inserts (64 B body), plus the display's own drive packets.
   const sized = (type, n) => ({ number: 0, type, body: new Uint8Array(n) });
-  for (const d of presets.displays.filter(x => x.driveClass === 'telink')) {
-    const drive = d.drivePackets.map(p => ({ number: 0, type: Number(p.pid), body: Uint8Array.from(Buffer.from(p.raw, 'hex')) }));
+  for (const d of presets.displays.filter(x => x.drive.telink)) {
+    const drive = d.drive.telink.packets.map(p => ({ number: 0, type: Number(p.pid), body: Uint8Array.from(Buffer.from(p.raw, 'hex')) }));
     const blob = P.buildBlob([sized(0x01, 22), sized(0x02, 22), sized(0x04, 30), sized(0x20, 46), sized(0x2C, 288), sized(0x27, 64), ...drive]);
     assert.ok(blob.length <= 4000, d.id + ': ' + blob.length + ' B (the transfer ceiling is 4000)');
     assert.equal(V3.checkConfigSize(blob.length, 'telink', 'v3').ok, true, d.id);

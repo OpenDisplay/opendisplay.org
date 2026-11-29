@@ -29,6 +29,7 @@ The Toolbox, BLE Tester and designer pick the path by the connected device's fir
 
 | File | Source | Refresh |
 |---|---|---|
+| `httpdocs/firmware/toolbox/simple_config_presets.json` | Firmware_Unified `presets/generated/simple_config_presets.json` (also a release asset) | `python3 .github/scripts/sync-simple-config-presets.py <Firmware_Unified checkout>` or `--release <tag>` |
 | `httpdocs/firmware/toolbox/drive-presets.json` | Firmware_Unified `panels/generated/drive_presets.json` | `python3 .github/scripts/sync-drive-presets.py <Firmware_Unified checkout>` |
 | `httpdocs/firmware/toolbox/drive-presets-nrf52811.json` | Firmware_NRF `presets/drive_presets_nrf52811.json` | `python3 .github/scripts/sync-drive-presets.py --src <file> --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json` |
 | `tests/fixtures/sec2_vectors.json` | py-opendisplay `tests/fixtures/` (same file in Firmware_Unified) | copy |
@@ -45,21 +46,13 @@ python3 .github/scripts/validate-simple-config-presets.py
 
 `tests/drift.test.js` compares the vendored files with their sources. It runs when the sources are checked out next to this repository (`../py-opendisplay`, `../Firmware_Unified`, `../Firmware_NRF`) or named by `OPENDISPLAY_PY_DIR`, `OPENDISPLAY_FW_DIR` and `OPENDISPLAY_FW_NRF52811_DIR`, and is skipped otherwise.
 
-### Simple-config preset IDs
+### Simple-config presets
 
-Toolbox simple-config entries live in `httpdocs/firmware/toolbox/simple-config-presets.json`.
+**New devices, displays and power options go to Firmware_Unified `presets/simple_config/`, in a pull request there.** That directory is the only source; its README has the format and the contract of the generated file. The website vendors the result (`simple_config_presets.json`, table above) and keeps no preset data of its own for firmware 3.x.
 
-- **String `id`** values are used in share URLs (`?driver=&display=&power=`).
-- Numeric **`index`** values are written into device manufacturer data as `simple_config_{driver,display,power}_index`.
+- The setup tool (`/firmware/toolbox/`) reads `simple_config_presets.json`. `httpdocs/js/od-simple-presets.js` decodes each packet's `body_hex` with the toolbox schema (`config.yaml`) into the shape the composition code reads. Each display's drive data comes per target class from its `drive` views (`OpenDisplayV3.buildDriveDb({ presets })`).
+- **2.x devices** still get their configs composed from `httpdocs/firmware/toolbox/simple-config-presets.json`, matched by id. The designer, the battery page, `/l/` and `ble-common.js` also still read that file. It no longer carries 3.x drive data. Leave it as it is unless a 2.x preset changes.
+- **String `id`** values are used in share URLs (`?driver=&display=&power=`). Numeric **`index`** values are written into device manufacturer data as `simple_config_{driver,display,power}_index`. Both are permanent once published. Firmware_Unified `presets/simple_config/index_registry.json` is the registry; `simple-config-id-registry.json` here must agree for every shared id (`tests/simple-config-presets.test.js`).
 
-Both are permanent once published. To add hardware, append a new id with a new unused index and update `simple-config-id-registry.json` in the same change. Never reuse or renumber existing mappings.
-
-Optional fields the Toolbox reads:
-
-- Board `supportsEncryption: false`: the firmware has no security module (nRF52811). The encryption switch is off and disabled, and no 0x27 packet is written. Whatever the preset says, a config carrying a secret (0x27 key, Wi-Fi password, Find My keys) is refused before writing to an nRF52811.
-- Board `dataBus`, `nfcConfig`, `flashConfig`: written as 0x24, 0x2A and 0x2B.
-- Display `v3PanelIcType`: the firmware 3.x drive preset of a Firmware_NRF display (e.g. 1016 on 2.x, 0xE011 on 3.x, from `drive-presets-nrf52811.json`). `panelIcType` keeps the 2.x id. Only displays whose 3.x preset was checked on a real panel carry it: the firmware ships no other presets, and on 3.x an nRF52811 display without one is refused.
-- Display `v3Only: true`: no 2.x driver exists; `panelIcType` is already the 3.x id and the display is not offered for 2.x.
-
-Check with `python3 .github/scripts/validate-simple-config-presets.py`.
+Check with `python3 .github/scripts/validate-simple-config-presets.py` (the 2.x file) and `node --test tests/*.test.js`.
 

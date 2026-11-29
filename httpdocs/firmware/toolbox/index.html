@@ -458,6 +458,7 @@
      browser session. See the note in firmware/display/index.html. -->
 <script type="module" src="/js/dither.js?v=2"></script>
 <script src="/js/od-v3.js"></script>
+<script src="/js/od-simple-presets.js"></script>
 <script>
 let bleLib = null;
 // Live resolve/reject for the current connectToBleDevice() attempt. The persistent
@@ -1248,23 +1249,39 @@ let initialModeChosen = false;
 let tbMode = 'setup';
 const TOOLBOX_CONFIGURE_BTN_LABEL = 'Connect and set up';
 
-// Simple config presets database - loaded from JSON file
+// Simple config presets: Firmware_Unified's presets/generated/simple_config_presets.json,
+// vendored by .github/scripts/sync-simple-config-presets.py. od-simple-presets.js turns it into
+// the shape below ({driverBoards, displays, powerOptions}) once the schema (config.yaml) is
+// loaded, because the board and power packets are decoded with it.
+// A firmware 2.x target is written from the website's own 2.x copy (simple-config-presets.json,
+// same ids and indexes), so what a 2.x device gets does not change with the move.
 let simpleConfigPresets = null;
+let simpleConfigPresetsDoc = null;
+let simpleConfigLegacyPresets = null;
 
-// Load simple config presets from JSON file
 async function loadSimpleConfigPresets() {
   try {
-    const response = await fetch('simple-config-presets.json');
+    const [response, legacy] = await Promise.all([
+      fetch('simple_config_presets.json'),
+      fetch('simple-config-presets.json').then(r => (r.ok ? r.json() : null)).catch(() => null)
+    ]);
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    simpleConfigPresets = await response.json();
-    if (typeof tbLoadDriveDb === 'function') void tbLoadDriveDb();
-    return simpleConfigPresets;
+    simpleConfigLegacyPresets = legacy;
+    simpleConfigPresetsDoc = await response.json();
+    if (schema) adaptSimpleConfigPresets();
+    return simpleConfigPresetsDoc;
   } catch (error) {
     console.error('Error loading simple config presets:', error);
     throw error;
   }
+}
+function adaptSimpleConfigPresets() {
+  if (!simpleConfigPresetsDoc || !schema) return simpleConfigPresets;
+  simpleConfigPresets = OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema);
+  if (typeof tbLoadDriveDb === 'function') void tbLoadDriveDb();
+  return simpleConfigPresets;
 }
 
 function clearBuilder(){
@@ -2698,6 +2715,10 @@ function loadYamlFromText(yamlText) {
       return;
     }
     schema = doc.ble_proto;
+    try { adaptSimpleConfigPresets(); } catch (e) {
+      console.error('Error reading the simple config presets:', e);
+      tbFlash('The device presets could not be read: ' + e.message);
+    }
     const versionInfo = document.getElementById('versionInfo');
     const version = schema.version || 1;
     const minorVersion = schema.minor_version || 0;
@@ -4049,11 +4070,35 @@ function enumEntryLabel(entry) {
   return '';
 }
 
+/**
+ * The 2.x copy's board, display and power for the current choice, when the config is for
+ * firmware 2.x and the copy has all three; else null (3.x, or a preset the copy lacks).
+ */
+function simpleConfigLegacyChoice() {
+  if (!simpleConfigLegacyPresets || typeof OpenDisplayV3 === 'undefined' || typeof tbTargetGeneration !== 'function') return null;
+  if (OpenDisplayV3.isConfigDriven(tbTargetGeneration())) return null;
+  const pick = (item, list) => (item ? (list || []).find(x => x.id === item.id) || false : null);
+  const s = simpleConfigSelections || {};
+  const choice = {
+    driverBoard: pick(s.driverBoard, simpleConfigLegacyPresets.driverBoards),
+    display: pick(s.display, simpleConfigLegacyPresets.displays),
+    power: pick(s.power, simpleConfigLegacyPresets.powerOptions)
+  };
+  return Object.values(choice).some(v => v === false) ? null : choice;
+}
 function mergeSimpleConfigToFull(opts) {
   opts = opts || {};
   if (!schema) {
     tbFlash('The configuration schema is still loading.');
     return;
+  }
+  const legacy = opts._legacy ? null : simpleConfigLegacyChoice();
+  if (legacy) {
+    const keep = { presets: simpleConfigPresets, selections: simpleConfigSelections };
+    simpleConfigPresets = simpleConfigLegacyPresets;
+    simpleConfigSelections = Object.assign({}, simpleConfigSelections, legacy);
+    try { return mergeSimpleConfigToFull(Object.assign({}, opts, { _legacy: true })); }
+    finally { simpleConfigPresets = keep.presets; simpleConfigSelections = keep.selections; }
   }
   
   // Don't clear all packets - merge with existing ones
@@ -4487,7 +4532,8 @@ function createDisplayConfig(display, driverBoardId) {
     display_technology: '1',
     // 2.x id or the 3.0 drive preset id (v3PanelIcType), by the firmware the config is for.
     panel_ic_type: (typeof OpenDisplayV3 !== 'undefined' && typeof tbTargetGeneration === 'function')
-      ? String(OpenDisplayV3.displayPanelIcType(display, tbTargetGeneration()) ?? display.panelIcType)
+      ? String(OpenDisplayV3.displayPanelIcType(display, tbTargetGeneration(),
+          typeof tbTargetClass === 'function' ? tbTargetClass() : null) ?? display.panelIcType)
       : display.panelIcType,
     pixel_width: config.pixel_width,
     pixel_height: config.pixel_height,

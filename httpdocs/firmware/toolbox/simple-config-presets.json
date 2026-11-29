@@ -2627,37 +2627,7 @@
         "full_update_mC": "76",
         "rotation": "0"
       },
-      "index": 3,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000301307500000001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000002e00024d7803000f2908060d123020192a22025037056100c800c802e901023008010400010110000302120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a030f1e01000101ffffffffff00144100000000004e00024d7803000fa900020700010007ff00ff01ff02ff03ff0408060d123020192a220002020030ff06025037056100c800c802e9010002020082ffff01200004011000030104000102120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "000000040000ec08ad024cff010010270000000002005e228b0aea230300ff10ec151f0e"
-        },
-        {
-          "pid": "176",
-          "raw": "000100100e00a708fa015ffe15001327fffffdff1600fa220909a423170086106e15eb0c2500e724a1ff37ff2e00db1f7b01eb0a1900af1feffef7fc3100ce1d2f0103ff3f00ad1b7502520226009c1b0f027a113c00e8196a021c04360011196900ee071400b817481087111d007c134bffa7fc1f004313b70691021e001e11feff5300"
-        }
-      ]
+      "index": 3
     },
     {
       "id": "ep213-122x250",
@@ -2731,37 +2701,7 @@
         "full_update_mC": "140",
         "rotation": "0"
       },
-      "index": 6,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000301307500000001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000004700024d7803000f29030107000403105444080605003f0a25121a02503703600202056100b8016802e71c02e32202b4d002b50302e901023008010400010110000302120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a03121e01000101ffffffffff00144100000000006300024d7803000fa900020700010007ff00ff01ff02ff03ff040403105444080605003f0a25121a0002020030ff0602503703600202056100b8016802e71c02e32202b4d002b50302e9010002020082ffff01200004011000030104000102120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "000000040000ab088a02f1fe010010270000000002009923050b6b2303002511d9152d0e"
-        },
-        {
-          "pid": "176",
-          "raw": "000100100a009c0866023cfe15001027ffff000016001524c408c4201700f81076163e0d2900232505007dfe210074249002f1ff2200df202103c1061900061d0bffd5fb26008d1c6502540f3e00131b830071ff38009b19b702c2013600f9187200e5031400da18de0fe71034005317c4037e041f00bf11d408de011e003a1093005dfe"
-        }
-      ]
+      "index": 6
     },
     {
       "id": "ep29-128x296",
@@ -2834,37 +2774,7 @@
         "full_update_mC": "120",
         "rotation": "0"
       },
-      "index": 33,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000301307500000001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000004700024d7803000f29030107000403105444080605003f0a25121a02503703600202056100a8018002e71c02e32202b4d002b50302e901023008010400010110000302120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a03121e01000101ffffffffff00144100000000006300024d7803000fa900020700010007ff00ff01ff02ff03ff040403105444080605003f0a25121a0002020030ff0602503703600202056100a8018002e71c02e32202b4d002b50302e9010002020082ffff01200004011000030104000102120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "000000040000c208b4025bff010010270000000002008b24a70a332703004411da16b50f"
-        },
-        {
-          "pid": "176",
-          "raw": "0001001005002708890288fe1500072702001c001600fd23ee08ca2317002c111117950e2100c8236802370025002022e9ff98ff2200d81e76039c082600d41bec02c0101900221b4eff87fc3e00fb190601dd013800d918b803450414009318d7109b123600da172e01bd063400b1167e0456071f006211ca0a48041e00420f7c010300"
-        }
-      ]
+      "index": 33
     },
     {
       "id": "ep35yr-184x384",
@@ -2883,37 +2793,7 @@
         "full_update_mC": "107",
         "rotation": "0"
       },
-      "index": 9,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000301307500000001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000004f0007664955135d051002497803000f2903010700040310544408060f0a2f25222e2102503703600202056100b8018002e71c02e32202b66f02b4d002e901023008010400010110000302120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a030f1e01000101ffffffffff00144100000000006b0007664955135d051002497803000fa900020700010007ff00ff01ff02ff03ff04040310544408060f0a2f25222e210002020030ff0602503703600202056100b8018002e71c02e32202b66f02b4d002e9010002020082ffff01200004011000030104000102120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "0000000400007b08d401a4fe01001027000000000200d022090a2e230300f00f2815730d"
-        },
-        {
-          "pid": "176",
-          "raw": "000100100a00f5077b0290fe150011270000fdff16001f2398091c2417006e11fb17790f2500b124adff39ff2100882362022e0022002f1f44031b071900271c11ff40fd3d00061cffff9dfe2600431b7202c7103c004a18f103c3031400fb17d711b612360002173200cd051d00df125fff16fd1f00da11cd0890031e006d0f9b003001"
-        }
-      ]
+      "index": 9
     },
     {
       "id": "ep37yr-240x416",
@@ -2989,17 +2869,6 @@
         "frame_split": "1",
         "row_order": "1"
       },
-      "driveVerified": "glass 2026-11-28: EE04 (ESP32-S3), mode full (Firmware_Unified glass_reports, 0x004E)",
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "00010160ea00000001020301080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000008700000102e00101a5000102a2010300072902a20002a2020300032902a20007010700267824260406c0c0c00250970561018c011005650000000002e37702ffa509ef011e061e0e1c121002db0002cf0002df0002fd0102e80302dc0002dd0a02de3c02ffe302e9010104000102a20101100007000202a20201100007010202a20002120100010000"
-        }
-      ],
       "index": 55
     },
     {
@@ -3037,37 +2906,7 @@
         "full_update_mC": "165",
         "rotation": "0"
       },
-      "index": 11,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "0002013075b8880001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000005900024d7803000f090701070022780a22040310364408060f0a2f25222e210230080241000250370360020205610190012c05650000000002e71c02e32202e00002b4d002b50302e9010110000301040005d00702120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a030f1e01000101ffffffffff00144100000000007100024d7803000f8900020700010007ff00ff01ff02ff03ff04040310364408060f0a2f25222e210002020030ff060241000250370360020205610190012c05650000000002e71c02e32202e00002b4d002b50302e9010002020082ffff012000040110000301040005d00702120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "00000004000008088f0232ff01001027000000000200f32215085f1c030075107114f80b"
-        },
-        {
-          "pid": "176",
-          "raw": "000100100900bd080d02fdfe15005b270600fdff1600a3247a08261f17005411ec15d10c2d0088215d00e6ff21006f20d50266002600de1ce0037d102200a31cc60446053500051c67ff8dfe19007e1a94ffc8fd14001c194c1010113c00bd181f04d303360013182a0173061d00f51292ffa1fd1e00c210b40117011c00a3103a08b203"
-        }
-      ]
+      "index": 11
     },
     {
       "id": "ep42r-400x300",
@@ -3175,37 +3014,7 @@
         "color_scheme": "3",
         "full_update_mC": "310"
       },
-      "index": 16,
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000301409c00000001020302080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff0000000000000000500003000f2905060f8b93a1024100025037036002020561032001e0096298989875cab2987e05650000000002e71c02e30002e9010230080104000102e00202e65a02a50000010110000302120000010000"
-        },
-        {
-          "pid": "174",
-          "raw": "0001636f6c6f75723136000000000a030f1e01000101ffffffffff0014410000000000540003000fa905060f8b93a1024100025037036002020561032001e0096298989875cab2987e05650000000002e71c02e30002e9010230080104000102e00202e65a02a5000001012000040110000302120000010000010101ff"
-        },
-        {
-          "pid": "175",
-          "raw": "0000af770022782d222008ef7fffffff657fffffffff7f7fff7fafef3faf7feffdef7fff7f7fff3c3ce6f5efef7fff00877defbebe3fefef7fffafefffefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffefdddf696dffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6fed6fafefffb17f6faf7e7ffd7e6f6fb5ffefef2def7f3fffef6fd6ffefbe6fef2dffffefefd3d67fefbcef6fbff7efefffffffffffefffffffffefbbfbb47cffefffffffef7fdede7fafef3faf7feffdefdeff7f7fff3cff6cefefefdede6fefefbefdef3fbfefdfdf7dafffbfef7fbdefeffff7d9ef73efac7dffefffffffffffffffffffffffffffffffffffffffffffffefdddf36f7ffefffffffef7fdede7fafef3faf7feffdefdefe7f7fff3c6d6c6eefeff29def6f2f7e7f7f7e6fef9ddfefe77fbf7fef6fafefd9f77fedafef7afdffefffffffffffffffffffffffffffffffffffffffffffffefdddfaaefffefffffffef7fdede7fafef3faf7feffdefdeb77f7fff3caf7d7fafeff2b5ef6faf7eafbf6e6fefd6ffefbeed6fbd3fffef6f94ffef6d2fef6fadffefefbdf6ef7dbeeffd7effefffffffffffffffffffffffefffffffff657fffffffff7fffff7fafef3faf7feffdefffba7f7fff3c3c87beefeffbffe700ffefffffffffefffffffafffefedffffefefffbfbebeffeffdec6defffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "175",
-          "raw": "000124d000147814142408ef7fff3dedfeefee6fafefef7fffedadedefffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffff7fffffffffffffffffffeff7deeeedafefbdef7f6fefbbdbed3f6fefefffffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefffff3dedfeefee6fafefefffffedadedefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeff5ff7cedbfefee6fafefeff9ff3fbeafefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffdbf3f2f37efefef2fefeff3ff2faf2eefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffefbebabd6dfeefee6fafefefbaffedadedefffefffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        },
-        {
-          "pid": "176",
-          "raw": "0000000400002509a30203ff010010270000000002009b25c909dc230300a511f416c90e"
-        },
-        {
-          "pid": "176",
-          "raw": "000100100e0070085b03b8ff1500492710001a0016006f2569091c2517003c126218471019004b1cddff61fe1400ce199711ec132d001b17050179fe2600b615160454082100ab15e204d6ff2c005314e006fb012e00491481014bff22002912fa049b0038001c108607a7023c001c109c057b011e00320ff401cb011000870b580b5c05"
-        }
-      ]
+      "index": 16
     },
     {
       "id": "seeed-ed103-1872x1404",
@@ -3250,7 +3059,6 @@
         124
       ],
       "panelIcType": "1001",
-      "v3PanelIcType": "57346",
       "config": {
         "pixel_width": "400",
         "pixel_height": "300",
@@ -3287,7 +3095,6 @@
         124
       ],
       "panelIcType": "1006",
-      "v3PanelIcType": "57351",
       "config": {
         "pixel_width": "800",
         "pixel_height": "480",
@@ -3342,7 +3149,6 @@
         124
       ],
       "panelIcType": "1014",
-      "v3PanelIcType": "57359",
       "config": {
         "pixel_width": "168",
         "pixel_height": "384",
@@ -3361,7 +3167,6 @@
         124
       ],
       "panelIcType": "1016",
-      "v3PanelIcType": "57361",
       "config": {
         "pixel_width": "168",
         "pixel_height": "384",
@@ -3380,7 +3185,6 @@
         124
       ],
       "panelIcType": "1018",
-      "v3PanelIcType": "57363",
       "config": {
         "pixel_width": "200",
         "pixel_height": "200",
@@ -3435,7 +3239,6 @@
         124
       ],
       "panelIcType": "1024",
-      "v3PanelIcType": "57369",
       "config": {
         "pixel_width": "200",
         "pixel_height": "300",
@@ -3455,7 +3258,6 @@
         124
       ],
       "panelIcType": "1026",
-      "v3PanelIcType": "57371",
       "config": {
         "pixel_width": "152",
         "pixel_height": "522",
@@ -3474,7 +3276,6 @@
         124
       ],
       "panelIcType": "1028",
-      "v3PanelIcType": "57373",
       "config": {
         "pixel_width": "144",
         "pixel_height": "200",
@@ -3493,7 +3294,6 @@
         124
       ],
       "panelIcType": "1030",
-      "v3PanelIcType": "57375",
       "config": {
         "pixel_width": "128",
         "pixel_height": "250",
@@ -3522,17 +3322,6 @@
         "full_update_mC": "2875",
         "frame_split": "1"
       },
-      "driveVerified": "glass 2026-11-28: 13.3in on reTerminal E1004 (ESP32-S3), ODD89585, mode full, scheme 4 + HALVES (Firmware_Unified glass_reports, 0x0042)",
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "00010160ea000000010203010b0202000008010202000000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c00000000000000000401000000ffffffffffffffff000000000000000015010a74000c0cd9dddd15155500050a0007f04955135d051000080107f04955135d051000050a000008000300df690008010300df6900050a0000080004a544540000050a0002503700080102503700050a00000800036003030008010360030300050a0000080002861000080102861000050a0000080002e32200080102e32200050a00000800056104b00320000801056104b0032000050a0000080007010f00282c283800050a0002b60700050a000306e02000050a0002b70100050a000305e02000050a0002b00100050a0002b10200050a0001040008010104000100080002e00100080102e0010001000800011000070002000801011000070102021201000800021201000102020000080102020000010000"
-        }
-      ],
       "index": 37
     },
     {
@@ -3552,17 +3341,6 @@
         "full_update_mC": "2875",
         "frame_split": "1"
       },
-      "driveVerified": "glass 2026-11-28: the 13.3in panel on reTerminal E1004; same 0x0042 drive data, this panel size not on glass, mode full, scheme 4 + HALVES (Firmware_Unified glass_reports, 0x0042)",
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "00010160ea000000010203010b0202000008010202000000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c00000000000000000401000000ffffffffffffffff000000000000000015010a74000c0cd9dddd15155500050a0007f04955135d051000080107f04955135d051000050a000008000300df690008010300df6900050a0000080004a544540000050a0002503700080102503700050a00000800036003030008010360030300050a0000080002861000080102861000050a0000080002e32200080102e32200050a00000800056104b00320000801056104b0032000050a0000080007010f00282c283800050a0002b60700050a000306e02000050a0002b70100050a000305e02000050a0002b00100050a0002b10200050a0001040008010104000100080002e00100080102e0010001000800011000070002000801011000070102021201000800021201000102020000080102020000010000"
-        }
-      ],
       "index": 42
     },
     {
@@ -3735,20 +3513,7 @@
         "full_update_mC": "0",
         "rotation": "0"
       },
-      "index": 52,
-      "driveClass": "telink",
-      "driveVerified": "glass 2026-11-14: OD05B911 (Firmware_Unified HARDWARE_VERIFICATION_CHECKLIST)",
-      "driveNotes": "Provisional panel id 0xF001 EP20YR_200x152 (Firmware_Unified panels/panels.yaml); full refresh only.",
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "000101307500000001020301080202000207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000004900024d7803000f2903010700040310544408060f0a2f25222e2102503703600202056100c8009802e71c02e32202b4d002b50302e9010230080110000301040005900102120000010000"
-        }
-      ]
+      "index": 52
     },
     {
       "id": "tlsr-ep35y-184x384",
@@ -3768,20 +3533,7 @@
         "full_update_mC": "0",
         "rotation": "0"
       },
-      "index": 53,
-      "driveClass": "telink",
-      "driveVerified": "glass 2026-11-14: OD060F40 (Firmware_Unified HARDWARE_VERIFICATION_CHECKLIST)",
-      "driveNotes": "Provisional panel id 0xF002 EP35Y_184x384 (Firmware_Unified panels/panels.yaml); full refresh only.",
-      "drivePackets": [
-        {
-          "pid": "177",
-          "raw": "00010160ea000000010203010701020207a50000"
-        },
-        {
-          "pid": "174",
-          "raw": "000066756c6c0000000000000000ff01000000ffffffffffffffff00000000000000001f0001040005900103008f0f025097011000030113000301120005140000010000"
-        }
-      ]
+      "index": 53
     }
   ],
   "powerOptions": [

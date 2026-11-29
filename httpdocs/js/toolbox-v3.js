@@ -17,6 +17,7 @@
 const V3 = OpenDisplayV3;
 let tbDriveDb = null;              // Map panel_ic_type -> drive entry (od-v3.js buildDriveDb)
 let tbDriveDbSource = 'none';      // 'drive-presets.json' | 'presets' | 'none'
+let tbPresetDriveDb = null;        // the same, built from simple_config_presets.json only (preset choices)
 let tbInstallGeneration = null;    // generation of the firmware the install screen will flash
 let tbInstallGenerationChosen = false; // true when the user picked that version explicitly
 let tbLastBackup = null;           // { bytes, meta, savedAt } read before an update
@@ -91,23 +92,32 @@ async function tbLoadDriveDb() {
   // drive-presets-nrf52811.json: Firmware_NRF 3.0, panel ids 0xE000-0xE1FF, nRF52811 only.
   const [generated, nrf52811] = await Promise.all([tbFetchJson('drive-presets.json'), tbFetchJson('drive-presets-nrf52811.json')]);
   const classFiles = nrf52811 ? { nrf52811 } : {};
+  // The setup tool's choices take their drive data from the presets file itself
+  // (simple_config_presets.json, per drive class). drive-presets(-nrf52811).json serve the
+  // migration of configs already on a device, with the presets' data for panels they lack.
+  const presets = simpleConfigPresets && simpleConfigPresets.displays ? simpleConfigPresets : null;
+  tbPresetDriveDb = presets ? V3.buildDriveDb({ presets }) : null;
   try {
-    tbDriveDb = V3.buildDriveDb({ generated, classFiles, displays: (simpleConfigPresets && simpleConfigPresets.displays) || [] });
+    tbDriveDb = V3.buildDriveDb({ generated, classFiles, presets });
     tbDriveDbSource = generated ? 'drive-presets.json' : 'presets';
   } catch (e) {
-    addLog('Panel drive data could not be loaded: ' + e.message + '. Using the built-in presets only.', 'error');
-    tbDriveDb = V3.buildDriveDb({ displays: (simpleConfigPresets && simpleConfigPresets.displays) || [] });
+    addLog('Panel drive data could not be loaded: ' + e.message + '. Using the presets\' drive data only.', 'error');
+    tbDriveDb = V3.buildDriveDb({ presets });
     tbDriveDbSource = 'presets';
   }
   tbAnnotateDisplayOptions();
   return tbDriveDb;
 }
+/** The drive lookup for a preset choice: the presets file's own data, else the drive files. */
+function tbChoiceDriveDb() { return tbPresetDriveDb || tbDriveDb; }
 function tbDriveEntryFor(display) {
-  if (!display || !tbDriveDb) return null;
-  return V3.driveEntryFor(tbDriveDb, V3.displayPanelIcType(display, tbTargetGeneration()), tbTargetClass());
+  const db = tbChoiceDriveDb();
+  if (!display || !db) return null;
+  const cls = tbTargetClass();
+  return V3.driveEntryFor(db, V3.displayPanelIcType(display, tbTargetGeneration(), cls), cls);
 }
 function tbDisplayAvailability(display, gen) {
-  return V3.driveAvailability(display, tbDriveDb, gen || tbTargetGeneration(), tbTargetClass());
+  return V3.driveAvailability(display, tbChoiceDriveDb(), gen || tbTargetGeneration(), tbTargetClass());
 }
 /**
  * Mark display options for the generation the config is for: 3.x panels without drive data
@@ -408,7 +418,7 @@ async function tbMigrateIfNeeded(opts = {}) {
     });
     if (!ans.ok) return 'declined';
     const d = simpleConfigPresets.displays.find(x => x.id === ans.pick);
-    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, panelIcType: d && d.panelIcType, targetClass, ...tbMigrationFacts() });
+    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, panelIcType: d && V3.displayPanelIcType(d, gen, targetClass), targetClass, ...tbMigrationFacts() });
   }
   if (plan.blocked) {
     await tbAskMigration({ title: 'This display can’t be driven by firmware 3.x yet', text: plan.reason, infoOnly: true });
