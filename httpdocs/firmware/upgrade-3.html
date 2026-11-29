@@ -195,7 +195,7 @@ table code {
     <h2>What changes</h2>
     <p class="intro-text">Firmware 3 drives the e-paper panel from the device's configuration: the panel's init sequence, waveforms and colour codes are packets in the config (<a href="adding-displays.html">how panels are described</a>). A configuration made for 2.x does not have them, so after the upgrade the Toolbox adds them for your panel. It shows you what it will add and asks first; it changes nothing else.</p>
     <ul>
-      <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. The Toolbox sets up firmware 3 only: it writes no settings to a display on 2.x. Update such a display to firmware 3 first, then set it up again.</li>
+      <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. The Toolbox installs and sets up firmware 3 only: it offers no 2.x versions and writes no settings to a display on 2.x. Update such a display to firmware 3 first, then set it up again. Where the Toolbox can't install firmware 3 on a board (nRF52840, below), it points to these steps instead.</li>
       <li>In the Toolbox's version list, firmware 3 is marked <em>firmware 3, config-driven</em>. It is not installed unless you pick it.</li>
       <li>The Toolbox offers on each board only the displays firmware 3 can drive there. A panel without firmware 3 drive data is shown as <em>not yet on 3.x</em> with the reason. Panels converted from the 2.x driver but not yet seen working on a real panel are marked <em>untested on glass</em>.</li>
     </ul>

@@ -297,3 +297,36 @@ test('a display on firmware 2.x (or an unread version) is not written: update to
   const ok = makeWorld({ packets: [{ uid: 'a', pid: '1', fields: {} }] });
   assert.doesNotThrow(() => ok.api.tbAssertConfigFits(new Uint8Array(100)));
 });
+
+test('install screen: firmware 3 only; a board without a firmware 3 web install gets no installer', async () => {
+  const H = require('./helpers/toolbox-compose.js');
+  const fns = ['tbV3BoardKey', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source', 'tbFirmwareSource'];
+  const flows = (extra) => Object.assign({ 'usb-install': { hosted: true, webManifest: 'esp-install.json', files: ['app.hex'], types: ['merged-hex'], erasesConfig: true } }, extra);
+  const index = { version: '3.3.0', boards: {
+    'ee04': { flows: flows() }, nrf54l15: { flows: flows() }, nrf52840: { flows: flows() } } };
+  const ctx = {
+    OpenDisplayV3: V3, bleLib: null, TOOLBOX_USB_INSTALL_TYPES: ['esp32', 'nrf52840', 'nrf54l15', 'nrf54lm20'],
+    tbV3Index: async () => index, tbKeepsSettings: () => false, tbDeviceGeneration: () => 'unknown', toolboxDeviceName: () => null
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fns.map(H.cut).join('\n') + '\nthis.__f = { tbFirmwareOptions, tbFirmwareSource };', ctx);
+  const board = cfg => ({ id: 'b', installConfig: cfg });
+  const esp = await ctx.__f.tbFirmwareOptions(board({ type: 'esp32', manifest: 'bin/ee04_full.json' }));
+  assert.deepEqual(Array.from(esp.versions, v => v.generation), ['v3']);
+  assert.equal(esp.latest, '3.3.0');
+  const src = ctx.__f.tbFirmwareSource(esp, null);
+  assert.equal(src.generation, 'v3');
+  assert.match(src.url, /^v3\//);
+  // nRF52840: its two-package flow is not built here, so nothing (no 2.x fallback).
+  const nrf = await ctx.__f.tbFirmwareOptions(board({ type: 'nrf52840' }));
+  assert.equal(nrf.versions.length, 0);
+  assert.equal(ctx.__f.tbFirmwareSource(nrf, null), null);
+  assert.equal(ctx.__f.tbFirmwareSource(nrf, '2.27.1'), null, 'a 2.x tag never resolves');
+  // A board missing from the firmware 3 release: nothing either.
+  const none = await ctx.__f.tbFirmwareOptions(board({ type: 'esp32', manifest: 'bin/other_full.json' }));
+  assert.equal(none.versions.length, 0);
+  const html = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  for (const gone of ['fwproxy.php', 'api.github.com/repos/OpenDisplay/', "'firmware/NRF52840.zip'", "'firmware/nrf54l15.hex'"]) {
+    assert.ok(!html.includes(gone), 'the Toolbox no longer installs 2.x: ' + gone);
+  }
+});

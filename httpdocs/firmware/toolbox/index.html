@@ -3278,18 +3278,14 @@ function handleDriverBoardChange() {
   if (selectedBoard.installConfig && toolboxCanShowUsbInstall(selectedBoard.installConfig.type)) {
     const installType = selectedBoard.installConfig.type;
     const installNrf54Btn = document.getElementById('installNrf54Btn');
-    if (installType === 'esp32' || installType === 'nrf52840' || installType === 'nrf54l15' || installType === 'nrf54lm20') {
-      installButtonContainer.style.display = 'block';
-    } else {
-      installButtonContainer.style.display = 'none';
-    }
+    // Shown by tbApplyFirmwareChoice once the board's firmware 3 image is known (none: hidden).
+    installButtonContainer.style.display = 'none';
     if (selectedBoard.installConfig.type === 'esp32') {
       firmwareInstallButton.style.display = 'block';
       installNrfBtn.style.display = 'none';
       if (installNrf54Btn) installNrf54Btn.style.display = 'none';
-      // Set once the version is known (tbApplyFirmwareChoice); an update must never get the erasing manifest.
-      if (tbKeepsSettings()) firmwareInstallButton.removeAttribute('manifest');
-      else firmwareInstallButton.setAttribute('manifest', tbSameOriginUrl(selectedBoard.installConfig.manifest));
+      // Set once the firmware 3 image is known (tbApplyFirmwareChoice); the preset's own manifest is 2.x.
+      firmwareInstallButton.removeAttribute('manifest');
     } else if (selectedBoard.installConfig.type === 'nrf52840') {
       firmwareInstallButton.style.display = 'none';
       installNrfBtn.style.display = 'block';
@@ -3302,7 +3298,8 @@ function handleDriverBoardChange() {
         // remove an addEventListener handler.
         if (!nrfInstaller) {
           // firmware path is relative to toolbox page
-          nrfInstaller = new NrfWebTools(installNrfBtn, 'firmware/NRF52840.zip');
+          // No package until tbApplyFirmwareChoice sets one (the bundled NRF52840.zip is 2.x).
+          nrfInstaller = new NrfWebTools(installNrfBtn, null);
         }
       } else {
         installNrfBtn.onclick = () => tbFlash('The installer didn\u2019t load. Reload the page to try again.');
@@ -3313,15 +3310,12 @@ function handleDriverBoardChange() {
       if (installNrf54Btn) {
         installNrf54Btn.style.display = 'block';
         const mappedTarget = installType === 'nrf54lm20' ? 'nrf54lm20a' : 'nrf54l15';
-        const hexPath = installType === 'nrf54lm20'
-          ? 'firmware/nrf54lm20a.hex'
-          : 'firmware/nrf54l15.hex';
         if (typeof Nrf54WebTools !== 'undefined') {
           if (!nrf54Installer) {
             nrf54Installer = new Nrf54WebTools(null, null, { target: mappedTarget });
           }
           nrf54Installer.setTarget(mappedTarget);
-          nrf54Installer.setHex(hexPath);
+          // The firmware 3 hex is set by tbApplyFirmwareChoice (the bundled firmware/*.hex are 2.x).
           nrf54Installer.deviceName = selectedBoard.name;
           installNrf54Btn.onclick = () => nrf54Installer.open();
         } else {
@@ -3750,7 +3744,31 @@ function updateInstallStepForBoard(board) {
   const cont = document.getElementById('tbNoUsbContinueBtn');
   if (cont) cont.hidden = !(noInstaller || browserCant) || update;
   if (skip) skip.hidden = !board || noInstaller || browserCant || update;
+  if (note.dataset.noV3 && !noInstaller && !browserCant) tbShowNoFirmware3(board, true);
   updateStepStates();
+}
+// A USB board whose firmware 3 this page can't install (nRF52840 today): no install button, the
+// upgrade guide instead. Firmware 2.x is not offered: the Toolbox can't set it up.
+function tbShowNoFirmware3(board, on) {
+  const note = document.getElementById('tbNoUsbInstallNote');
+  const hint = document.getElementById('toolboxStep2Hint');
+  const skip = document.getElementById('tbSkipInstallBtn');
+  const cont = document.getElementById('tbNoUsbContinueBtn');
+  if (!note) return;
+  if (!on) {
+    if (note.dataset.noV3) { delete note.dataset.noV3; updateInstallStepForBoard(board); }
+    return;
+  }
+  const type = board && board.installConfig && board.installConfig.type;
+  const update = tbMode === 'update';
+  note.dataset.noV3 = '1';
+  note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
+    + 'See <a href="../upgrade-3.html' + (type ? '#' + type : '') + '">the upgrade guide</a> for how to install it'
+    + (update ? '.' : '; if the board already runs firmware 3, continue.');
+  note.hidden = false;
+  if (hint) hint.hidden = true;
+  if (skip) skip.hidden = true;
+  if (cont) cont.hidden = update;
 }
 function updateStepStates() {
   const hasHardware = !!(simpleConfigSelections.driverBoard && simpleConfigSelections.display && simpleConfigSelections.power);
@@ -5004,21 +5022,12 @@ function tbKeepSettingsOnInstall(dialog) {
   if (tbKeepsSettings() && dialog._state === 'ASK_ERASE' && typeof dialog._startInstall === 'function') dialog._startInstall(false);
 }
 // ---- Firmware versions ----
-// Versions come from GitHub releases (the API allows CORS). The release files don't, so a version this page doesn't
-// carry itself is fetched through ../fwproxy.php. The copies bundled with the page are used whenever they are the
-// chosen version, and whenever GitHub or the proxy can't be reached.
-const TB_FW_PROXY = '../fwproxy.php';
-const TB_RELEASES_TTL_MS = 60 * 60 * 1000;
-const TB_FW_VERSIONS_SHOWN = 10;
-const TB_BUNDLED_VERSION_FILE = 'bin/firmware-version.json';
-const TB_BUNDLED_NRF54_VERSION_FILE = 'firmware/firmware-nrf54-version.json';
-const tbBundledCache = {};
-const tbReleasesCache = {};
-let tbProxyCheck = null;
+// The Toolbox installs firmware 3 only (Firmware_Unified, bundled under v3/). Firmware 2.x is not
+// offered any more: the Toolbox can't set it up (OpenDisplayV3.configWriteBlock). A board whose
+// firmware 3 can't be installed from this page gets the upgrade guide instead of an install button.
 let tbFwBoardId = null;
 let tbFwChoice = null; // the tag picked on the install screen; null means the latest
 let tbFwGeneration = 0;
-let tbFwManifestBlob = null;
 function tbFetchJson(url, opts) {
   return fetch(url, opts).then(r => r.ok ? r.json() : null).catch(() => null);
 }
@@ -5026,73 +5035,6 @@ function tbFetchJson(url, opts) {
 // site without CORS, so always use the copy this page is served with (same files).
 function tbSameOriginUrl(url) {
   return String(url || '').replace(/^https:\/\/opendisplay\.org\/firmware\/toolbox\//, '');
-}
-function tbNrf54Target(cfg) {
-  return cfg.type === 'nrf54lm20' ? 'nrf54lm20a' : 'nrf54l15';
-}
-// What this page carries for the board: { version, url, manifest (ESP32) }.
-function tbBundledFirmware(cfg) {
-  const key = cfg.type + '|' + (cfg.manifest || '');
-  if (!tbBundledCache[key]) {
-    if (cfg.type === 'esp32') {
-      tbBundledCache[key] = tbFetchJson(tbSameOriginUrl(cfg.manifest), { cache: 'no-cache' })
-        .then(m => m && { version: m.version || null, url: tbSameOriginUrl(cfg.manifest), manifest: m });
-    } else if (cfg.type === 'nrf52840') {
-      tbBundledCache[key] = tbFetchJson(TB_BUNDLED_VERSION_FILE, { cache: 'no-cache' })
-        .then(j => ({ version: (j && j.tag) || null, url: 'firmware/NRF52840.zip' }));
-    } else {
-      tbBundledCache[key] = tbFetchJson(TB_BUNDLED_NRF54_VERSION_FILE, { cache: 'no-cache' })
-        .then(j => ({ version: (j && j.tag) || null, url: 'firmware/' + tbNrf54Target(cfg) + '.hex' }));
-    }
-  }
-  return tbBundledCache[key];
-}
-// The release file the board installs, by tag. ESP32 takes the file its bundled manifest names.
-function tbReleaseAssetName(cfg, bundled, tag) {
-  if (cfg.type === 'esp32') {
-    const part = bundled && bundled.manifest && bundled.manifest.builds && bundled.manifest.builds[0] && bundled.manifest.builds[0].parts[0];
-    return part ? String(part.path).split('/').pop() : null;
-  }
-  if (cfg.type === 'nrf52840') return 'NRF52840.zip';
-  return tbNrf54Target(cfg) + '-' + tag + '.hex';
-}
-function tbRepoName(cfg) {
-  const m = /github\.com\/OpenDisplay\/([^/?#]+)/.exec(cfg.githubRepo || '');
-  return m ? m[1] : null;
-}
-// Published releases, newest first: [{ tag, prerelease, assets }], or null when GitHub can't be reached.
-function tbReleases(repo) {
-  if (!tbReleasesCache[repo]) {
-    tbReleasesCache[repo] = (async () => {
-      const storeKey = 'opendisplay.releases.' + repo;
-      try {
-        const cached = JSON.parse(localStorage.getItem(storeKey) || 'null');
-        if (cached && Date.now() - cached.at < TB_RELEASES_TTL_MS) return cached.list;
-      } catch (e) { /* no storage */ }
-      const raw = await tbFetchJson('https://api.github.com/repos/OpenDisplay/' + repo + '/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } });
-      if (!Array.isArray(raw)) return null;
-      const list = raw.filter(r => !r.draft).map(r => ({ tag: r.tag_name, prerelease: !!r.prerelease, assets: (r.assets || []).map(a => a.name) }));
-      try { localStorage.setItem(storeKey, JSON.stringify({ at: Date.now(), list })); } catch (e) { /* no storage */ }
-      return list;
-    })();
-  }
-  return tbReleasesCache[repo];
-}
-function tbProxyAvailable() {
-  if (!tbProxyCheck) {
-    tbProxyCheck = fetch(TB_FW_PROXY + '?selftest=1', { cache: 'no-store' })
-      .then(r => r.ok ? r.text() : '')
-      .then(t => /^php-ok/.test(t) && /curl ok/.test(t))
-      .catch(() => false);
-  }
-  return tbProxyCheck;
-}
-function tbProxyUrl(repo, tag, asset) {
-  const u = new URL(TB_FW_PROXY, location.href);
-  u.searchParams.set('repo', repo);
-  u.searchParams.set('tag', tag);
-  u.searchParams.set('asset', asset);
-  return u.href;
 }
 // ---- Firmware 3.x (Firmware_Unified), bundled under v3/ by sync-firmware-unified-release.js ----
 // Kept apart from the 2.x files and names on purpose: a 2.x path never resolves to a 3.x image.
@@ -5116,29 +5058,15 @@ async function tbV3Firmware(cfg) {
   const b = idx && idx.boards && key ? idx.boards[key] : null;
   return b ? { version: idx.version, entry: b } : null;
 }
-// Every version that can be installed on this board: { bundled, versions: [{ tag, prerelease, bundled, generation }], latest }.
-// "latest" is the newest 2.x. The default pick (tbFirmwareSource) is the 3.x entry when the board
-// has one, unless a connected 2.x device is being updated (maintainer decision 2026-11-11).
+// What can be installed on this board: { cfg, versions: [{ tag, generation: 'v3', v3 }], latest }.
+// Empty when this page has no firmware 3 install for the board.
 async function tbFirmwareOptions(board) {
   const cfg = board && board.installConfig;
   if (!cfg || !TOOLBOX_USB_INSTALL_TYPES.includes(cfg.type)) return null;
-  const repo = tbRepoName(cfg);
-  const [bundled, releases, v3] = await Promise.all([tbBundledFirmware(cfg), repo ? tbReleases(repo) : null, tbV3Firmware(cfg)]);
-  const withFile = (releases || []).filter(r => r.assets.includes(tbReleaseAssetName(cfg, bundled, r.tag)));
-  const proxy = withFile.length ? await tbProxyAvailable() : false;
-  const versions = [];
-  if (proxy) withFile.forEach(r => versions.push({ tag: r.tag, prerelease: r.prerelease, bundled: !!bundled && r.tag === bundled.version }));
-  if (bundled && bundled.url && bundled.version && !versions.some(v => v.bundled)) versions.push({ tag: bundled.version, prerelease: false, bundled: true });
-  versions.sort((a, b) => tbCompareVersions(b.tag, a.tag));
-  const stable = versions.find(v => !v.prerelease);
-  const latest = stable ? stable.tag : null;
-  // Recent versions only (old ones may not read today's settings), and pre-releases only when newer than the latest.
-  const shown = versions.filter(v => v.prerelease ? !latest || tbCompareVersions(v.tag, latest) > 0 : true);
-  const cut = shown.filter(v => !v.prerelease).slice(0, TB_FW_VERSIONS_SHOWN).pop();
-  const list = shown.filter(v => !cut || tbCompareVersions(v.tag, cut.tag) >= 0);
-  list.forEach(v => { v.generation = 'v2'; });
-  if (v3 && tbV3Installable(cfg, v3.entry)) list.unshift({ tag: v3.version, prerelease: false, bundled: true, generation: 'v3', v3: v3.entry });
-  return { cfg, repo, bundled, latest, versions: list };
+  const v3 = await tbV3Firmware(cfg);
+  const versions = v3 && tbV3Installable(cfg, v3.entry)
+    ? [{ tag: v3.version, prerelease: false, bundled: true, generation: 'v3', v3: v3.entry }] : [];
+  return { cfg, versions, latest: versions.length ? versions[0].tag : null };
 }
 // Can this page install the 3.x image for this board over USB? Driven by the release manifest's
 // flows (v3/index.json, from Firmware_Unified docs/RELEASE_ARTEFACTS.md). A flow that is not
@@ -5170,37 +5098,10 @@ function tbV3Source(options, v) {
   const inst = flows['usb-install'];
   return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
 }
-// ESP Web Tools reads a manifest: the bundled one, with this version's file (null: the bundled file). An update's
-// manifest asks before erasing, so the settings can be kept.
-function tbEspManifestUrl(options, version, fileUrl) {
-  const base = new URL(tbSameOriginUrl(options.cfg.manifest), location.href);
-  const manifest = JSON.parse(JSON.stringify(options.bundled.manifest));
-  manifest.version = version;
-  manifest.new_install_prompt_erase = tbKeepsSettings();
-  manifest.builds.forEach(build => build.parts.forEach(part => { part.path = fileUrl || new URL(part.path, base).href; }));
-  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
-  tbFwManifestBlob = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
-  return tbFwManifestBlob;
-}
-// Where the chosen version comes from: { version, url, bundled }.
+// Where the chosen version comes from: { version, url, generation: 'v3' }, or null (no firmware 3 here).
 function tbFirmwareSource(options, tag) {
-  // No explicit pick: 3.x where this board has it, unless a connected 2.x device says otherwise.
-  const v3 = options.versions.find(x => x.generation === 'v3');
-  const connected = !!(bleLib && bleLib.isConnected);
-  const def = OpenDisplayV3.defaultInstallGeneration({ connected, deviceGen: tbDeviceGeneration() });
-  const want = tag || (def === 'v3' && v3 ? v3.tag : options.latest);
-  const v = options.versions.find(x => x.tag === want);
-  if (v && v.generation === 'v3') return tbV3Source(options, v);
-  if (!v || v.bundled) {
-    const b = options.bundled;
-    if (!b) return null;
-    const url = options.cfg.type === 'esp32' && tbKeepsSettings() ? tbEspManifestUrl(options, b.version, null) : b.url;
-    return { version: b.version, url, bundled: true, generation: 'v2' };
-  }
-  const cfg = options.cfg;
-  const url = tbProxyUrl(options.repo, v.tag, tbReleaseAssetName(cfg, options.bundled, v.tag));
-  if (cfg.type !== 'esp32') return { version: v.tag, url, bundled: false, generation: 'v2' };
-  return { version: v.tag, url: tbEspManifestUrl(options, v.tag, url), bundled: false, generation: 'v2' };
+  const v = options.versions.find(x => x.tag === tag) || options.versions[0];
+  return v ? tbV3Source(options, v) : null;
 }
 // "Latest" is the newest version this page can actually install for the board.
 function tbLatestFirmwareVersion(board) {
@@ -5217,11 +5118,19 @@ async function tbApplyFirmwareChoice(board) {
     tbFwChoice = null;
     document.getElementById('tbFwVersionSelect').hidden = true;
   }
+  tbShowNoFirmware3(board, false);
   if (!cfg || !TOOLBOX_USB_INSTALL_TYPES.includes(cfg.type) || !toolboxCanShowUsbInstall(cfg.type)) { box.hidden = true; return; }
   const options = await tbFirmwareOptions(board);
   if (gen !== tbFwGeneration) return;
   const src = options && tbFirmwareSource(options, tbFwChoice);
-  if (!src) { box.hidden = true; return; }
+  const container = document.getElementById('installButtonContainer');
+  if (!src) {
+    box.hidden = true;
+    if (container) container.style.display = 'none';
+    tbShowNoFirmware3(board, true);
+    return;
+  }
+  if (container) container.style.display = 'block';
   // The 2.x / 3.x gate for configs built before a device is connected (setup) and for the
   // update flow's "save the settings first" step.
   tbInstallGeneration = src.generation || 'v2';
@@ -5236,8 +5145,7 @@ async function tbApplyFirmwareChoice(board) {
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;
   const down = OpenDisplayV3.downgradeWarning(OpenDisplayV3.firmwareGeneration(tbFirmwareVersion), src.generation || 'v2');
   document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
-    + (src.generation === 'v3' ? ' (firmware 3). See the upgrade guide before installing.'
-      : (latest ? ', the latest 2.x.' : '.') + ' The Toolbox can\u2019t set up firmware 2.x: install firmware 3 to set up the display.')
+    + ' (firmware 3). See the upgrade guide before installing.'
     + (down ? ' ' + down : '')
     + (src.keepsFor ? ' It keeps the settings of ' + src.keepsFor + ': plug in that display, not another one.' : '') : '';
   if (down) addLog(down, 'warning');
@@ -5246,7 +5154,7 @@ async function tbApplyFirmwareChoice(board) {
   options.versions.forEach(v => {
     const opt = document.createElement('option');
     opt.value = v.tag;
-    opt.textContent = v.tag + (v.generation === 'v3' ? ' (firmware 3, config-driven)' : v.tag === options.latest ? ' (latest)' : v.prerelease ? ' (pre-release)' : '');
+    opt.textContent = v.tag + ' (firmware 3)';
     select.appendChild(opt);
   });
   select.value = src.version || '';
