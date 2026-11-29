@@ -12,16 +12,16 @@
 //     (Firmware_Unified shared/protocol/opendisplay_structs.h, DisplayCalibrationEntry).
 //
 // Colour handling:
-//   - The stored Lab is CIELAB D50 / 2 degree (i1Pro fleet reads). It is converted to sRGB
-//     with a Bradford adaptation D50 -> D65.
+//   - The stored Lab is CIELAB D50 / 2 degree (i1Pro fleet reads); extractDriveModes()
+//     adapts it to D65 (Bradford) once, on read. Everything here takes that D65 Lab.
 //   - The values are ABSOLUTE (panel white is L* ~50-66). For DITHERING they are normalised to
-//     the unit's own white, the way an eye adapted to the panel sees it: each linear sRGB
-//     channel is divided by the white entry's, so the unit white becomes 255,255,255 and black,
-//     yellow and red keep their contrast and hue relative to it. Measured on the fleet values
-//     (ODF4DA34, ODBF064E, OD507E22) the absolute colours make the core map pure red to the
-//     unit's yellow (red's L* 53 sits next to yellow's 52), at every tone setting short of
-//     tone and gamut both 'off'; the normalised ones map black, white, yellow and red to
-//     themselves at every setting. The REALISTIC preview shows the absolute colours.
+//     the unit's own white, the way an eye adapted to the panel sees it: dither.js builds the
+//     library palette with Palette.fromAbsoluteLab, so the unit white becomes L* 100 and black,
+//     yellow and red keep their contrast and hue relative to it (`colors` below is the same
+//     idea in sRGB, for swatches and the designer). Measured on the fleet values (ODF4DA34,
+//     ODBF064E, OD507E22) the absolute colours make the core map pure red to the unit's yellow
+//     (red's L* 53 sits next to yellow's 52); the normalised ones map black, white, yellow and
+//     red to themselves. The REALISTIC preview shows the absolute colours.
 //     (The 16-colour path, encodeCanvasMultipass and dither.js devicePalette, still matches
 //     absolute values; see the report for that difference.)
 //   - Entries are matched to the scheme's colours by colour (white-normalised Lab), not by
@@ -33,7 +33,7 @@
   else root.OpenDisplayCalibration = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   // Schemes whose wire value is a 2-bit panel code (what a 0xB0 code word holds per pass),
-  // with the palette-index order of the epaper-dithering library (getPalette(scheme).colors).
+  // with the palette-index order of the epaper-dithering library's ideal palettes (dither.js paletteNames(scheme)).
   const SCHEME_NAMES = {
     0: ['black', 'white'],
     1: ['black', 'white', 'red'],
@@ -47,13 +47,7 @@
     yellow: [97.14, -21.56, 94.48],
     red: [53.24, 80.09, 67.2],
   };
-  const D50 = [0.96422, 1.0, 0.82521];
-  // Bradford D50 -> D65 (Lindbloom).
-  const BRADFORD_D50_D65 = [
-    [0.9555766, -0.0230393, 0.0631636],
-    [-0.0282895, 1.0099416, 0.0210077],
-    [0.0122982, -0.0204830, 1.3299098],
-  ];
+  const D65 = [0.95047, 1.0, 1.08883];
   const XYZ_TO_SRGB = [
     [3.2404542, -1.5371385, -0.4985314],
     [-0.9692660, 1.8760108, 0.0415560],
@@ -61,16 +55,16 @@
   ];
   const mul = (m, v) => m.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
 
-  /** CIELAB (D50, absolute) -> XYZ D50, Y relative to the perfect diffuser. */
+  /** CIELAB (absolute) -> XYZ under `white`, Y relative to the perfect diffuser. */
   function labToXyz([L, a, b], white) {
     const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
     const e = 6 / 29;
     const inv = t => (t > e ? t * t * t : 3 * e * e * (t - 4 / 29));
     return [white[0] * inv(fx), white[1] * inv(fy), white[2] * inv(fz)];
   }
-  /** CIELAB D50 -> sRGB bytes (D65) via Bradford. Out-of-gamut channels are clipped. */
-  function labD50ToSrgb(lab) {
-    const lin = labD50ToLinear(lab);
+  /** CIELAB D65 -> sRGB bytes. Out-of-gamut channels are clipped. */
+  function labToSrgb(lab) {
+    const lin = labToLinear(lab);
     const enc = v => {
       v = Math.min(1, Math.max(0, v));
       const c = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
@@ -79,13 +73,13 @@
     const [r, g, b] = lin.map(enc);
     return { r, g, b };
   }
-  /** CIELAB D50 -> linear sRGB (D65, Bradford), unclipped. */
-  function labD50ToLinear(lab) {
-    return mul(XYZ_TO_SRGB, mul(BRADFORD_D50_D65, labToXyz(lab, D50)));
+  /** CIELAB D65 -> linear sRGB, unclipped. */
+  function labToLinear(lab) {
+    return mul(XYZ_TO_SRGB, labToXyz(lab, D65));
   }
-  /** sRGB bytes of `lab` relative to the unit's `white` (both CIELAB D50): white -> 255. */
-  function labD50ToSrgbRelative(lab, white) {
-    const w = labD50ToLinear(white), v = labD50ToLinear(lab);
+  /** sRGB bytes of `lab` relative to the unit's `white` (both CIELAB D65): white -> 255. */
+  function labToSrgbRelative(lab, white) {
+    const w = labToLinear(white), v = labToLinear(lab);
     const enc = x => {
       x = Math.min(1, Math.max(0, x));
       const c = x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
@@ -134,8 +128,9 @@
    * @param {number} scheme the panel's colour scheme (DisplayConfig.color_scheme)
    * @returns {null | {ok:false, reason:string} | {ok:true, label:string, names:string[],
    *   colors:{r,g,b}[], absolute:{r,g,b}[], codes:number[], lab:number[][]}}
-   *   colors: normalised to the unit's white, for the dither core; absolute: for the realistic
-   *   preview.
+   *   colors: normalised to the unit's white (sRGB, for swatches and the designer's nearest-colour
+   *   match); absolute: for the realistic preview; lab: absolute CIELAB D65, which dither.js
+   *   hands to the library (Palette.fromAbsoluteLab).
    *   null: the mode carries no 0xB0 palette (nothing to report). ok:false: there is one but it
    *   is not used, with the reason to show.
    */
@@ -168,12 +163,12 @@
       ok: true,
       label: 'measured on this unit',
       names: names.slice(),
-      colors: order.map(i => labD50ToSrgbRelative(pal.lab[i], white)),
-      absolute: order.map(i => labD50ToSrgb(pal.lab[i])),
+      colors: order.map(i => labToSrgbRelative(pal.lab[i], white)),
+      absolute: order.map(i => labToSrgb(pal.lab[i])),
       codes: order.map(i => codes0[i]),
       lab: order.map(i => pal.lab[i].slice()),
     };
   }
 
-  return { unitPalette, labD50ToSrgb, labD50ToSrgbRelative, matchEntries, SCHEME_NAMES };
+  return { unitPalette, labToSrgb, labToSrgbRelative, matchEntries, SCHEME_NAMES };
 });

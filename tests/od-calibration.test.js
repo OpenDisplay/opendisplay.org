@@ -23,6 +23,14 @@ async function dither() {
   globalThis.window = globalThis.window || {};
   globalThis.window.dispatchEvent = () => {};
   globalThis.Event = globalThis.Event || class { constructor(t) { this.type = t; } };
+  // dither.js fetches its vendored palettes next to itself; node's fetch has no file: URLs.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, ...rest) => {
+    const u = new URL(String(url));
+    if (u.protocol !== 'file:') return realFetch(url, ...rest);
+    const text = fs.readFileSync(u, 'utf8');
+    return { ok: true, status: 200, text: async () => text, json: async () => JSON.parse(text) };
+  };
   await import(path.join(ROOT, 'js', 'dither.js'));
   D = globalThis.window.OpenDisplayDither;
   return D;
@@ -55,7 +63,8 @@ function modesOf(entries, { measured = true, passes = 1, codeMap = [0, 1, 2, 3] 
   return ble.extractDriveModes(parsed);
 }
 
-// i1Pro values of ODF4DA34 (panel 0x1E, BWRY), 2026-11-17, D50 absolute, as stored.
+// i1Pro values of ODF4DA34 (panel 0x1E, BWRY), 2026-11-17, D50 absolute, as stored
+// (extractDriveModes adapts them to D65 on read).
 const BWRY = [
   { name: 'black', code: 0, lab: [8.0, 4.0, -1.0] },
   { name: 'white', code: 1, lab: [56.0, -1.0, 0.0] },
@@ -76,11 +85,20 @@ function swatches(rgbs) {
 }
 const RGB = { black: [0, 0, 0], white: [255, 255, 255], yellow: [255, 255, 0], red: [255, 0, 0] };
 
-test('Lab D50 -> sRGB: Bradford to D65, absolute (a dark white stays dark)', () => {
-  assert.deepEqual(C.labD50ToSrgb([100, 0, 0]), { r: 255, g: 255, b: 255 });
-  const w = C.labD50ToSrgb([56, 0, 0]);
-  assert.ok(Math.abs(w.r - w.g) <= 1 && Math.abs(w.g - w.b) <= 1, 'a neutral D50 grey is neutral in sRGB');
+test('Lab D65 -> sRGB, absolute (a dark white stays dark)', () => {
+  assert.deepEqual(C.labToSrgb([100, 0, 0]), { r: 255, g: 255, b: 255 });
+  assert.deepEqual(C.labToSrgb([53.24, 80.09, 67.2]), { r: 255, g: 0, b: 0 });
+  const w = C.labToSrgb([56, 0, 0]);
+  assert.ok(Math.abs(w.r - w.g) <= 1 && Math.abs(w.g - w.b) <= 1, 'a neutral grey is neutral in sRGB');
   assert.ok(w.r > 125 && w.r < 145, `L* 56 is mid grey, got ${w.r}`);
+});
+
+test('the stored D50 Lab is adapted to D65 once: a neutral D50 white stays neutral', () => {
+  const u = C.unitPalette(modesOf([{ code: 0, lab: [8, 0, 0] }, { code: 1, lab: [56, 0, 0] }]).modes[0], 0);
+  const [L, a, b] = u.lab[1];
+  assert.ok(Math.abs(L - 56) < 0.01 && Math.abs(a) < 0.01 && Math.abs(b) < 0.01, `D65 Lab ${u.lab[1]}`);
+  const w = u.absolute[1];
+  assert.ok(Math.abs(w.r - w.g) <= 1 && Math.abs(w.g - w.b) <= 1, 'neutral in sRGB');
 });
 
 test('BWRY 4 entries: parsed, ordered black/white/yellow/red, stored codes kept', () => {
@@ -98,16 +116,18 @@ test('white handling: normalised to the unit white, pure inks map to their own e
   const lib = await dither();
   const img = swatches([RGB.black, RGB.white, RGB.yellow, RGB.red]);
   const unit = C.unitPalette(modesOf(BWRY).modes[0], 3);
-  for (const tone of ['auto', 'off']) {
+  for (const tone of [0, 0.5, 1]) {
     for (const mode of ['none', 'burkes']) {
       const r = lib.dither(img, { scheme: 3, mode, tone, gamut: tone, unitPalette: unit });
       assert.deepEqual(Array.from(r.indices), [0, 1, 2, 3], `${mode}, tone ${tone}`);
     }
   }
-  // Why: the same unit handed over ABSOLUTE turns pure red into the unit's yellow.
-  const absolute = { ...unit, colors: unit.absolute };
-  const r = lib.dither(img, { scheme: 3, mode: 'none', unitPalette: absolute });
-  assert.equal(r.indices[3], 2);
+  // Why it must be normalised: absolute, red (L* 53) sits next to the unit's yellow (L* 52).
+  // epaper-dithering 7 refuses such a palette outright rather than dither it wrongly.
+  const E = await import(path.join(ROOT, 'js', 'vendor', 'epaper-dithering.js'));
+  const nominal = ['#000000', '#ffffff', '#ffff00', '#ff0000'];
+  assert.throws(() => new E.Palette(unit.lab.map((l, i) => ({ appearance: l, name: unit.names[i], nominal: nominal[i] })), true),
+    /normalised to the panel's white/);
 });
 
 test('0x1E (yellow/red-swapped panel): yellow and red go out as their STORED codes, no code_map, no swap', async () => {
@@ -151,7 +171,7 @@ test("Auto prefers: this unit's 0xB0 > library palette for the panel > ideal", a
   assert.equal(lib.dither(img, { scheme: 3, panelIcType: 55 }).measuredId, 'bwry397');
   assert.equal(lib.dither(img, { scheme: 3, panelIcType: 0x1e }).measuredId, null);
   // The manual picker still works: a chosen library palette or 'ideal' is honoured.
-  assert.equal(lib.dither(img, { scheme: 3, paletteId: 'bwry42', unitPalette: unit }).measuredId, 'bwry42');
+  assert.equal(lib.dither(img, { scheme: 3, paletteId: 'bwry397', unitPalette: unit }).measuredId, 'bwry397');
   assert.equal(lib.dither(img, { scheme: 3, paletteId: 'ideal', unitPalette: unit }).measuredId, null);
 });
 
