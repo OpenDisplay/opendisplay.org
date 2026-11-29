@@ -1279,7 +1279,8 @@ async function loadSimpleConfigPresets() {
 }
 function adaptSimpleConfigPresets() {
   if (!simpleConfigPresetsDoc || !schema) return simpleConfigPresets;
-  simpleConfigPresets = OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema);
+  simpleConfigPresets = OpenDisplaySimplePresets.withLegacyDisplays(
+    OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema), simpleConfigLegacyPresets);
   if (typeof tbLoadDriveDb === 'function') void tbLoadDriveDb();
   return simpleConfigPresets;
 }
@@ -3347,9 +3348,9 @@ function handleDriverBoardChange() {
   
   // Filter displays by connector compatibility
   displaySelect.innerHTML = '<option value="">-- Select display --</option>';
-  const compatibleDisplays = simpleConfigPresets.displays.filter(display => {
-    return selectedBoard.connectorPins.some(pin => display.connectorPins.includes(pin));
-  });
+  // 3.x: the board's displays_3x; 2.x: the pairings of the 2.x presets file. Options the target
+  // generation does not offer are disabled by tbAnnotateDisplayOptions().
+  const compatibleDisplays = OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, selectedBoard);
   
   compatibleDisplays.forEach(display => {
     const option = document.createElement('option');

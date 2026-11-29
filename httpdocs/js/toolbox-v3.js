@@ -116,8 +116,14 @@ function tbDriveEntryFor(display) {
   const cls = tbTargetClass();
   return V3.driveEntryFor(db, V3.displayPanelIcType(display, tbTargetGeneration(), cls), cls);
 }
-function tbDisplayAvailability(display, gen) {
-  return V3.driveAvailability(display, tbChoiceDriveDb(), gen || tbTargetGeneration(), tbTargetClass());
+function tbDisplayAvailability(display, gen, board) {
+  gen = gen || tbTargetGeneration();
+  const a = V3.driveAvailability(display, tbChoiceDriveDb(), gen, tbTargetClass());
+  board = board || (simpleConfigSelections && simpleConfigSelections.driverBoard);
+  if (!a.selectable || !board || typeof OpenDisplaySimplePresets === 'undefined') return a;
+  // The board decides what it offers: displays_3x on 3.x, the 2.x presets' pairings on 2.x.
+  const o = OpenDisplaySimplePresets.offeredOn(simpleConfigPresets, board, display, V3.isConfigDriven(gen) ? 'v3' : 'v2');
+  return o.offered ? a : Object.assign({}, a, { selectable: false, reason: o.reason, notOnBoard: o.code === 'board' });
 }
 /**
  * Mark display options for the generation the config is for: 3.x panels without drive data
@@ -379,10 +385,10 @@ async function tbConfirmUntested(entry, panelLabel) {
   return !!ans.ok;
 }
 function tbPickableDisplays(gen, board) {
-  return (simpleConfigPresets.displays || [])
-    .filter(d => !board || (d.connectorPins || []).some(p => (board.connectorPins || []).includes(p)))
+  const list = board ? OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, board) : (simpleConfigPresets.displays || []);
+  return list
     .map(d => {
-      const a = tbDisplayAvailability(d, gen);
+      const a = tbDisplayAvailability(d, gen, board);
       const badge = V3.badgeText(a);
       return { value: d.id, label: d.name + (badge ? ' (' + badge + ')' : ''), disabled: !a.selectable, title: a.reason, display: d };
     });

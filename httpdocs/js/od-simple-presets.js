@@ -110,7 +110,9 @@
       target: b.target, driveClass: b.drive_class, configCap: b.config_cap,
       supportsEncryption: b.supports_encryption !== false,
       installConfig: b.install ? JSON.parse(JSON.stringify(b.install)) : null,
-      displays3x: (b.displays_3x || []).slice()
+      // The displays this board offers on firmware 3.x (drive data for its class); null when
+      // the file does not say (then the drive data alone decides).
+      displays3x: Array.isArray(b.displays_3x) ? b.displays_3x.slice() : null
     };
     const extra = [];
     for (const p of b.packets || []) {
@@ -186,5 +188,67 @@
     };
   }
 
-  return { SCHEMA, SCHEMA_VERSION, decodeBody, toToolboxPresets };
+  /**
+   * Add the 2.x presets (simple-config-presets.json, the copy 2.x configs are composed from)
+   * to adapted presets: `presets.legacy` is set, and a 2.x display the Firmware_Unified file
+   * no longer lists is appended with `legacyOnly: true` (offered to 2.x devices only).
+   */
+  function withLegacyDisplays(presets, legacy) {
+    if (!presets) return presets;
+    presets.legacy = legacy && Array.isArray(legacy.displays) ? legacy : null;
+    if (!presets.legacy) return presets;
+    const have = new Set(presets.displays.map(d => d.id));
+    for (const d of legacy.displays) {
+      if (have.has(d.id)) continue;
+      presets.displays.push({
+        id: d.id, name: d.name, index: d.index, connectorPins: (d.connectorPins || []).slice(),
+        panelIcType: str(d.panelIcType), config: Object.assign({}, d.config || {}),
+        drive: {}, driveRef: null, noDrive: {}, legacyOnly: true
+      });
+    }
+    return presets;
+  }
+  function legacyPair(presets, board, display) {
+    const L = presets && presets.legacy;
+    if (!L || !board || !display) return null;
+    const lb = (L.driverBoards || []).find(x => x.id === board.id);
+    const ld = (L.displays || []).find(x => x.id === display.id);
+    return !!(lb && ld && (ld.connectorPins || []).some(p => (lb.connectorPins || []).includes(p)));
+  }
+  function connectorMatch(board, display) {
+    return (display.connectorPins || []).some(p => (board.connectorPins || []).includes(p));
+  }
+  /**
+   * Whether `board` offers `display` for generation `gen` ('v3' = config-driven firmware 3.x;
+   * anything else is written like 2.x).
+   *  - 3.x: only the board's `displays_3x` (Firmware_Unified decides from the drive data for
+   *    the board's class); a 2.x-only display never.
+   *  - 2.x: the pairing the 2.x presets file allows (same connector there), so a 2.x device is
+   *    offered what it always was, whatever the 3.x file changed.
+   * @returns {{offered:boolean, reason:string}}
+   */
+  function offeredOn(presets, board, display, gen) {
+    if (!board || !display) return { offered: false, reason: '' };
+    if (gen === 'v3') {
+      if (display.legacyOnly) {
+        return { offered: false, reason: 'Not yet available for firmware 3.x: there is no 3.x preset for this display. Keep it on firmware 2.x for now.' };
+      }
+      if (Array.isArray(board.displays3x) && !board.displays3x.includes(display.id)) {
+        return { offered: false, code: 'board', reason: 'Not available on this board with firmware 3.x: there is no drive data for this display on its target.' };
+      }
+      return { offered: connectorMatch(board, display), reason: '' };
+    }
+    const pair = legacyPair(presets, board, display);
+    if (pair === false) return { offered: false, code: 'board', reason: 'Not available on this board with firmware 2.x.' };
+    if (pair === null && display.v3Only) return { offered: false, reason: 'This display needs firmware 3.x: firmware 2.x has no driver for it.' };
+    return { offered: pair === true || connectorMatch(board, display), reason: '' };
+  }
+  /** The displays to list for `board`: every one it offers on 3.x or on 2.x. */
+  function boardDisplays(presets, board) {
+    if (!presets || !board) return [];
+    return presets.displays.filter(d => offeredOn(presets, board, d, 'v3').offered || offeredOn(presets, board, d, 'v2').offered
+      || (connectorMatch(board, d) && !Array.isArray(board.displays3x) && !presets.legacy));
+  }
+
+  return { SCHEMA, SCHEMA_VERSION, decodeBody, toToolboxPresets, withLegacyDisplays, offeredOn, boardDisplays };
 }));

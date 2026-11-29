@@ -891,6 +891,7 @@
   function badgeText(avail) {
     if (!avail) return '';
     if (!avail.selectable) {
+      if (avail.notOnBoard) return 'not on this board';
       // Data that exists for another target only (a Firmware_NRF panel on an ESP32), or the
       // BG22 interpreter limit: "not on this target". Everything else: "not yet on 3.x".
       const e = avail.entry;

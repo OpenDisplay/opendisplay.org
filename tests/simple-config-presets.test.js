@@ -16,8 +16,8 @@ const H = require('./helpers/toolbox-compose.js');
 
 const doc = J('simple_config_presets.json');
 const schema = H.schemaOf();
-const presets = SP.toToolboxPresets(doc, schema);
 const legacy = J('simple-config-presets.json');
+const presets = SP.withLegacyDisplays(SP.toToolboxPresets(doc, schema), legacy);
 const hex = b => Buffer.from(b).toString('hex');
 
 test('vendored file: the upstream schema, v1, no framed_hex', () => {
@@ -116,4 +116,30 @@ test('identifyPreset: a migrated nRF52811 config (3.0 panel id) is matched to it
   delete pk[1].fields.simple_config_display_index;
   const r2 = V3.identifyPreset(pk, presets);
   assert.ok(r2.candidates.displays.some(x => x.id === 'ssd1619-029-bwr'), 'found by its 3.0 id');
+});
+
+test('3.x offers exactly each board\'s displays_3x; 2.x exactly the 2.x presets\' pairings', () => {
+  const db = V3.buildDriveDb({ presets });
+  for (const b of presets.driverBoards) {
+    assert.ok(Array.isArray(b.displays3x), b.id + ' has displays_3x');
+    const v3 = presets.displays.filter(d => SP.offeredOn(presets, b, d, 'v3').offered).map(d => d.id).sort();
+    assert.deepEqual(v3, b.displays3x.slice().sort(), b.id + ' on 3.x');
+    // Everything displays_3x names is driveable on the board's class.
+    for (const id of b.displays3x) {
+      const d = presets.displays.find(x => x.id === id);
+      assert.ok(d, id);
+      assert.equal(V3.driveAvailability(d, db, 'v3', b.driveClass).selectable, true, id + ' on ' + b.id);
+    }
+    const lb = legacy.driverBoards.find(x => x.id === b.id);
+    const v2 = presets.displays.filter(d => SP.offeredOn(presets, b, d, 'v2').offered).map(d => d.id).sort();
+    const want = lb ? legacy.displays.filter(d => d.connectorPins.some(p => lb.connectorPins.includes(p))).map(d => d.id).sort() : [];
+    if (lb) assert.deepEqual(v2, want, b.id + ' on 2.x');
+    // The picker lists the union; nothing else.
+    const listed = SP.boardDisplays(presets, b).map(d => d.id).sort();
+    assert.deepEqual(listed, [...new Set(v3.concat(v2))].sort(), b.id + ' listed');
+  }
+  // A 2.x display Firmware_Unified dropped stays for 2.x and is never offered on 3.x.
+  for (const d of presets.displays.filter(x => x.legacyOnly)) {
+    for (const b of presets.driverBoards) assert.equal(SP.offeredOn(presets, b, d, 'v3').offered, false, d.id);
+  }
 });

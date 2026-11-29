@@ -1617,7 +1617,7 @@
    "drive_class": "nrf52811",
    "config_cap": 2000,
    "connector_pins": [
-    124
+    24
    ],
    "supports_encryption": false,
    "defaults": {},
@@ -1800,7 +1800,7 @@
    "drive_class": "nrf52811",
    "config_cap": 2000,
    "connector_pins": [
-    124
+    24
    ],
    "supports_encryption": false,
    "defaults": {},
@@ -7082,7 +7082,7 @@
    "index": 19,
    "name": "SSD1619 4.2\" B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1001,
    "drive_ref": "0xE002",
@@ -7141,36 +7141,11 @@
    "no_drive": {}
   },
   {
-   "id": "uc8176-420-bwr",
-   "index": 20,
-   "name": "UC8176 4.2\" B/W/R",
-   "connector_pins": [
-    124
-   ],
-   "panel_ic_type_2x": 1002,
-   "drive_ref": "0x03EA",
-   "fields": {
-    "display": {
-     "pixel_width": 400,
-     "pixel_height": 300,
-     "active_width_mm": 85,
-     "active_height_mm": 64,
-     "partial_update_support": 0,
-     "color_scheme": 1,
-     "full_update_mC": 0
-    }
-   },
-   "drive": {},
-   "no_drive": {
-    "default": "0x03EA is not in panels/ (drive_presets, nrf52811, panels.yaml)"
-   }
-  },
-  {
    "id": "uc8179-750-bwr",
    "index": 21,
    "name": "UC8179 7.5\" B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1006,
    "drive_ref": "0xE007",
@@ -7229,61 +7204,11 @@
    "no_drive": {}
   },
   {
-   "id": "uc8159-750-low-bwr",
-   "index": 22,
-   "name": "UC8159 7.5\" Low Power B/W/R",
-   "connector_pins": [
-    124
-   ],
-   "panel_ic_type_2x": 1008,
-   "drive_ref": "0x03F0",
-   "fields": {
-    "display": {
-     "pixel_width": 800,
-     "pixel_height": 480,
-     "active_width_mm": 160,
-     "active_height_mm": 96,
-     "partial_update_support": 0,
-     "color_scheme": 1,
-     "full_update_mC": 0
-    }
-   },
-   "drive": {},
-   "no_drive": {
-    "default": "0x03F0 is not in panels/ (drive_presets, nrf52811, panels.yaml)"
-   }
-  },
-  {
-   "id": "ssd1677-750-hd-bwr",
-   "index": 23,
-   "name": "SSD1677 7.5\" HD B/W/R",
-   "connector_pins": [
-    124
-   ],
-   "panel_ic_type_2x": 1010,
-   "drive_ref": "0x03F2",
-   "fields": {
-    "display": {
-     "pixel_width": 800,
-     "pixel_height": 480,
-     "active_width_mm": 160,
-     "active_height_mm": 96,
-     "partial_update_support": 0,
-     "color_scheme": 1,
-     "full_update_mC": 0
-    }
-   },
-   "drive": {},
-   "no_drive": {
-    "default": "0x03F2 is not in panels/ (drive_presets, nrf52811, panels.yaml)"
-   }
-  },
-  {
    "id": "uc8151-029-bwr",
    "index": 24,
    "name": "UC8151 2.9\" 168×384 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1014,
    "drive_ref": "0xE00F",
@@ -7346,7 +7271,7 @@
    "index": 25,
    "name": "SSD1619 2.9\" 168×384 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1016,
    "drive_ref": "0xE011",
@@ -7409,7 +7334,7 @@
    "index": 26,
    "name": "SSD1619 1.6\" 200×200 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1018,
    "drive_ref": "0xE013",
@@ -7468,61 +7393,11 @@
    "no_drive": {}
   },
   {
-   "id": "ssd1619-022-bwr",
-   "index": 27,
-   "name": "SSD1619 2.2\" 240×320 B/W/R",
-   "connector_pins": [
-    124
-   ],
-   "panel_ic_type_2x": 1020,
-   "drive_ref": "0x03FC",
-   "fields": {
-    "display": {
-     "pixel_width": 240,
-     "pixel_height": 320,
-     "active_width_mm": 34,
-     "active_height_mm": 45,
-     "partial_update_support": 0,
-     "color_scheme": 1,
-     "full_update_mC": 0
-    }
-   },
-   "drive": {},
-   "no_drive": {
-    "default": "0x03FC is not in panels/ (drive_presets, nrf52811, panels.yaml)"
-   }
-  },
-  {
-   "id": "ssd1619-026-bwr",
-   "index": 28,
-   "name": "SSD1619 2.6\" 296×152 B/W/R",
-   "connector_pins": [
-    124
-   ],
-   "panel_ic_type_2x": 1022,
-   "drive_ref": "0x03FE",
-   "fields": {
-    "display": {
-     "pixel_width": 296,
-     "pixel_height": 152,
-     "active_width_mm": 66,
-     "active_height_mm": 29,
-     "partial_update_support": 0,
-     "color_scheme": 1,
-     "full_update_mC": 0
-    }
-   },
-   "drive": {},
-   "no_drive": {
-    "default": "0x03FE is not in panels/ (drive_presets, nrf52811, panels.yaml)"
-   }
-  },
-  {
    "id": "uc8151-027-bwr",
    "index": 29,
    "name": "UC8151 2.7\" 200×300 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1024,
    "drive_ref": "0xE019",
@@ -7586,7 +7461,7 @@
    "index": 30,
    "name": "UC variant 4.3\" 152×522 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1026,
    "drive_ref": "0xE01B",
@@ -7644,7 +7519,7 @@
    "index": 31,
    "name": "SSD1619 1.3\" 144×200 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1028,
    "drive_ref": "0xE01D",
@@ -7707,7 +7582,7 @@
    "index": 32,
    "name": "SSD1619 2.2 lite \" 128×250 B/W/R",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": 1030,
    "drive_ref": "0xE01F",
@@ -8943,7 +8818,7 @@
    "index": 50,
    "name": "SSD1619 4.2\" B/W/Y",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": null,
    "drive_ref": "0xE020",
@@ -9006,7 +8881,7 @@
    "index": 51,
    "name": "2.2\" 160×296 B/W/R (EL022H3WRA)",
    "connector_pins": [
-    124
+    24
    ],
    "panel_ic_type_2x": null,
    "drive_ref": "0xE101",
@@ -9731,5 +9606,5 @@
    "body_hex": "0100000000000000ffff00040000000000000000ffff0000000000000000"
   }
  ],
- "combinations": 562
+ "combinations": 840
 }
