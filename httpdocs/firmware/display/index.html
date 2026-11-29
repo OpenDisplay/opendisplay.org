@@ -1093,6 +1093,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="devicePowerOff();" title="Cut power via D-FF latch (ESP32 boards with power latch only)">Power latch off</button>
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="deviceRebootBootloader();">Bootloader</button>
                         </div>
+                        <h3 class="bt-sub">Sleep cycle (ESP32, firmware 3.x)</h3>
+                        <div class="bt-presets" id="sleepCycleControls">
+                            <label for="sleepFirstMin">First wake in (min) <input type="number" id="sleepFirstMin" min="1" max="10080" step="1" value="" placeholder="cycle" style="width: 80px;" /></label>
+                            <label for="sleepFirstAt">or at <input type="time" id="sleepFirstAt" style="width: 110px;" /></label>
+                            <label for="sleepCycleMin">then every (min) <input type="number" id="sleepCycleMin" min="1" max="10080" step="1" value="60" style="width: 80px;" /></label>
+                            <label for="sleepCycleSave"><input type="checkbox" id="sleepCycleSave" /> Save as default</label>
+                            <button data-device-cmd type="button" class="bt-btn bt-btn--outline" onclick="deviceSleepCycle();">Sleep with cycle</button>
+                        </div>
                     </div>
                 </div>
             </details>
@@ -2377,6 +2385,62 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 }
                 addLog('Clear config error: ' + error.message, 'error');
             }
+        }
+        // CMD_DEEP_SLEEP extended form (protocol 2.7):
+        // [00 53][first:2 BE][ver=01][flags][cycle:4 LE][first32:4 LE]. Firmware that does not know
+        // the tail does a one-shot sleep of `first` and keeps its cycle; Silabs enters EM4 with no
+        // timer wake, so this is offered for ESP32 only.
+        let sleepCycleSent = false;
+        function hexLe32(v) {
+            let h = '';
+            for (let i = 0; i < 4; i++) h += ((v >>> (8 * i)) & 0xFF).toString(16).padStart(2, '0');
+            return h;
+        }
+        function deviceSleepCycle() {
+            if (!bleLib || !bleLib.isConnected) {
+                addLog('Not connected', 'error');
+                return;
+            }
+            const cycleMin = parseInt(document.getElementById('sleepCycleMin').value, 10);
+            const firstMinRaw = document.getElementById('sleepFirstMin').value;
+            const firstAt = document.getElementById('sleepFirstAt').value;
+            const persist = document.getElementById('sleepCycleSave').checked;
+            if (!(cycleMin >= 1 && cycleMin <= 10080)) {
+                addLog('Cycle must be 1 to 10080 minutes (7 days)', 'error');
+                return;
+            }
+            const cycle = cycleMin * 60;
+            if (persist && cycle > 65535) {
+                addLog('A saved cycle can be at most 1092 minutes (65535 s)', 'error');
+                return;
+            }
+            let first = 0;
+            if (firstAt) {
+                const [hh, mm] = firstAt.split(':').map(Number);
+                const now = new Date();
+                const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+                if (at <= now) at.setDate(at.getDate() + 1);
+                first = Math.round((at - now) / 1000);
+            } else if (firstMinRaw !== '') {
+                first = parseInt(firstMinRaw, 10) * 60;
+            }
+            if (first !== 0 && (first < 60 || first > 604800)) {
+                addLog('First wake must be 1 minute to 7 days away', 'error');
+                return;
+            }
+            if (firmwareVersionPreview && parseInt(firmwareVersionPreview, 10) < 3) {
+                addLog('Sleep cycle needs firmware 3.x; this device would only do a one-shot sleep', 'warning');
+            }
+            const firstText = first ? Math.round(first / 60) + ' min' : 'one cycle';
+            if (!confirm('Sleep now, first wake in ' + firstText + ', then every ' + cycleMin + ' min' +
+                         (persist ? ' (saved as the default)' : '') +
+                         '?\n\nESP32 only. A Silabs device would stay off until a button press.')) return;
+            const first16 = Math.min(first, 65535);
+            const hex = '0053' + first16.toString(16).padStart(4, '0') + '01' + (persist ? '01' : '00') +
+                        hexLe32(cycle) + hexLe32(first);
+            sleepCycleSent = true;
+            addLog('Sleep cycle (0x0053 extended): ' + hex, 'info');
+            bleLib.sendHexCommand(hex).catch(function(e) { addLog('Sleep cycle error: ' + e.message, 'error'); });
         }
         function deviceDeepSleep() {
             if (!bleLib || !bleLib.isConnected) return;
@@ -4008,13 +4072,29 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     addLog("Clear config ACK", 'success');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF45") {
                     addLog("Clear config failed (device NACK)", 'error');
+                } else if (continuousHex.length >= 14 && cmdHex === "0053") {
+                    const status = parseInt(continuousHex.substring(4, 6), 16);
+                    const c = continuousHex.substring(6, 14);
+                    const cycleS = parseInt(c.substring(6, 8) + c.substring(4, 6) + c.substring(2, 4) + c.substring(0, 2), 16);
+                    const what = status === 1 ? 'saved as the default' : status === 2 ? 'already the default' : 'held until reset or config write';
+                    addLog("Sleep cycle accepted: every " + Math.round(cycleS / 60) + " min (" + cycleS + " s), " + what + ". Device is going to sleep.", 'success');
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && cmdHex === "0053") {
-                    addLog("Deep sleep ACK (device will go offline)", 'info');
+                    if (sleepCycleSent) {
+                        addLog("Device acknowledged deep sleep but ignored the cycle (not ESP32 3.x?). It did a one-shot sleep only.", 'warning');
+                        sleepCycleSent = false;
+                    } else {
+                        addLog("Deep sleep ACK (device will go offline)", 'info');
+                    }
                 } else if (continuousHex.length >= 4 && cmdHex === "0052") {
                     addLog("Power latch off ACK (device will go offline)", 'info');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF53") {
                     const err = continuousHex.length >= 6 ? continuousHex.substring(4, 6) : "??";
-                    addLog("Deep sleep rejected (0x" + err + ")", 'error');
+                    const why = { "00": "not supported on this device", "01": "deep sleep is off in the config",
+                                  "02": "device is not on battery", "03": "bad sleep or cycle value",
+                                  "04": "saving the cycle failed" }[err.toLowerCase()] || "unknown error";
+                    addLog("Deep sleep rejected (0x" + err + ": " + why + "); device is still awake", 'error');
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF52") {
                     addLog("Power-off unsupported on this device (use Deep sleep / 0x0053)", 'warning');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF73") {
