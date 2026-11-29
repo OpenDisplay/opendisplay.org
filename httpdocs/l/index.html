@@ -472,6 +472,7 @@
   <script src="qrcode.js"></script>
   <script src="../js/od-texts.js"></script>
   <script src="../js/od-setup-url.js"></script>
+  <script src="../js/od-simple-presets.js"></script>
   <script>
     function bufToHex(buffer) {
       return Array.from(new Uint8Array(buffer))
@@ -705,10 +706,10 @@
       if (p.oldFirmware) { go.href = base; go.textContent = 'Open the Toolbox'; }
       if (p.status !== 'setup' || p.oldFirmware || !(p.preset.b || p.preset.d || p.preset.p)) return;
       // Rule 5: show the preselection by name; the Toolbox asks again before anything is written.
-      Promise.all(['simple-config-id-registry.json', 'simple-config-presets.json'].map(function (f) {
+      Promise.all(['simple-config-id-registry.json', 'simple_config_presets.json'].map(function (f) {
         return fetch('../firmware/toolbox/' + f, { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; });
       })).then(function (res) {
-        var reg = res[0], presets = res[1];
+        var reg = res[0], presets = res[1] && OpenDisplaySimplePresets.toLightPresets(res[1]);
         if (!reg || !presets) return;
         var ids = OpenDisplaySetupUrl.presetsFor(p, reg);
         var nameOf = function (list, id) { var x = (list || []).find(function (e) { return e.id === id; }); return x ? x.name : null; };

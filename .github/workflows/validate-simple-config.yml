@@ -3,7 +3,7 @@ name: Validate Simple Config
 on:
   pull_request:
     paths:
-      - 'httpdocs/firmware/toolbox/simple-config-presets.json'
+      - 'httpdocs/firmware/toolbox/simple_config_presets.json'
       - 'httpdocs/firmware/toolbox/simple-config-id-registry.json'
       - 'httpdocs/firmware/toolbox/bin/**'
       - 'httpdocs/firmware/toolbox/firmware/**'
@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'httpdocs/firmware/toolbox/simple-config-presets.json'
+      - 'httpdocs/firmware/toolbox/simple_config_presets.json'
       - 'httpdocs/firmware/toolbox/simple-config-id-registry.json'
       - 'httpdocs/firmware/toolbox/bin/**'
       - 'httpdocs/firmware/toolbox/firmware/**'

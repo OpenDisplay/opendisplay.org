@@ -11,7 +11,7 @@ const ROOT = path.join(__dirname, '..', '..', 'httpdocs');
 const PAGE = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
 
 const FUNCTIONS = [
-  'mergeSimpleConfigToFull', 'simpleConfigLegacyChoice', 'createDisplayConfig', 'applySimpleConfigManufacturerFields',
+  'mergeSimpleConfigToFull', 'createDisplayConfig', 'applySimpleConfigManufacturerFields',
   'simpleConfigPresetIndex', 'buildSimpleConfigDataExtendedFields', 'schemaFieldDef', 'schemaPacketDef',
   'parseSchemaFieldInt', 'schemaEnumEntry', 'schemaConditionalEnumEntry', 'enumEntryLabel', 'withFlagBit',
   'isEsp32DriverBoard', 'collectPacketBytes', 'parseSizeToken', 'comparePacketInstancesById',
@@ -68,18 +68,17 @@ function schemaOf() {
 }
 
 /**
- * A toolbox with `presets` loaded ({driverBoards, displays, powerOptions}) and, optionally, the
- * 2.x copy (`legacyPresets`, written to 2.x targets). `gen` 'v2' / 'v3',
+ * A toolbox with `presets` loaded ({driverBoards, displays, powerOptions}). `gen` 'v2' / 'v3',
  * `cls` the drive class, `driveDb` the lookup tbSyncDrivePackets uses (null: none).
  */
-function makeToolbox({ presets, legacyPresets = null, gen = 'v3', cls = 'default', driveDb = null }) {
+function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
   const V3 = require(path.join(ROOT, 'js', 'od-v3.js'));
   const ctx = {
     console, Date: class extends Date { static now() { return 1764000000000; } },
     Math, TextEncoder, Uint8Array, Number, String, Object, Array, parseInt, JSON,
     OpenDisplayV3: V3, bleLib: null,
     schema: schemaOf(),
-    simpleConfigPresets: presets, simpleConfigLegacyPresets: legacyPresets,
+    simpleConfigPresets: presets,
     simpleConfigSelections: { driverBoard: null, display: null, power: null },
     instances: { packets: [] },
     document: { getElementById: () => ({}) },

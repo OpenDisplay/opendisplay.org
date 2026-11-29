@@ -23,13 +23,13 @@ Scheduled workflows run from `main` only.
 
 ## Firmware 2.x and 3.x
 
-The Toolbox, BLE Tester and designer pick the path by the connected device's firmware major version (`OpenDisplayV3.firmwareGeneration` in `httpdocs/js/od-v3.js`). 2.x devices are handled as before. 3.x devices are config-driven: the config carries each panel's drive data (packets 0xAE-0xB1), and the Toolbox migrates a config without it on connect. The 3.x security scheme (claim, sealed sessions, key store) is in `httpdocs/js/od-sec2*.js`, `od-keystore.js` and `ble-sec2.js`; the setup and recovery QR (`/l/?f=1&...`) is read by `od-setup-url.js`.
+The Toolbox, BLE Tester and designer pick the path by the connected device's firmware major version (`OpenDisplayV3.firmwareGeneration` in `httpdocs/js/od-v3.js`). The Toolbox sets up firmware 3.x only: it writes no settings to a 2.x device, or to one whose version could not be read (`OpenDisplayV3.configWriteBlock`); a 2.x display is updated to 3.x first, then set up again. 3.x devices are config-driven: the config carries each panel's drive data (packets 0xAE-0xB1), and the Toolbox migrates a config without it on connect. The 3.x security scheme (claim, sealed sessions, key store) is in `httpdocs/js/od-sec2*.js`, `od-keystore.js` and `ble-sec2.js`; the setup and recovery QR (`/l/?f=1&...`) is read by `od-setup-url.js`.
 
 ## Vendored files
 
 | File | Source | Refresh |
 |---|---|---|
-| `httpdocs/firmware/toolbox/simple_config_presets.json` | Firmware_Unified `presets/generated/simple_config_presets.json` (also a release asset) | `python3 .github/scripts/sync-simple-config-presets.py <Firmware_Unified checkout>` or `--release <tag>` |
+| `httpdocs/firmware/toolbox/simple_config_presets.json`, new ids of `simple-config-id-registry.json` | Firmware_Unified `presets/generated/simple_config_presets.json` (also a release asset) and `presets/simple_config/index_registry.json` | `python3 .github/scripts/sync-simple-config-presets.py <Firmware_Unified checkout>` or `--release <tag>` |
 | `httpdocs/firmware/toolbox/drive-presets.json` | Firmware_Unified `panels/generated/drive_presets.json` | `python3 .github/scripts/sync-drive-presets.py <Firmware_Unified checkout>` |
 | `httpdocs/firmware/toolbox/drive-presets-nrf52811.json` | Firmware_NRF `presets/drive_presets_nrf52811.json` | `python3 .github/scripts/sync-drive-presets.py --src <file> --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json` |
 | `tests/fixtures/sec2_vectors.json` | py-opendisplay `tests/fixtures/` (same file in Firmware_Unified) | copy |
@@ -50,10 +50,10 @@ python3 .github/scripts/validate-simple-config-presets.py
 
 **New devices, displays and power options go to Firmware_Unified `presets/simple_config/`, in a pull request there.** That directory is the only source; its README has the format and the contract of the generated file. The website vendors the result (`simple_config_presets.json`, table above) and keeps no preset data of its own for firmware 3.x.
 
-- The setup tool (`/firmware/toolbox/`) reads `simple_config_presets.json`. `httpdocs/js/od-simple-presets.js` decodes each packet's `body_hex` with the toolbox schema (`config.yaml`) into the shape the composition code reads. Each display's drive data comes per target class from its `drive` views (`OpenDisplayV3.buildDriveDb({ presets })`).
-- Which displays a board offers: on 3.x exactly its `displays_3x` (Firmware_Unified decides from the drive data for the board's class); on 2.x exactly the pairings of the 2.x file below (`OpenDisplaySimplePresets.offeredOn`). A 2.x display Firmware_Unified no longer lists is kept for 2.x only (`legacyOnly`).
-- **2.x devices** still get their configs composed from `httpdocs/firmware/toolbox/simple-config-presets.json`, matched by id. The designer, the battery page, `/l/` and `ble-common.js` also still read that file. It no longer carries 3.x drive data. Leave it as it is unless a 2.x preset changes.
-- **String `id`** values are used in share URLs (`?driver=&display=&power=`). Numeric **`index`** values are written into device manufacturer data as `simple_config_{driver,display,power}_index`. Both are permanent once published. Firmware_Unified `presets/simple_config/index_registry.json` is the registry; `simple-config-id-registry.json` here must agree for every shared id (`tests/simple-config-presets.test.js`).
+- They are the website's only presets, firmware 3.x only. There are no 2.x presets: a display on 2.x is updated to 3.x before it is set up again.
+- The setup tool (`/firmware/toolbox/`) reads `simple_config_presets.json`. `httpdocs/js/od-simple-presets.js` decodes each packet's `body_hex` with the toolbox schema (`config.yaml`) into the shape the composition code reads. Each display's drive data comes per target class from its `drive` views (`OpenDisplayV3.buildDriveDb({ presets })`). A board offers exactly its `displays_3x` (`OpenDisplaySimplePresets.offeredOn`).
+- The designer, the battery page and `/l/` read the same file through `OpenDisplaySimplePresets.toLightPresets` (names, sizes, power values; no schema needed).
+- **String `id`** values are used in share URLs (`?driver=&display=&power=`). Numeric **`index`** values are written into device manufacturer data as `simple_config_{driver,display,power}_index`. Both are permanent once published. Firmware_Unified `presets/simple_config/index_registry.json` is the registry; the sync script appends its new ids to `simple-config-id-registry.json` (never renumbers), which `/l/` and the setup links read.
 
-Check with `python3 .github/scripts/validate-simple-config-presets.py` (the 2.x file) and `node --test tests/*.test.js`.
+Check with `python3 .github/scripts/validate-simple-config-presets.py` (ids, indexes, install files of `simple_config_presets.json` against the registry) and `node --test tests/*.test.js`.
 

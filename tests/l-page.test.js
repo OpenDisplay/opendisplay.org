@@ -31,7 +31,7 @@ function load(href) {
   };
   ctx.window = Object.assign(ctx, { location: { href: u.href, search: u.search, origin: u.origin, pathname: u.pathname }, history: { replaceState() {} } });
   vm.createContext(ctx);
-  for (const f of ['od-texts.js', 'od-setup-url.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx);
+  for (const f of ['od-texts.js', 'od-setup-url.js', 'od-simple-presets.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx);
   vm.runInContext(inline, ctx);
   return { get, ctx, fetched };
 }
@@ -48,7 +48,7 @@ test('setup URL (k=2): reset text, genuine-domain note, Toolbox link with the na
   assert.equal(go.searchParams.get('device'), 'OD1A2B3C');
   assert.equal(go.searchParams.get('kind'), 'reset');
   assert.equal(w.get('sel:.lp h1').textContent, 'Set up this display again');
-  assert.deepEqual(w.fetched.sort(), ['../firmware/toolbox/simple-config-id-registry.json', '../firmware/toolbox/simple-config-presets.json']);
+  assert.deepEqual(w.fetched.sort(), ['../firmware/toolbox/simple-config-id-registry.json', '../firmware/toolbox/simple_config_presets.json']);
   assert.equal(w.get('display-key').textContent, '', 'no key shown');
 });
 

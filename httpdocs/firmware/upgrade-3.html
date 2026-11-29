@@ -195,9 +195,9 @@ table code {
     <h2>What changes</h2>
     <p class="intro-text">Firmware 3 drives the e-paper panel from the device's configuration: the panel's init sequence, waveforms and colour codes are packets in the config (<a href="adding-displays.html">how panels are described</a>). A configuration made for 2.x does not have them, so after the upgrade the Toolbox adds them for your panel. It shows you what it will add and asks first; it changes nothing else.</p>
     <ul>
-      <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. Firmware 2.x from OpenDisplay/Firmware stays available in the Toolbox.</li>
+      <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. The Toolbox sets up firmware 3 only: it writes no settings to a display on 2.x. Update such a display to firmware 3 first, then set it up again.</li>
       <li>In the Toolbox's version list, firmware 3 is marked <em>firmware 3, config-driven</em>. It is not installed unless you pick it.</li>
-      <li>Some panels are not available on firmware 3 yet. The Toolbox shows them as <em>not yet on 3.x</em> with the reason; keep those displays on 2.x. Panels converted from the 2.x driver but not yet seen working on a real panel are marked <em>untested on glass</em>.</li>
+      <li>The Toolbox offers on each board only the displays firmware 3 can drive there. A panel without firmware 3 drive data is shown as <em>not yet on 3.x</em> with the reason. Panels converted from the 2.x driver but not yet seen working on a real panel are marked <em>untested on glass</em>.</li>
     </ul>
   </div>
 
@@ -261,7 +261,7 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
   <div class="col panel">
     <h2>If something goes wrong</h2>
     <ul>
-      <li><strong>The panel stays blank on 3.x:</strong> connect in the Toolbox. If it offers to add drive data, confirm. If it says the panel is not available on 3.x yet, install 2.x again and restore your settings file.</li>
+      <li><strong>The panel stays blank on 3.x:</strong> connect in the Toolbox. If it offers to add drive data, confirm. If it says the panel is not available on 3.x yet, open an issue at <a href="https://github.com/OpenDisplay/Firmware_Unified/issues" target="_blank">OpenDisplay/Firmware_Unified</a>: the Toolbox no longer writes settings to firmware 2.x.</li>
       <li><strong>Yellow and red are swapped:</strong> the panel's colour code map is wrong in the panel database. Report it with the panel's part number.</li>
       <li><strong>Restoring fails with a size error:</strong> remove something you do not need (Wi-Fi, Find My, an extra drive mode) in the Toolbox editor and write again.</li>
     </ul>

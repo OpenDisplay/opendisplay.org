@@ -197,6 +197,7 @@
 
   <script src="/js/js-yaml.min.js"></script>
   <script src="/js/ble-common.js"></script>
+  <script src="/js/od-simple-presets.js"></script>
   <script src="/js/od-sec2.js"></script>
   <script src="/js/od-sec2-policy.js"></script>
   <script src="/js/od-keystore.js"></script>
@@ -614,11 +615,11 @@ let simpleConfigSelections = { driverBoard: null, display: null, power: null };
 // Load simple config presets from JSON file
 async function loadSimpleConfigPresets() {
   try {
-    const response = await fetch('../toolbox/simple-config-presets.json');
+    const response = await fetch('../toolbox/simple_config_presets.json');
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    simpleConfigPresets = await response.json();
+    simpleConfigPresets = OpenDisplaySimplePresets.toLightPresets(await response.json());
     initializeSimpleConfigSelects();
     // Load from URL parameters after initialization
     setTimeout(() => {
@@ -686,7 +687,9 @@ function handleDriverBoardChange() {
   
   // Filter displays by connector compatibility
   displaySelect.innerHTML = '<option value="">-- Select display --</option>';
+  // The displays the board offers on firmware 3.x (Firmware_Unified displays_3x).
   const compatibleDisplays = simpleConfigPresets.displays.filter(display => {
+    if (Array.isArray(selectedBoard.displays3x)) return selectedBoard.displays3x.includes(display.id);
     return selectedBoard.connectorPins.some(pin => display.connectorPins.includes(pin));
   });
   

@@ -114,11 +114,26 @@
       + 'afterwards: set the display up again (or restore a backup saved on 2.x). 3.x drive data is not used by 2.x.';
   }
   /**
-   * The install screen's default firmware line when the user has not picked one: 2.x only for a
-   * connected 2.x device (it follows the device), 3.x otherwise, where the board has a 3.x image.
+   * The install screen's default firmware line when the user has not picked one: 3.x wherever
+   * the board has a 3.x image, a connected 2.x device included. The Toolbox writes settings to
+   * firmware 3.x only, so a 2.x display is updated before it is set up again.
    */
-  function defaultInstallGeneration({ connected = false, deviceGen = 'unknown' } = {}) {
-    return connected && deviceGen === 'v2' ? 'v2' : 'v3';
+  function defaultInstallGeneration() {
+    return 'v3';
+  }
+  /**
+   * Why settings must not be written to a device of generation `gen` ('' when they may). The
+   * Toolbox has no 2.x presets: a 2.x display gets firmware 3.x first, then is set up again.
+   * A device whose version could not be read is not written either.
+   */
+  function configWriteBlock(gen) {
+    if (isConfigDriven(gen)) return '';
+    if (gen === 'v2') {
+      return 'This display runs firmware 2.x. The Toolbox sets up firmware 3.x only: update the firmware to 3.x first '
+        + '(Update firmware, or the upgrade guide), then set the display up again.';
+    }
+    return 'The firmware version of this display could not be read, so nothing was written. Reconnect and try again; '
+      + 'a display on firmware 2.x must be updated to 3.x first.';
   }
 
   /**
@@ -891,6 +906,7 @@
   function badgeText(avail) {
     if (!avail) return '';
     if (!avail.selectable) {
+      if (avail.needsUpdate) return 'update to 3.x first';
       if (avail.notOnBoard) return 'not on this board';
       // Data that exists for another target only (a Firmware_NRF panel on an ESP32), or the
       // BG22 interpreter limit: "not on this target". Everything else: "not yet on 3.x".
@@ -1460,7 +1476,7 @@
   return {
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
-    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, esp32V3InstallFlow, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,

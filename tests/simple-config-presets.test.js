@@ -1,7 +1,7 @@
 // The v3 setup tool's presets come from Firmware_Unified (presets/generated/simple_config_presets.json,
 // vendored as /firmware/toolbox/simple_config_presets.json by .github/scripts/sync-simple-config-presets.py)
-// and are adapted to the toolbox shape by /js/od-simple-presets.js. 2.x targets keep composing from the
-// legacy simple-config-presets.json.
+// and are adapted to the toolbox shape by /js/od-simple-presets.js. They are the only presets: firmware
+// 2.x is not set up any more (a 2.x display is updated to 3.x first).
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -16,8 +16,7 @@ const H = require('./helpers/toolbox-compose.js');
 
 const doc = J('simple_config_presets.json');
 const schema = H.schemaOf();
-const legacy = J('simple-config-presets.json');
-const presets = SP.withLegacyDisplays(SP.toToolboxPresets(doc, schema), legacy);
+const presets = SP.toToolboxPresets(doc, schema);
 const hex = b => Buffer.from(b).toString('hex');
 
 test('vendored file: the upstream schema, v1, no framed_hex', () => {
@@ -69,27 +68,6 @@ test('preset drive db: every display with drive data is driveable on its class',
   }
 });
 
-test('2.x targets compose from the legacy presets, byte for byte as before', () => {
-  const dbN = V3.buildDriveDb({ presets });
-  let n = 0;
-  for (const ob of legacy.driverBoards) {
-    const nb = presets.driverBoards.find(x => x.id === ob.id);
-    assert.ok(nb, ob.id + ' is in simple_config_presets.json');
-    const tO = H.makeToolbox({ presets: legacy, gen: 'v2', cls: nb.driveClass });
-    const tN = H.makeToolbox({ presets, legacyPresets: legacy, gen: 'v2', cls: nb.driveClass, driveDb: dbN });
-    const displays = legacy.displays.filter(d => d.connectorPins.some(p => ob.connectorPins.includes(p)));
-    for (const od of displays.slice(0, 6)) {
-      const nd = presets.displays.find(x => x.id === od.id);
-      for (const op of legacy.powerOptions.slice(0, 3)) {
-        const np = presets.powerOptions.find(x => x.id === op.id);
-        assert.equal(hex(tN.compose(nb, nd, np).bytes), hex(tO.compose(ob, od, op).bytes), ob.id + '+' + od.id + '+' + op.id);
-        n++;
-      }
-    }
-  }
-  assert.ok(n > 200, n + ' combos');
-});
-
 test('3.x composes the board packets from the presets file', () => {
   const db = V3.buildDriveDb({ presets });
   for (const b of doc.boards) {
@@ -118,28 +96,66 @@ test('identifyPreset: a migrated nRF52811 config (3.0 panel id) is matched to it
   assert.ok(r2.candidates.displays.some(x => x.id === 'ssd1619-029-bwr'), 'found by its 3.0 id');
 });
 
-test('3.x offers exactly each board\'s displays_3x; 2.x exactly the 2.x presets\' pairings', () => {
+test('3.x offers exactly each board\'s displays_3x; firmware 2.x is offered nothing', () => {
   const db = V3.buildDriveDb({ presets });
   for (const b of presets.driverBoards) {
     assert.ok(Array.isArray(b.displays3x), b.id + ' has displays_3x');
     const v3 = presets.displays.filter(d => SP.offeredOn(presets, b, d, 'v3').offered).map(d => d.id).sort();
     assert.deepEqual(v3, b.displays3x.slice().sort(), b.id + ' on 3.x');
-    // Everything displays_3x names is driveable on the board's class.
+    assert.deepEqual(SP.boardDisplays(presets, b).map(d => d.id).sort(), v3, b.id + ' listed');
     for (const id of b.displays3x) {
       const d = presets.displays.find(x => x.id === id);
       assert.ok(d, id);
       assert.equal(V3.driveAvailability(d, db, 'v3', b.driveClass).selectable, true, id + ' on ' + b.id);
     }
-    const lb = legacy.driverBoards.find(x => x.id === b.id);
-    const v2 = presets.displays.filter(d => SP.offeredOn(presets, b, d, 'v2').offered).map(d => d.id).sort();
-    const want = lb ? legacy.displays.filter(d => d.connectorPins.some(p => lb.connectorPins.includes(p))).map(d => d.id).sort() : [];
-    if (lb) assert.deepEqual(v2, want, b.id + ' on 2.x');
-    // The picker lists the union; nothing else.
-    const listed = SP.boardDisplays(presets, b).map(d => d.id).sort();
-    assert.deepEqual(listed, [...new Set(v3.concat(v2))].sort(), b.id + ' listed');
+    for (const d of presets.displays) {
+      for (const gen of ['v2', 'unknown']) {
+        const o = SP.offeredOn(presets, b, d, gen);
+        assert.equal(o.offered, false, d.id + ' on ' + b.id + ' ' + gen);
+        assert.equal(o.code, 'firmware');
+      }
+    }
   }
-  // A 2.x display Firmware_Unified dropped stays for 2.x and is never offered on 3.x.
-  for (const d of presets.displays.filter(x => x.legacyOnly)) {
-    for (const b of presets.driverBoards) assert.equal(SP.offeredOn(presets, b, d, 'v3').offered, false, d.id);
+});
+
+test('the 2.x presets file is gone; every page reads simple_config_presets.json', () => {
+  assert.equal(fs.existsSync(path.join(TOOLBOX, 'simple-config-presets.json')), false);
+  const ROOT = path.join(TOOLBOX, '..', '..');
+  for (const f of ['firmware/toolbox/index.html', 'designer/index.html', 'firmware/battery/index.html', 'l/index.html', 'js/ble-common.js']) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    assert.ok(!src.includes('simple-config-presets.json'), f);
+  }
+});
+
+test('light presets (designer, battery, /l): names, sizes and power values from the canonical fields', () => {
+  const L = SP.toLightPresets(doc);
+  assert.equal(L.driverBoards.length, doc.boards.length);
+  assert.equal(L.displays.length, doc.displays.length);
+  assert.equal(L.powerOptions.length, doc.power.length);
+  for (const d of L.displays) {
+    const full = presets.displays.find(x => x.id === d.id);
+    assert.deepEqual(d.config, full.config, d.id + ': same 0x20 fields as the toolbox reads');
+  }
+  const b = L.powerOptions.find(p => p.id === 'battery-2000');
+  assert.equal(b.powerOption.battery_capacity_mah, '2000');
+  // ble-common's layout lookup and every premade (designer) preset resolve.
+  const ctx = { module: { exports: {} } };
+  const src = fs.readFileSync(path.join(TOOLBOX, '..', '..', 'js', 'ble-common.js'), 'utf8');
+  const m = /const PREMADE_SIMPLE_PRESETS = \[[\s\S]*?\n\];/.exec(src);
+  assert.ok(m, 'PREMADE_SIMPLE_PRESETS');
+  const premade = require('node:vm').runInNewContext(m[0] + ' PREMADE_SIMPLE_PRESETS', ctx);
+  for (const p of premade) {
+    const board = L.driverBoards.find(x => x.id === p.driverBoardId);
+    assert.ok(board, p.name + ' board');
+    assert.ok(board.displays3x.includes(p.displayId), p.name + ': display offered on its board');
+    assert.ok(L.powerOptions.some(x => x.id === p.powerId), p.name + ' power');
+  }
+});
+
+test('toolbox writes: refused on firmware 2.x and on an unread version, before any byte is sent', () => {
+  const src = fs.readFileSync(path.join(TOOLBOX, '..', '..', 'js', 'toolbox-v3.js'), 'utf8');
+  for (const fn of ['tbAssertConfigFits', 'tbWriteRawConfig']) {
+    const body = src.slice(src.indexOf('function ' + fn), src.indexOf('\n}', src.indexOf('function ' + fn)));
+    assert.match(body, /tbAssertConfigurable\(\)/, fn + ' checks the firmware first');
   }
 });

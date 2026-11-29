@@ -1253,22 +1253,17 @@ const TOOLBOX_CONFIGURE_BTN_LABEL = 'Connect and set up';
 // vendored by .github/scripts/sync-simple-config-presets.py. od-simple-presets.js turns it into
 // the shape below ({driverBoards, displays, powerOptions}) once the schema (config.yaml) is
 // loaded, because the board and power packets are decoded with it.
-// A firmware 2.x target is written from the website's own 2.x copy (simple-config-presets.json,
-// same ids and indexes), so what a 2.x device gets does not change with the move.
+// These are firmware 3.x presets only: a display on firmware 2.x is updated to 3.x before it is
+// set up again (OpenDisplayV3.configWriteBlock).
 let simpleConfigPresets = null;
 let simpleConfigPresetsDoc = null;
-let simpleConfigLegacyPresets = null;
 
 async function loadSimpleConfigPresets() {
   try {
-    const [response, legacy] = await Promise.all([
-      fetch('simple_config_presets.json'),
-      fetch('simple-config-presets.json').then(r => (r.ok ? r.json() : null)).catch(() => null)
-    ]);
+    const response = await fetch('simple_config_presets.json');
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    simpleConfigLegacyPresets = legacy;
     simpleConfigPresetsDoc = await response.json();
     if (schema) adaptSimpleConfigPresets();
     return simpleConfigPresetsDoc;
@@ -1279,8 +1274,7 @@ async function loadSimpleConfigPresets() {
 }
 function adaptSimpleConfigPresets() {
   if (!simpleConfigPresetsDoc || !schema) return simpleConfigPresets;
-  simpleConfigPresets = OpenDisplaySimplePresets.withLegacyDisplays(
-    OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema), simpleConfigLegacyPresets);
+  simpleConfigPresets = OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema);
   if (typeof tbLoadDriveDb === 'function') void tbLoadDriveDb();
   return simpleConfigPresets;
 }
@@ -3348,8 +3342,8 @@ function handleDriverBoardChange() {
   
   // Filter displays by connector compatibility
   displaySelect.innerHTML = '<option value="">-- Select display --</option>';
-  // 3.x: the board's displays_3x; 2.x: the pairings of the 2.x presets file. Options the target
-  // generation does not offer are disabled by tbAnnotateDisplayOptions().
+  // The board's displays_3x. tbAnnotateDisplayOptions() disables them all when the target runs
+  // firmware 2.x (it is updated to 3.x first).
   const compatibleDisplays = OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, selectedBoard);
   
   compatibleDisplays.forEach(display => {
@@ -4071,35 +4065,11 @@ function enumEntryLabel(entry) {
   return '';
 }
 
-/**
- * The 2.x copy's board, display and power for the current choice, when the config is for
- * firmware 2.x and the copy has all three; else null (3.x, or a preset the copy lacks).
- */
-function simpleConfigLegacyChoice() {
-  if (!simpleConfigLegacyPresets || typeof OpenDisplayV3 === 'undefined' || typeof tbTargetGeneration !== 'function') return null;
-  if (OpenDisplayV3.isConfigDriven(tbTargetGeneration())) return null;
-  const pick = (item, list) => (item ? (list || []).find(x => x.id === item.id) || false : null);
-  const s = simpleConfigSelections || {};
-  const choice = {
-    driverBoard: pick(s.driverBoard, simpleConfigLegacyPresets.driverBoards),
-    display: pick(s.display, simpleConfigLegacyPresets.displays),
-    power: pick(s.power, simpleConfigLegacyPresets.powerOptions)
-  };
-  return Object.values(choice).some(v => v === false) ? null : choice;
-}
 function mergeSimpleConfigToFull(opts) {
   opts = opts || {};
   if (!schema) {
     tbFlash('The configuration schema is still loading.');
     return;
-  }
-  const legacy = opts._legacy ? null : simpleConfigLegacyChoice();
-  if (legacy) {
-    const keep = { presets: simpleConfigPresets, selections: simpleConfigSelections };
-    simpleConfigPresets = simpleConfigLegacyPresets;
-    simpleConfigSelections = Object.assign({}, simpleConfigSelections, legacy);
-    try { return mergeSimpleConfigToFull(Object.assign({}, opts, { _legacy: true })); }
-    finally { simpleConfigPresets = keep.presets; simpleConfigSelections = keep.selections; }
   }
   
   // Don't clear all packets - merge with existing ones
@@ -5266,7 +5236,8 @@ async function tbApplyFirmwareChoice(board) {
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;
   const down = OpenDisplayV3.downgradeWarning(OpenDisplayV3.firmwareGeneration(tbFirmwareVersion), src.generation || 'v2');
   document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
-    + (src.generation === 'v3' ? ' (firmware 3). See the upgrade guide before installing.' : latest ? ', the latest.' : '.')
+    + (src.generation === 'v3' ? ' (firmware 3). See the upgrade guide before installing.'
+      : (latest ? ', the latest 2.x.' : '.') + ' The Toolbox can\u2019t set up firmware 2.x: install firmware 3 to set up the display.')
     + (down ? ' ' + down : '')
     + (src.keepsFor ? ' It keeps the settings of ' + src.keepsFor + ': plug in that display, not another one.' : '') : '';
   if (down) addLog(down, 'warning');

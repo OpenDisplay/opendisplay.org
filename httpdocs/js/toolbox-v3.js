@@ -120,14 +120,19 @@ function tbDisplayAvailability(display, gen, board) {
   gen = gen || tbTargetGeneration();
   const a = V3.driveAvailability(display, tbChoiceDriveDb(), gen, tbTargetClass());
   board = board || (simpleConfigSelections && simpleConfigSelections.driverBoard);
+  if (!V3.isConfigDriven(gen)) {
+    return Object.assign({}, a, { selectable: false, reason: V3.configWriteBlock(gen), needsUpdate: true });
+  }
   if (!a.selectable || !board || typeof OpenDisplaySimplePresets === 'undefined') return a;
-  // The board decides what it offers: displays_3x on 3.x, the 2.x presets' pairings on 2.x.
+  // The board decides what it offers on 3.x (displays_3x); nothing is set up on 2.x.
   const o = OpenDisplaySimplePresets.offeredOn(simpleConfigPresets, board, display, V3.isConfigDriven(gen) ? 'v3' : 'v2');
-  return o.offered ? a : Object.assign({}, a, { selectable: false, reason: o.reason, notOnBoard: o.code === 'board' });
+  return o.offered ? a : Object.assign({}, a, { selectable: false, reason: V3.configWriteBlock(gen) || o.reason,
+    notOnBoard: o.code === 'board', needsUpdate: o.code === 'firmware' });
 }
 /**
  * Mark display options for the generation the config is for: 3.x panels without drive data
- * are disabled with the reason; unverified ones get "untested on glass". 2.x: unchanged.
+ * are disabled with the reason; unverified ones get "untested on glass". On 2.x every option
+ * is disabled: the display is updated to 3.x first.
  */
 function tbAnnotateDisplayOptions() {
   const sel = document.getElementById('displaySelect');
@@ -139,7 +144,7 @@ function tbAnnotateDisplayOptions() {
     if (!d) continue;
     if (!o.dataset.baseLabel) o.dataset.baseLabel = o.textContent;
     const a = tbDisplayAvailability(d, gen);
-    const badge = V3.isConfigDriven(gen) ? V3.badgeText(a) : '';
+    const badge = V3.badgeText(a);
     o.textContent = o.dataset.baseLabel + (badge ? ' (' + badge + ')' : '');
     o.disabled = !a.selectable;
     o.title = a.selectable ? (a.paletteWarning || '') : a.reason;
@@ -231,7 +236,20 @@ function tbCheckSecrets() {
     + ') does not support encryption, so it refuses a configuration with '
     + r.problems.join(', ') + '. Remove ' + (r.problems.length > 1 ? 'them' : 'it') + ' and write again.' };
 }
+/**
+ * Settings are written to firmware 3.x only (there are no 2.x presets): a connected display on
+ * 2.x, or one whose version could not be read, is refused with what to do instead.
+ */
+function tbAssertConfigurable() {
+  if (!(bleLib && bleLib.isConnected)) return;
+  const why = V3.configWriteBlock(tbDeviceGeneration());
+  if (!why) return;
+  const err = new Error(why);
+  err.tbFriendly = true;
+  throw err;
+}
 function tbAssertConfigFits(bytes) {
+  tbAssertConfigurable();
   const c = tbCheckConfigSize(bytes.length);
   const d = c.ok ? tbCheckDriveFit() : { ok: true };
   const sx = c.ok && d.ok ? tbCheckSecrets() : { ok: true };
@@ -270,6 +288,7 @@ async function tbReadRawConfig() {
   }
 }
 async function tbWriteRawConfig(bytes) {
+  tbAssertConfigurable();
   try { await bleLib.writeConfig(bytes); } catch (e) {
     if (!isAuthError(e)) throw e;
     await ensureAuthenticatedOnDemand();

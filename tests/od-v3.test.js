@@ -63,7 +63,15 @@ test('pickerGeneration / defaultInstallGeneration: follow the device, 3.x when n
   assert.equal(V3.pickerGeneration({ connected: true, deviceGen: 'unknown' }), 'unknown');
   assert.equal(V3.defaultInstallGeneration({ connected: false }), 'v3');
   assert.equal(V3.defaultInstallGeneration({ connected: true, deviceGen: 'v3' }), 'v3');
-  assert.equal(V3.defaultInstallGeneration({ connected: true, deviceGen: 'v2' }), 'v2');
+  // A connected 2.x display is updated to 3.x: the Toolbox has no 2.x presets.
+  assert.equal(V3.defaultInstallGeneration({ connected: true, deviceGen: 'v2' }), 'v3');
+});
+
+test('configWriteBlock: settings are written to firmware 3.x only', () => {
+  assert.equal(V3.configWriteBlock('v3'), '');
+  assert.match(V3.configWriteBlock('v2'), /firmware 2\.x.*update the firmware to 3\.x first/);
+  assert.match(V3.configWriteBlock('unknown'), /could not be read, so nothing was written/);
+  assert.equal(V3.badgeText({ selectable: false, needsUpdate: true }), 'update to 3.x first');
 });
 
 test('downgradeWarning: 3.x -> 2.x is allowed, with the rewrite warning', () => {

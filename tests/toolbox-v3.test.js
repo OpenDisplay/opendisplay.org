@@ -10,7 +10,9 @@ const vm = require('node:vm');
 const V3 = require('../httpdocs/js/od-v3.js');
 
 const ROOT = path.join(__dirname, '..', 'httpdocs');
-const presets = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'simple-config-presets.json'), 'utf8'));
+const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(
+  JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'simple_config_presets.json'), 'utf8')),
+  require('./helpers/toolbox-compose.js').schemaOf());
 const drive = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'drive-presets.json'), 'utf8'));
 const SIZES = { 1: 22, 2: 22, 32: 46, 38: 160, 39: 64 };
 const schema = { packet_types: Object.fromEntries(Object.entries(SIZES).map(([k, n]) => [k, { fields: [{ name: 'body', size: String(n) }] }])) };
@@ -278,4 +280,20 @@ test('M7: the editor\'s Write (toolbox index.html writeConfig) refuses secrets o
   assert.equal(bad.ok, false);
   assert.equal(bad.w.writes.length, 0, 'nothing written');
   assert.ok(bad.w.flashes.some(m => /does not support encryption/.test(m)));
+});
+
+test('a display on firmware 2.x (or an unread version) is not written: update to 3.x first', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  const src = html.slice(html.indexOf('async function writeConfig() {'), html.indexOf('async function reboot() {'));
+  for (const [firmware, re] of [['2.27.1', /runs firmware 2\.x.*update the firmware to 3\.x first/], [null, /could not be read, so nothing was written/]]) {
+    const w = makeWorld({ packets: [{ uid: 'a', pid: '1', fields: {} }], firmware });
+    vm.runInContext(src + '\n;this.__write = writeConfig;', w.ctx);
+    w.ctx.tbConfigTarget = () => 'esp32';
+    assert.equal(await w.ctx.__write(), false, String(firmware));
+    assert.equal(w.writes.length, 0, 'nothing written');
+    assert.ok(w.flashes.some(m => re.test(m)), w.flashes.join(' | '));
+    assert.throws(() => w.api.tbAssertConfigFits(new Uint8Array(100)), re);
+  }
+  const ok = makeWorld({ packets: [{ uid: 'a', pid: '1', fields: {} }] });
+  assert.doesNotThrow(() => ok.api.tbAssertConfigFits(new Uint8Array(100)));
 });

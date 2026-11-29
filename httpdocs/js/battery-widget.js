@@ -1,5 +1,5 @@
 (function () {
-  /* Hardcoded from firmware/toolbox/simple-config-presets.json — ordered by screen size */
+  /* Hardcoded from firmware/toolbox/simple_config_presets.json (Firmware_Unified) — ordered by screen size */
   var PANELS = [
     { id: "ep42yr-400x300", label: "4.2″ BWRY", fullUpdateMc: 165 },
     { id: "ep426-800x480", label: "4.26″ mono", fullUpdateMc: 16 },

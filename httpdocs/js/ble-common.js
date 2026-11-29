@@ -6569,7 +6569,7 @@ function getPremadeLegacySimpleTriple(configParam) {
 }
 
 /**
- * Preset list for pages that use simple-config-presets.json (designer, battery).
+ * Preset list for pages that show the simple-config presets (designer, battery).
  */
 function getPremadeSimplePresets() {
   return PREMADE_SIMPLE_PRESETS.map((p) => ({
@@ -6593,7 +6593,8 @@ function parseSimpleConfigPixelDimension(value) {
 }
 
 /**
- * Read canvas size and color scheme for a display id from loaded simple-config-presets data.
+ * Read canvas size and color scheme for a display id from the presets
+ * (OpenDisplaySimplePresets.toLightPresets of simple_config_presets.json).
  */
 function getDisplayLayoutFromSimplePresetsDb(db, displayId) {
   if (!db || !db.displays || !displayId) return null;
