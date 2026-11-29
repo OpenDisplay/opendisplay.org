@@ -148,6 +148,9 @@
     if (!names) {
       return { ok: false, reason: `The palette measured on this unit (${where}) is not used: colour scheme ${scheme} has no 2-bit panel codes.` };
     }
+    if (pal.codeBits === 3) {
+      return { ok: false, reason: `The palette measured on this unit (${where}) has 3-bit panel codes; colour scheme ${scheme} uses 2-bit codes, so it is not used.` };
+    }
     if (!pal.measured) {
       return { ok: false, reason: `The palette stored on this unit (${where}) is not marked as measured, so it is not used.` };
     }

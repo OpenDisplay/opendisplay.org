@@ -189,3 +189,27 @@ test('the display page and the designer load od-calibration.js', () => {
     assert.ok(html.includes('unitCodes'), p + ' passes the stored codes to the encoder');
   }
 });
+
+test('0xB0 cal_flags bit 1 (structs 2.4): 3-bit codes are decoded, and never used by the 2-bit paths', () => {
+  // A 2-pass BWGBRY palette: entry k has pass-0 code k and pass-1 code 5 (blue), 3 bits each.
+  const entries = [0, 1, 2, 3, 5, 6].map(k => ({ code: k | (5 << 3), lab: [50, 0, 0] }));
+  const body = calBody(0, true, entries);
+  body[2] |= 0x02;
+  const parsed = { packets: [
+    { id: 0xB1, data: panelBody([0, 1, 2, 3]) },
+    { id: 0xAE, data: modeBody(0, 'colour20', 2) },
+    { id: 0xB0, data: body },
+  ] };
+  const m = ble.extractDriveModes(parsed).modes[0];
+  assert.equal(m.palette.codeBits, 3);
+  assert.equal(JSON.stringify(m.palette.codes), JSON.stringify([0, 1, 2, 3, 5, 6].map(k => [k, 5])));
+  assert.equal(m.uploadable, false);
+  assert.match(m.needs, /6-colour multi-pass/);
+  assert.throws(() => ble.encodeCanvasMultipass({}, m.palette), /3-bit panel codes/);
+  // A 2-bit palette still decodes as before.
+  const two = modesOf(BWRY).modes[0];
+  assert.equal(two.palette.codeBits, 2);
+  // Single-pass: a 3-bit palette is refused with a reason.
+  const one = { name: 'full', passes: 1, palette: Object.assign({}, m.palette, { codes: m.palette.codes.map(c => [c[0]]) }) };
+  assert.match(C.unitPalette(one, 3).reason, /3-bit panel codes/);
+});

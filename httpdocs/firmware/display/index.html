@@ -1277,7 +1277,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     + `${m.passes} pass${m.passes === 1 ? '' : 'es'}`;
                 // Listed but disabled rather than hidden: an uncalibrated panel
                 // should look uncalibrated, not look like it has fewer modes.
-                if (!m.uploadable) { opt.disabled = true; opt.textContent += ' (needs calibration)'; }
+                if (!m.uploadable) { opt.disabled = true; opt.textContent += ' (' + (m.needs || 'needs calibration') + ')'; }
                 sel.appendChild(opt);
             }
             sel.disabled = false;

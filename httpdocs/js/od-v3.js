@@ -256,7 +256,10 @@
    * The od_epd interpreter differs per target, so drive data is derived per class
    * (Firmware_Unified panels/README.md "Target classes", drive_presets.json `target_classes`):
    *   default  ESP32, nRF52840, nRF54: WINDOW/FILL escapes.
-   *   bg22     EFR32BG22: WINDOW/FILL compiled out, so its partial modes are whole-panel only.
+   *   bg22     EFR32BG22: WINDOW/FILL since Firmware_Unified #127 (after 3.2.0; drive_presets
+   *            schema_minor 6 derives bg22 partials with a window). A 3.2.0 BG22 reports no
+   *            WINDOW in READ_IDENT: tbCheckDriveFit leaves its window modes out
+   *            (dropModesNeedingWindow).
    *   nrf52811 Firmware_NRF 3.0 (nRF52811): no escapes (READ_IDENT escapes 0), and panel ids of its
    *            own (0xE000-0xE1FF, drive-presets-nrf52811.json), so its data is a separate file.
    *   telink   Telink TLSR825x (provisional target): OD_EPD_WITH_WINDOW 0, so no WINDOW/FILL. Its
@@ -270,7 +273,7 @@
    */
   const TARGET_CLASS_LIMITS = Object.freeze({
     default: Object.freeze({ max_steps: 128, window: true, sleep_max: 20 }),
-    bg22: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
+    bg22: Object.freeze({ max_steps: 128, window: true, sleep_max: 20 }),
     nrf52811: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
     telink: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 })
   });
@@ -343,6 +346,38 @@
     return Object.prototype.hasOwnProperty.call(TARGET_CLASS_LIMITS, cls) ? cls : RESTRICTIVE_CLASS;
   }
 
+  // display_mode (0xAE) seq_len, structs 2.8: bit 15 = seq[] is raw DEFLATE, bits 14..0 the
+  // stored length. A mode's v1 tail starts at 37 + stored length.
+  const MODE_SEQ_COMPRESSED = 0x8000, MODE_SEQ_LEN_MASK = 0x7FFF;
+  // 0xAE tail v1 (structs 2.9): [ext_version][mode_flags][budget_cost][scrub_before][hold_mask]
+  // [held_k_code][rect_align]; DriveModeFlags bit0 EXPERIMENTAL, bit1 AREA, bit2 FAST.
+  const MODE_FLAG_EXPERIMENTAL = 0x01, MODE_FLAG_AREA = 0x02, MODE_FLAG_FAST = 0x04;
+  // Built-in controller (0xB3) modes: lut_slot[0] names the controller's waveform.
+  const NATIVE_WAVEFORMS = Object.freeze(['INIT', 'DU', 'GC16', 'GL16', 'GLR16', 'GLD16', 'A2', 'DU4']);
+  const NATIVE_LOAD_STATE = 0xFE, NATIVE_NONE = 0xFF;
+  /**
+   * The parts of one 0xAE body: sequence (stored bytes), compressed flag, native (seq_len 0),
+   * and the v1 tail read as flags and rect_align. null when the body is too short or overruns.
+   */
+  function parseModeBody(b) {
+    if (!b || b.length < 37) return null;
+    const raw = b[35] | (b[36] << 8);
+    const len = raw & MODE_SEQ_LEN_MASK;
+    if (37 + len > b.length) return null;
+    const tail = b.subarray ? b.subarray(37 + len) : b.slice(37 + len);
+    const v1 = tail.length > 1 && tail[0] === 1;
+    const flags = v1 ? tail[1] : 0;
+    return { seqLen: len, compressed: (raw & MODE_SEQ_COMPRESSED) !== 0, native: len === 0,
+      seq: b.subarray ? b.subarray(37, 37 + len) : b.slice(37, 37 + len), tail,
+      flags, experimental: !!(flags & MODE_FLAG_EXPERIMENTAL), area: !!(flags & MODE_FLAG_AREA),
+      fast: !!(flags & MODE_FLAG_FAST), rectAlign: v1 && tail.length > 6 && tail[6] ? tail[6] : 8 };
+  }
+  /** Name of a built-in controller waveform byte (lut_slot of a native mode). */
+  function nativeWaveformName(v) {
+    if (v === NATIVE_LOAD_STATE) return 'load state';
+    if (v === NATIVE_NONE) return null;
+    return NATIVE_WAVEFORMS[v] || ('waveform ' + v);
+  }
   /**
    * Walk one drive sequence (od_epd.h grammar). Returns { ok, bytes, steps, window, error }.
    * `steps` counts END like od_epd's cap does (panels/tools/pdlib.py count_steps).
@@ -396,11 +431,16 @@
       let seq, what, cap;
       if (pid === 0xAE) {
         if (b.length < 37) { problems.push('0xAE body shorter than its 37-byte head'); continue; }
-        const len = b[35] | (b[36] << 8);
-        // A v1 mode tail may follow seq (Firmware_Unified docs/REFRESH_MODES.md: 4 B, host
-        // information; the device ignores it and refuses only a seq that overruns the body).
-        if (37 + len > b.length) { problems.push('0xAE mode ' + b[1] + ': seq_len ' + len + ' overruns the body'); continue; }
-        seq = b.subarray(37, 37 + len); what = 'mode ' + b[1]; cap = null;  // streamed: no byte cap
+        // A v1 mode tail may follow seq (structs 2.9); the device refuses only a seq that
+        // overruns the body. seq_len bit 15 marks a compressed seq (structs 2.8).
+        const m = parseModeBody(b);
+        if (!m) { problems.push('0xAE mode ' + b[1] + ': seq_len ' + ((b[35] | (b[36] << 8)) & MODE_SEQ_LEN_MASK) + ' overruns the body'); continue; }
+        // A built-in controller mode (0xB3 display) carries no sequence.
+        if (m.native) continue;
+        // A compressed sequence is checked by the device after it inflates it; the generator
+        // already checked it per class. Nothing more to walk here.
+        if (m.compressed) continue;
+        seq = m.seq; what = 'mode ' + b[1]; cap = null;  // streamed: no byte cap
       } else {
         if (b.length < 13) { problems.push('0xB1 body shorter than its 13-byte head'); continue; }
         // A v1 panel tail (9 B: lut_family, busy_timeout_s, ...) may follow sleep_seq.
@@ -708,8 +748,10 @@
       // (ESP32 only, PROTOCOL_CHANGES_3.0 row 6) instead of 0xAE-0xB1.
       for (const [k, e] of Object.entries(generated.native_controllers || {})) {
         const t = num(e && e.panel_ic_type != null ? e.panel_ic_type : k);
-        const packets = normalizePacketList(((e && e.packets) || []).map(p => ({ pid: p.id != null ? p.id : p.pid, raw: p.body_hex != null ? p.body_hex : p.raw }))).filter(p => p.pid === PID.DISPLAY_CONTROLLER);
-        if (t == null || !packets.length) continue;
+        // schema_minor 6: the 0xB3, then the board's native 0xAE modes (seq_len 0).
+        const packets = normalizePacketList(((e && e.packets) || []).map(p => ({ pid: p.id != null ? p.id : p.pid, raw: p.body_hex != null ? p.body_hex : p.raw })))
+          .filter(p => p.pid === PID.DISPLAY_CONTROLLER || p.pid === PID.DISPLAY_MODE);
+        if (t == null || !packets.some(p => p.pid === PID.DISPLAY_CONTROLLER)) continue;
         db.natives.set(t, { panelIcType: t, name: e.name || '', board: e.board || '',
           controllerClass: e.controller_class || '', displayPins: e.display_pins || {}, packets });
       }
@@ -838,7 +880,19 @@
       out.modeName = String.fromCharCode.apply(null, Array.from(z >= 0 ? nameBytes.slice(0, z) : nameBytes));
       out.colorScheme = b[14]; out.passes = b[15];
       out.tempMin = (b[16] << 24) >> 24; out.tempMax = (b[17] << 24) >> 24;
-      out.text = `Drive mode ${b[1]} "${out.modeName}" (${b[15]} pass${b[15] === 1 ? '' : 'es'})`;
+      const m = parseModeBody(b);
+      const notes = [];
+      if (m) {
+        out.compressed = m.compressed; out.native = m.native; out.experimental = m.experimental;
+        out.area = m.area; out.fast = m.fast; out.rectAlign = m.rectAlign;
+        if (m.native) {
+          out.waveform = nativeWaveformName(b[19]); out.clearWaveform = nativeWaveformName(b[20]);
+          notes.push('controller waveform ' + out.waveform + (out.clearWaveform ? ' after ' + out.clearWaveform : ''));
+        }
+        if (m.compressed) notes.push('compressed');
+        if (m.experimental) notes.push('experimental');
+      }
+      out.text = `Drive mode ${b[1]} "${out.modeName}" (${b[15]} pass${b[15] === 1 ? '' : 'es'}${notes.length ? ', ' + notes.join(', ') : ''})`;
     } else if (id === 0xAF && b.length >= 4) {
       out.kind = 'display_lut'; out.instance = b[0]; out.lutSlot = b[1];
       out.text = `Waveform slot ${b[1]} (${b.length - 4} bytes)`;
@@ -1033,6 +1087,33 @@
    * 0xAE-0xB1. `chip` is targetFromIdent()/targetFromIcType(); `builtinDriver` is READ_IDENT's
    * BUILTIN_DRIVER bit when known (true = the firmware already drives it from the stored 0xB3).
    */
+  function isNativeModePacket(p) {
+    if (!p || p.raw == null || normalizePid(p.pid) !== PID.DISPLAY_MODE) return false;
+    const m = parseModeBody(hexToBytes(p.raw));
+    return !!(m && m.native);
+  }
+  /**
+   * Drop the 0xAE modes whose sequence needs WINDOW/FILL, for a device that reports it has
+   * neither (READ_IDENT escapes; a BG22 on firmware 3.2.0). The firmware bounds modes by the
+   * highest index present and reads a gap as absent, so the other modes keep their numbers.
+   * @returns {{packets:Array, dropped:Array<{modeIndex:number,name:string}>}}
+   */
+  function dropModesNeedingWindow(packets) {
+    const dropped = [], out = [];
+    for (const p of packets || []) {
+      if (p && p.raw != null && normalizePid(p.pid) === PID.DISPLAY_MODE) {
+        const b = hexToBytes(p.raw);
+        const m = parseModeBody(b);
+        if (m && !m.native && !m.compressed && walkSequence(m.seq).window) {
+          const d = decodeDrivePacket(p.pid, p.raw);
+          dropped.push({ modeIndex: d.modeIndex, name: d.modeName });
+          continue;
+        }
+      }
+      out.push(p);
+    }
+    return { packets: out, dropped };
+  }
   function planNativeController(plan, packets, native, burned, { chip, builtinDriver, deviceSaysNeedsMigration }) {
     plan.native = true;
     plan.entry = native;
@@ -1042,7 +1123,9 @@
       return plan;
     }
     const has = (packets || []).some(p => p && p.raw != null && normalizePid(p.pid) === PID.DISPLAY_CONTROLLER);
-    const stale = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid)));
+    // A built-in controller's own 0xAE modes (seq_len 0, schema_minor 6) belong to it; every
+    // other drive packet (a sequence mode, 0xAF, 0xB0, 0xB1) does not.
+    const stale = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid) && !isNativeModePacket(p)));
     if (has && builtinDriver !== false && !deviceSaysNeedsMigration) {
       if (stale.length) { plan.needed = true; plan.remove = stale; plan.reason = 'remove packets a native-controller panel does not use'; }
       else plan.reason = 'already has its display controller packet';
@@ -1050,7 +1133,8 @@
     }
     plan.needed = true;
     plan.reason = 'add the ' + native.controllerClass + ' display controller packet (0xB3)';
-    plan.remove = stale.concat((packets || []).filter(p => p && p.raw != null && normalizePid(p.pid) === PID.DISPLAY_CONTROLLER));
+    plan.remove = stale.concat((packets || []).filter(p => p && p.raw != null
+      && (normalizePid(p.pid) === PID.DISPLAY_CONTROLLER || isNativeModePacket(p))));
     plan.add = native.packets.map(p => Object.assign({}, p, { summary: decodeDrivePacket(p.pid, p.raw) }));
     return plan;
   }
@@ -1314,6 +1398,7 @@
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
     panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported,
+    parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
     buildDriveDb, driveEntryFor, nativeControllerFor, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,

@@ -2055,17 +2055,17 @@ ble_proto:
       - {name: temp_min_c, size: 1, description: Lowest panel temperature for this mode, signed degrees C}
       - {name: temp_max_c, size: 1, description: Highest panel temperature for this mode, signed degrees C}
       - {name: temp_policy, size: 1, description: 'Outside the window: 0 advisory, 1 substitute mode, 2 reject'}
-      - {name: lut_slot, size: 8, description: Waveform slot (packet 175) per pass; 0xFF = none}
+      - {name: lut_slot, size: 8, description: 'Waveform slot (packet 175) per pass; 0xFF = none. On a built-in controller display (packet 179): [0] the controller waveform (IT8951 0 INIT, 1 DU, 2 GC16, 3 GL16, 4 GLR16, 5 GLD16, 6 A2, 7 DU4; 0xFE load state), [1] a waveform drawn first or 0xFF'}
       - {name: vsn1, size: 8, description: Per-pass sequence variant bytes}
-      - {name: seq_len, size: 2, description: Byte length of the drive sequence that follows}
-      tail: {name: seq, description: 'Drive-sequence bytecode (END/BUSY/SUBST/IMAGE/LUT/DELAY/SET_PIN/IMAGE_SLICE/CS_SELECT/READ_SCRATCH/WRITE_SCRATCH/LUT_SLICE)'}
+      - {name: seq_len, size: 2, description: 'Bits 14-0: stored byte length of the drive sequence that follows (0 on a built-in controller). Bit 15: the sequence is raw DEFLATE (structs 2.8)'}
+      tail: {name: seq, description: 'Drive-sequence bytecode (END/BUSY/SUBST/IMAGE/LUT/DELAY/SET_PIN/IMAGE_SLICE/CS_SELECT/READ_SCRATCH/WRITE_SCRATCH/LUT_SLICE), then an optional v1 tail: ext_version 1, mode_flags (bit 0 experimental, bit 1 AREA, bit 2 FAST), budget_cost, scrub_before, hold_mask, held_k_code, rect_align (0 = 8)'}
     175:
       name: display_lut
       description: One waveform slot (0xAF) at its real length.
       max_instances: 8
       head:
       - {name: instance_number, size: 1, description: Display instance}
-      - {name: lut_slot, size: 1, description: 'Slot id, global on the device'}
+      - {name: lut_slot, size: 1, description: 'Bits 3-0: slot id, global on the device. Bit 7: the waveform is raw DEFLATE'}
       - {name: crc16, size: 2, description: CRC16-CCITT of the waveform bytes}
       tail: {name: data, description: Waveform bytes (535 typical)}
     176:

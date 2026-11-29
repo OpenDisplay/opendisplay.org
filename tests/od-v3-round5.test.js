@@ -99,17 +99,35 @@ test('0xB3 for native-controller panels (IT8951 / parallel) from native_controll
   const disp = { uid: 'd', pid: '32', fields: { panel_ic_type: '3000' } };
   const plan = V3.planMigration({ packets: [disp], gen: 'v3', db, targetClass: 'default', chip: 'esp32' });
   assert.equal(plan.needed, true); assert.equal(plan.native, true);
-  assert.equal(plan.add.length, 1); assert.equal(plan.add[0].pid, '179');
+  // schema_minor 6: the 0xB3, then the E1003's native modes (seq_len 0, a controller waveform each).
+  const modes = gen.native_controllers['0x0BB8'].packets.filter(p => p.id === 0xAE);
+  assert.ok(modes.length >= 10);
+  assert.equal(plan.add.length, 1 + modes.length); assert.equal(plan.add[0].pid, '179');
   assert.match(plan.add[0].summary.text, /IT8951/);
+  assert.deepEqual(plan.add.slice(1).map(p => p.raw), modes.map(p => p.body_hex));
+  const gc16 = plan.add.find(p => p.summary.modeName === 'gc16');
+  assert.equal(gc16.summary.native, true);
+  assert.equal(gc16.summary.waveform, 'GC16');
+  assert.match(gc16.summary.text, /controller waveform GC16/);
+  const load = plan.add.find(p => p.summary.modeName === 'load');
+  assert.equal(load.summary.waveform, 'load state');
   const out = V3.applyMigration([disp], plan, () => 'u');
   assert.equal(out.filter(p => p.pid === '179').length, 1);
+  assert.equal(out.filter(p => p.pid === '174').length, modes.length);
   // Already there and the device drives it: nothing to do.
   const again = V3.planMigration({ packets: out, gen: 'v3', db, targetClass: 'default', chip: 'esp32', builtinDriver: true });
   assert.equal(again.needed, false);
   // Present but the device says it has no builtin driver: replace, never append a second.
   const fix = V3.planMigration({ packets: out, gen: 'v3', db, targetClass: 'default', chip: 'esp32', builtinDriver: false });
-  assert.equal(fix.needed, true); assert.equal(fix.remove.length, 1);
-  assert.equal(V3.applyMigration(out, fix, () => 'v').filter(p => p.pid === '179').length, 1);
+  assert.equal(fix.needed, true); assert.equal(fix.remove.length, 1 + modes.length);
+  const fixed = V3.applyMigration(out, fix, () => 'v');
+  assert.equal(fixed.filter(p => p.pid === '179').length, 1);
+  assert.equal(fixed.filter(p => p.pid === '174').length, modes.length, 'native modes replaced, never doubled');
+  // A sequence-driven mode left on a native panel is stale; the native modes are not.
+  const seqMode = gen.panels['0x0002'].packets.find(p => p.id === 0xAE);
+  const mixed = out.concat([{ uid: 's', pid: '174', raw: seqMode.body_hex, fields: {} }]);
+  const clean = V3.planMigration({ packets: mixed, gen: 'v3', db, targetClass: 'default', chip: 'esp32', builtinDriver: true });
+  assert.deepEqual(clean.remove.map(p => p.uid), ['s']);
   // Not an ESP32: blocked with a reason.
   const nrf = V3.planMigration({ packets: [disp], gen: 'v3', db, targetClass: 'default', chip: 'nrf52840' });
   assert.equal(nrf.blocked, true); assert.match(nrf.reason, /only by ESP32/);

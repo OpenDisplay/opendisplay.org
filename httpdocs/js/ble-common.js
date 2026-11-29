@@ -4181,20 +4181,23 @@ class OpenDisplayBLE {
         out.codeMap = d.slice(7, 11);
       } else if (pkt.id === 0xB0 && d.length >= 4) {
         // 4-byte head [inst, mode_index, cal_flags, entry_count] + 8 B/entry:
-        // codes:u16 LE (pass p in bits [2p+1:2p], LSB-first -- structs 2.2)
+        // codes:u16 LE (pass p in bits [2p+1:2p], LSB-first -- structs 2.2; with cal_flags
+        // bit1 CODES_3BIT, 3-bit codes, pass p in bits [3p+2:3p], at most 5 passes -- 2.4)
         // + CIELAB x100 as 3 x int16 LE.
         const n = Math.min(d[3], Math.floor((d.length - 4) / 8));
+        const codeBits = (d[2] & 0x02) ? 3 : 2;
+        const maxPasses = codeBits === 3 ? 5 : 8;
         const codes = [], lab = [];
         const rd = (k) => { const u = d[k] | (d[k + 1] << 8); return (u > 32767 ? u - 65536 : u) / 100; };
         for (let i = 0; i < n; i++) {
           const o = 4 + i * 8;
           const cw = d[o] | (d[o + 1] << 8);
           const triple = [];
-          for (let p = 0; p < 8; p++) triple.push((cw >> (2 * p)) & 3);
+          for (let p = 0; p < maxPasses; p++) triple.push((cw >> (codeBits * p)) & ((1 << codeBits) - 1));
           codes.push(triple);
           lab.push([rd(o + 2), rd(o + 4), rd(o + 6)]);
         }
-        calByMode.set(d[1], { codes, lab, measured: (d[2] & 1) === 1 });
+        calByMode.set(d[1], { codes, lab, measured: (d[2] & 1) === 1, codeBits });
       }
     }
     for (const pkt of parsedConfig.packets) {
@@ -4222,8 +4225,11 @@ class OpenDisplayBLE {
         // uses far fewer. Fall back to the pass-count hint only when unmeasured.
         colours: cal ? cal.codes.length : (passes > 1 ? null : 4),
         // A multi-pass mode without a measured palette cannot be uploaded to:
-        // the per-unit colours would have to be guessed.
-        uploadable: passes === 1 || !!cal
+        // the per-unit colours would have to be guessed. Nor can one whose palette has
+        // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
+        uploadable: passes === 1 || (!!cal && cal.codeBits !== 3),
+        needs: passes === 1 || (!!cal && cal.codeBits !== 3) ? null
+          : (cal ? '6-colour multi-pass (not supported here yet)' : 'needs calibration')
       });
     }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
@@ -4246,6 +4252,9 @@ class OpenDisplayBLE {
         'Without the per-pass codes a frame cannot be encoded, and the colours ' +
         'are per-unit so there is no safe default to fall back to.'
       );
+    }
+    if (palette.codeBits === 3) {
+      throw new Error('This mode\'s palette has 3-bit panel codes (a 6-colour multi-pass mode); this page encodes 2-bit pass frames only.');
     }
     if (palette.lab && palette.lab.length !== palette.codes.length) {
       throw new Error(

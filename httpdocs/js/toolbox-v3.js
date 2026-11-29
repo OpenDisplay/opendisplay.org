@@ -175,12 +175,30 @@ function tbSec2Status() {
 }
 /**
  * Second line of defence before every write to a 3.x device: each drive sequence in the editor
- * model must run on the device's class (BG22: 128 B / 64 steps, no WINDOW/FILL).
+ * model must run on the device (its READ_IDENT limits, else its class table).
  */
+/**
+ * Before a write is serialised: a device without WINDOW/FILL (a BG22 on firmware 3.2.0) runs
+ * every mode of the current drive data but the windowed partials, so those are left out of the
+ * editor model and the others are written. Returns the modes left out.
+ */
+function tbDropUnsupportedDriveModes() {
+  if (!V3.isConfigDriven(tbTargetGeneration()) || !instances || !Array.isArray(instances.packets)) return [];
+  if (tbDriveLimits().window) return [];
+  const d = V3.dropModesNeedingWindow(instances.packets);
+  if (d.dropped.length) {
+    instances.packets = d.packets;
+    const names = d.dropped.map(m => 'mode ' + m.modeIndex + ' "' + m.name + '"').join(', ');
+    if (typeof addLog === 'function') addLog('Left out ' + names + ': the firmware on this device cannot draw a window. Update the firmware to use '
+      + (d.dropped.length > 1 ? 'them' : 'it') + '.', 'warning');
+  }
+  return d.dropped;
+}
 function tbCheckDriveFit() {
   if (!V3.isConfigDriven(tbTargetGeneration())) return { ok: true, message: '' };
   const cls = tbTargetClass();
-  const r = V3.checkDrivePacketsFit(V3.drivePacketsOf(instances && instances.packets), cls, tbDriveLimits());
+  const limits = tbDriveLimits();
+  const r = V3.checkDrivePacketsFit(V3.drivePacketsOf(instances && instances.packets), cls, limits);
   return { ok: r.ok, message: r.ok ? '' : 'Not written: the panel drive data does not run on this device ('
     + ((V3.TARGET_CLASS_LABEL && V3.TARGET_CLASS_LABEL[cls]) || cls) + '): ' + r.problems.join('; ') + '.' };
 }
@@ -259,6 +277,7 @@ async function tbReadBackAfterWrite() {
 }
 /** Write the editor model, read it back, and check the device kept exactly that. */
 async function tbWriteAndVerify({ expectDrive }) {
+  tbDropUnsupportedDriveModes();
   const bytes = new Uint8Array(collectPacketBytes());
   tbAssertConfigFits(bytes);
   await tbWriteRawConfig(bytes);

@@ -917,6 +917,7 @@ async function writeConfig() {
     addLog("Cannot write config: Not connected.", 'error');
     return false;
   }
+  if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
   const packetBytes = collectPacketBytes();
   if (!packetBytes) return false;
   // Size, drive fit and secrets: the same checks as writeConfigToDevice (M7: the secrets check was missing).
@@ -2670,6 +2671,7 @@ async function writeConfigToDevice() {
   if (!bleLib || !bleLib.isConnected) {
     throw new Error('Not connected to device');
   }
+  if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
   const packetBytes = collectPacketBytes();
   if (!packetBytes) {
     throw new Error('No packet built');

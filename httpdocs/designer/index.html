@@ -707,7 +707,7 @@
           + `${m.passes} pass${m.passes === 1 ? '' : 'es'}`;
         if (!m.uploadable) {
           opt.disabled = true;
-          opt.textContent += ' (needs calibration)';
+          opt.textContent += ' (' + (m.needs || 'needs calibration') + ')';
         }
         sel.appendChild(opt);
       }

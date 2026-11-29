@@ -233,13 +233,15 @@ test('deviceTargetClass: READ_IDENT fw_target first, chip family second, restric
 });
 
 test('checkDrivePacketsFit: the pre-write gate per class (128 steps, WINDOW/FILL, sleep 20 B; no byte cap)', () => {
-  // Every shipped per-class view fits its own class; 0x0002's default data does not fit BG22 (WINDOW).
+  // Every shipped per-class view fits its own class. Since Firmware_Unified #127 BG22 draws a
+  // window too, so 0x0002's default data fits BG22; a 3.2.0 BG22 (READ_IDENT: no WINDOW) refuses it.
   for (const [k, e] of Object.entries(generated.panels)) {
     for (const [cls, v] of Object.entries(e.targets || {})) {
       if (v.packets.length) assert.ok(V3.checkDrivePacketsFit(v.packets, cls).ok, k + ' ' + cls);
     }
   }
-  const d2 = V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'bg22');
+  assert.equal(V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'bg22').ok, true);
+  const d2 = V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'bg22', { window: false });
   assert.equal(d2.ok, false);
   assert.ok(d2.problems.some(p => /WINDOW\/FILL/.test(p)));
   assert.equal(V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'default').ok, true);
@@ -265,8 +267,9 @@ test('checkDrivePacketsFit: the pre-write gate per class (128 steps, WINDOW/FILL
   assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: head(4) + '00800000' }], 'default').ok, false);
   assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: head(2) + '0112' }], 'default').ok, false);
   assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: head(9) + '0112' }], 'default').ok, false);  // seq_len lies
-  // Unknown class name = the restrictive class.
-  assert.equal(V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'nonsense').ok, false);
+  // Unknown class name = the restrictive class (bg22): the same answer as bg22.
+  assert.equal(V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'nonsense').ok, V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'bg22').ok);
+  assert.equal(V3.checkDrivePacketsFit(generated.panels['0x0002'].packets, 'telink').ok, false, 'Telink: no WINDOW');
 });
 
 test('syncDrivePackets: switching panels removes the previous panel\'s packets', () => {
@@ -281,9 +284,11 @@ test('syncDrivePackets: switching panels removes the previous panel\'s packets',
   // A panel with no data on v3 leaves no stale drive packets behind.
   assert.equal(V3.syncDrivePackets(after29, null, 'v3').filter(p => V3.isDrivePid(p.pid)).length, 0);
   assert.equal(V3.syncDrivePackets(after29, V3.driveEntryFor(V3.buildDriveDb({ generated: classDoc }), 2, 'bg22'), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid)).length, 0);
-  // Default-class packets handed over for a BG22 (or an unknown class) are not added.
-  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid)).length, 0);
-  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3').filter(p => V3.isDrivePid(p.pid)).length, 0);
+  // Default-class packets handed over for a class without WINDOW are not added. BG22 draws a
+  // window since Firmware_Unified #127, so it (and an unknown class) takes them.
+  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'telink').filter(p => V3.isDrivePid(p.pid)).length, 0);
+  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid)).length, 6);
+  assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3').filter(p => V3.isDrivePid(p.pid)).length, 6);
   assert.equal(V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'default').filter(p => V3.isDrivePid(p.pid)).length, 6);
   const bg2 = V3.syncDrivePackets(after29, V3.driveEntryFor(db, 2, 'bg22'), 'v3', null, 'bg22').filter(p => V3.isDrivePid(p.pid));
   assert.deepEqual(bg2.map(p => p.raw), generated.panels['0x0002'].targets.bg22.packets.map(p => p.body_hex));
@@ -339,7 +344,7 @@ test('planMigration: blocked panel is reported, never written', () => {
   assert.equal(plan.add.length, 0);
   assert.equal(plan.targetClass, 'bg22');
   assert.match(plan.reason, /^Not available on this target \(EFR32BG22\)/);
-  assert.throws(() => V3.applyMigration(pk, Object.assign({}, plan, { add: db.get(2).packets })), /does not run on this target/);
+  assert.throws(() => V3.applyMigration(pk, Object.assign({}, plan, { targetClass: 'telink', add: db.get(2).packets })), /does not run on this target/);
   // Unknown class: restrictive, same answer.
   assert.equal(V3.planMigration({ packets: pk, gen: 'v3', db: cx }).blocked, true);
   // Default-class device: the same panel migrates.
@@ -352,24 +357,22 @@ test('planMigration: per-class packets; BG22 gets targets.bg22', () => {
   const pk = carried2x();
   pk[2].fields.panel_ic_type = '2';
   const raw = (pl) => pl.add.map(p => p.raw);
-  // BG22 + available panel: the bg22-class packets (no WINDOW), not the default ones.
+  // BG22 + available panel: the bg22-class packets. Since Firmware_Unified #127 (BG22 draws a
+  // window) they are the same bytes as the default ones.
   const bg = V3.planMigration({ packets: pk, gen: 'v3', db, targetClass: 'bg22' });
   assert.equal(bg.blocked, false);
   assert.deepEqual(raw(bg), generated.panels['0x0002'].targets.bg22.packets.map(p => p.body_hex));
-  assert.notDeepEqual(raw(bg), generated.panels['0x0002'].packets.map(p => p.body_hex));
+  assert.deepEqual(raw(bg), generated.panels['0x0002'].targets.default.packets.map(p => p.body_hex));
   assert.ok(V3.checkDrivePacketsFit(bg.add, 'bg22').ok);
   // Default-class device: the default packets.
   const df = V3.planMigration({ packets: pk, gen: 'v3', db, targetClass: 'default' });
   assert.deepEqual(raw(df), generated.panels['0x0002'].targets.default.packets.map(p => p.body_hex));
   // Unknown class: the restrictive (bg22) packets.
   assert.deepEqual(raw(V3.planMigration({ packets: pk, gen: 'v3', db, targetClass: null })), raw(bg));
-  // A BG22 config already holding default-class drive data needs migrating (the device refuses it).
-  const wrong = V3.applyMigration(pk, df);
-  assert.equal(V3.planMigration({ packets: wrong, gen: 'v3', db, targetClass: 'default' }).needed, false);
-  const fix = V3.planMigration({ packets: wrong, gen: 'v3', db, targetClass: 'bg22' });
-  assert.equal(fix.needed, true);
-  assert.match(fix.reason, /do not run on this target/);
-  assert.deepEqual(raw(fix), raw(bg));
+  // A config holding default-class drive data stays as it is on both classes now.
+  const stored = V3.applyMigration(pk, df);
+  assert.equal(V3.planMigration({ packets: stored, gen: 'v3', db, targetClass: 'default' }).needed, false);
+  assert.equal(V3.planMigration({ packets: stored, gen: 'v3', db, targetClass: 'bg22' }).needed, false);
   // The formerly BG22-blocked ep154 (0x000E) now migrates on BG22 with its bg22-class packets.
   pk[2].fields.panel_ic_type = '14';
   const e14 = V3.planMigration({ packets: pk, gen: 'v3', db, targetClass: 'bg22' });
@@ -687,4 +690,29 @@ test('M5: the ESP32 3.x "keep settings" flow needs a 3.x display connected now',
   assert.equal(f({ keepSettings: false }), 'usb-install');
   assert.equal(f({ flows: { 'usb-install': flows['usb-install'] } }), 'usb-install');
   assert.equal(f({ flows: { 'usb-update': { hosted: false, webManifest: 'u.json' }, 'usb-install': flows['usb-install'] } }), 'usb-install');
+});
+
+test('0xAE seq_len bit 15 (structs 2.8), native modes and the v1 tail (structs 2.9)', () => {
+  const head = (len, slot0 = 0xff, slot1 = 0xff) => '00' + '01' + '66617374000000000000000000'.slice(0, 24) + '01' + '01' + '000000'
+    + V3.bytesToHex([slot0, slot1]) + 'ff'.repeat(6) + '00'.repeat(8) + V3.bytesToHex([len & 0xff, len >> 8]);
+  const seq = '0112' + '0000';
+  // Plain mode with a v1 tail: AREA + EXPERIMENTAL, held_k_code at [5], rect_align 16 at [6].
+  assert.equal(V3.parseModeBody(V3.hexToBytes(head(9) + seq)), null, 'seq_len past the body');
+  const m = V3.parseModeBody(V3.hexToBytes(head(4) + seq + '01' + '03' + '00ff00ff10'));
+  assert.deepEqual([m.seqLen, m.compressed, m.native, m.experimental, m.area, m.fast, m.rectAlign], [4, false, false, true, true, false, 16]);
+  assert.equal(V3.parseModeBody(V3.hexToBytes(head(4) + seq)).rectAlign, 8, 'no tail: align 8');
+  // Compressed: bit 15 set, the stored length in bits 14..0; the tail follows the stored bytes.
+  const c = V3.parseModeBody(V3.hexToBytes(head(0x8000 | 3) + 'abcdef' + '0104'));
+  assert.deepEqual([c.seqLen, c.compressed, c.fast], [3, true, true]);
+  assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: head(0x8000 | 3) + 'abcdef' }], 'bg22').ok, true, 'checked by the device after inflating');
+  assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: head(0x8000 | 9) + 'abcdef' }], 'bg22').ok, false, 'stored length overruns');
+  assert.match(V3.decodeDrivePacket('174', head(0x8000 | 3) + 'abcdef').text, /compressed/);
+  // Native (built-in controller) mode: seq_len 0, lut_slot[0] the waveform, [1] drawn first.
+  const n = head(0, 2, 0) + '0104';
+  assert.equal(V3.checkDrivePacketsFit([{ pid: '174', raw: n }], 'default').ok, true);
+  const d = V3.decodeDrivePacket('174', n);
+  assert.deepEqual([d.native, d.waveform, d.clearWaveform, d.fast], [true, 'GC16', 'INIT', true]);
+  assert.equal(V3.decodeDrivePacket('174', head(0, 0xfe)).waveform, 'load state');
+  assert.equal(V3.isNativeModePacket({ pid: '174', raw: n }), true);
+  assert.equal(V3.isNativeModePacket({ pid: '174', raw: head(4) + seq }), false);
 });

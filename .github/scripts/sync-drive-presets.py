@@ -52,11 +52,13 @@ def slim(doc: dict) -> dict:
     out["panels"] = panels
     # schema_minor 3: one 0xB3 display_controller packet per IT8951 / parallel panel id
     # (ESP32 only). The website writes it for those ids instead of 0xAE-0xB1.
+    # schema_minor 6: then the board's native 0xAE modes (seq_len 0, lut_slot[0] the
+    # controller's waveform); never 0xAF/0xB0/0xB1.
     natives = {}
     for key, entry in sorted((doc.get("native_controllers") or {}).items()):
         for p in entry.get("packets", []):
-            if p.get("id") != 0xB3 or not isinstance(p.get("body_hex"), str):
-                raise SystemExit(f"native_controllers {key}: packet is not a 0xB3 with body_hex")
+            if p.get("id") not in (0xB3, 0xAE) or not isinstance(p.get("body_hex"), str):
+                raise SystemExit(f"native_controllers {key}: packet is not a 0xB3 or 0xAE with body_hex")
         natives[key] = {k: entry[k] for k in ("panel_ic_type", "name", "board", "controller_class", "packets", "display_pins") if k in entry}
     if natives:
         out["native_controllers"] = natives
