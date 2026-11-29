@@ -1093,6 +1093,16 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="devicePowerOff();" title="Cut power via D-FF latch (ESP32 boards with power latch only)">Power latch off</button>
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="deviceRebootBootloader();">Bootloader</button>
                         </div>
+                        <div id="sleepCycleWrap" hidden>
+                            <h3 class="bt-sub">Sleep cycle</h3>
+                            <div class="bt-presets" id="sleepCycleControls">
+                                <label for="sleepFirstMin">First wake in (min) <input type="number" id="sleepFirstMin" min="1" max="10080" step="1" value="" placeholder="cycle" style="width: 80px;" /></label>
+                                <label for="sleepFirstAt">or at <input type="time" id="sleepFirstAt" style="width: 110px;" /></label>
+                                <label for="sleepCycleMin">then every (min) <input type="number" id="sleepCycleMin" min="1" max="10080" step="1" value="60" style="width: 80px;" /></label>
+                                <label for="sleepCycleSave"><input type="checkbox" id="sleepCycleSave" /> Save as default</label>
+                                <button data-device-cmd type="button" class="bt-btn bt-btn--outline" onclick="deviceSleepCycle();">Sleep with cycle</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </details>
@@ -1150,6 +1160,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         };
         let originalImageData = null;
         let firmwareVersionPreview = '';
+        let sleepCycleSent = false;          // an extended 0x0053 is awaiting its ACK
+        let deviceChipTarget = 'unknown';    // from the config's 0x01 ic_type (sleep cycle: ESP32 only)
         let drawColor = '#000000';
         let textColor = '#000000';
         let qrColor = '#000000';
@@ -1367,6 +1379,9 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 lastDeviceParsedConfigForMsd = null;
                 deviceCapacityEstimator = null;
                 deviceHasNfcConfig = false;
+                deviceChipTarget = 'unknown';
+                sleepCycleSent = false;
+                updateSleepCycleUI();
                 setLedUI(false);
                 setBuzzerUI(false);
                 setPartialDemoUI(false);
@@ -2406,6 +2421,46 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 }
                 addLog('Clear config error: ' + error.message, 'error');
             }
+        }
+        // CMD_DEEP_SLEEP extended form (OpenDisplayV3.encodeDeepSleepCycle): first wake, then a
+        // cycle, optionally saved. Offered for ESP32 on firmware 3.x only: BG22 refuses it (EM4 has no
+        // timer wake) and Nordic refuses 0x0053.
+        function updateSleepCycleUI() {
+            const wrap = document.getElementById('sleepCycleWrap');
+            if (!wrap) return;
+            const v3 = OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview));
+            wrap.hidden = !(bleLib && bleLib.isConnected && v3 && deviceChipTarget === 'esp32');
+        }
+        function deviceSleepCycle() {
+            if (!bleLib || !bleLib.isConnected) {
+                addLog('Not connected', 'error');
+                return;
+            }
+            const cycleMin = parseInt(document.getElementById('sleepCycleMin').value, 10);
+            const firstMinRaw = document.getElementById('sleepFirstMin').value;
+            const firstAt = document.getElementById('sleepFirstAt').value;
+            const persist = document.getElementById('sleepCycleSave').checked;
+            let first = 0;
+            if (firstAt) {
+                const [hh, mm] = firstAt.split(':').map(Number);
+                const now = new Date();
+                const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+                if (at <= now) at.setDate(at.getDate() + 1);
+                first = Math.round((at - now) / 1000);
+            } else if (firstMinRaw !== '') {
+                first = parseInt(firstMinRaw, 10) * 60;
+            }
+            const enc = OpenDisplayV3.encodeDeepSleepCycle({ first, cycle: Number.isFinite(cycleMin) ? cycleMin * 60 : NaN, persist });
+            if (enc.error) {
+                addLog(enc.error, 'error');
+                return;
+            }
+            const firstText = first ? Math.round(first / 60) + ' min' : 'one cycle';
+            if (!confirm('Sleep now, first wake in ' + firstText + ', then every ' + cycleMin + ' min' +
+                         (persist ? ' (saved as the default)' : '') + '?')) return;
+            sleepCycleSent = true;
+            addLog('Sleep cycle (0x0053 extended): ' + enc.hex, 'info');
+            bleLib.sendHexCommand(enc.hex).catch(function(e) { sleepCycleSent = false; addLog('Sleep cycle error: ' + e.message, 'error'); });
         }
         function deviceDeepSleep() {
             if (!bleLib || !bleLib.isConnected) return;
@@ -4076,12 +4131,23 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF45") {
                     addLog("Clear config failed (device NACK)", 'error');
                 } else if (continuousHex.length >= 4 && cmdHex === "0053") {
-                    addLog("Deep sleep ACK (device will go offline)", 'info');
+                    const r = OpenDisplayV3.parseDeepSleepResponse(continuousHex);
+                    if (r && r.kind === 'cycle') {
+                        const what = r.status === 1 ? 'saved as the default' : r.status === 2 ? 'already the default' : 'held until reset or config write';
+                        addLog("Sleep cycle accepted: every " + Math.round(r.cycle / 60) + " min (" + r.cycle + " s), " + what + ". Device is going to sleep.", 'success');
+                    } else if (sleepCycleSent) {
+                        addLog("Device acknowledged deep sleep but ignored the cycle (firmware without it). It sleeps once only.", 'warning');
+                    } else {
+                        addLog("Deep sleep ACK (device will go offline)", 'info');
+                    }
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && cmdHex === "0052") {
                     addLog("Power latch off ACK (device will go offline)", 'info');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF53") {
                     const err = continuousHex.length >= 6 ? continuousHex.substring(4, 6) : "??";
-                    addLog("Deep sleep rejected (0x" + err + ")", 'error');
+                    const r = OpenDisplayV3.parseDeepSleepResponse(continuousHex);
+                    addLog("Deep sleep rejected (0x" + err + ": " + (r ? r.reason : 'unknown error') + "); the device is still awake", 'error');
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF52") {
                     addLog("Power-off unsupported on this device (use Deep sleep / 0x0053)", 'warning');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF73") {
@@ -4310,6 +4376,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             deviceHasNfcConfig = (parsedConfig && Array.isArray(parsedConfig.packets))
                 ? parsedConfig.packets.some(function(p) { return p.id === 0x2A; })
                 : false;
+            const sysPkt = parsedConfig && Array.isArray(parsedConfig.packets)
+                ? parsedConfig.packets.find(function(p) { return p.id === 0x01 && p.data && p.data.length >= 2; }) : null;
+            deviceChipTarget = sysPkt ? OpenDisplayV3.targetFromIcType(sysPkt.data[0] | (sysPkt.data[1] << 8)) : 'unknown';
+            updateSleepCycleUI();
             setConnectedUI(!!(bleLib && bleLib.isConnected));
             setTimeout(function() { readAdvertisingData(true); }, 150);
             try {
@@ -4443,6 +4513,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     : `${major}.${minor}`;
                 addLog(`Firmware Version: ${firmwareVersionPreview}${sha ? ' SHA: ' + sha.substring(0, 8) + '...' : ''}`, 'success');
                 updatePreviewLine();
+                updateSleepCycleUI();
             });
         }
         function doAll() {

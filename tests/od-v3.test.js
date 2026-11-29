@@ -736,3 +736,38 @@ test('0xAE seq_len bit 15 (structs 2.8), native modes and the v1 tail (structs 2
   assert.equal(V3.isNativeModePacket({ pid: '174', raw: n }), true);
   assert.equal(V3.isNativeModePacket({ pid: '174', raw: head(4) + seq }), false);
 });
+
+test('CMD_DEEP_SLEEP extended form (protocol 2.7): request bytes, limits, ACK and NACK parsing', () => {
+  // First wake in 30 min, then hourly, not saved.
+  assert.deepEqual(V3.encodeDeepSleepCycle({ first: 1800, cycle: 3600 }), { hex: '0053' + '0708' + '01' + '00' + '100e0000' + '08070000' });
+  // First 0 = one cycle; saved.
+  assert.equal(V3.encodeDeepSleepCycle({ cycle: 3600, persist: true }).hex, '0053000001' + '01' + '100e0000' + '00000000');
+  // A first wake past 65535 s: first16 saturates, first32 carries it.
+  assert.equal(V3.encodeDeepSleepCycle({ first: 86400, cycle: 3600 }).hex, '0053ffff0100100e0000' + '80510100');
+  assert.match(V3.encodeDeepSleepCycle({ cycle: 59 }).error, /1 minute to 7 days/);
+  assert.match(V3.encodeDeepSleepCycle({ cycle: 604801 }).error, /1 minute to 7 days/);
+  assert.equal(V3.encodeDeepSleepCycle({ cycle: 604800 }).error, undefined);
+  assert.match(V3.encodeDeepSleepCycle({ cycle: 65580, persist: true }).error, /65535/);
+  assert.equal(V3.encodeDeepSleepCycle({ cycle: 65535, persist: true }).error, undefined);
+  assert.match(V3.encodeDeepSleepCycle({ first: 30, cycle: 3600 }).error, /first wake/);
+  assert.match(V3.encodeDeepSleepCycle({ cycle: NaN }).error, /cycle/);
+
+  assert.deepEqual(V3.parseDeepSleepResponse('0053' + '01' + '100e0000'), { kind: 'cycle', status: 1, cycle: 3600 });
+  assert.deepEqual(V3.parseDeepSleepResponse('0053020f000000'), { kind: 'cycle', status: 2, cycle: 15 });
+  assert.deepEqual(V3.parseDeepSleepResponse('0053'), { kind: 'plain' });
+  assert.deepEqual(V3.parseDeepSleepResponse('FF5303'), { kind: 'nack', code: 3, reason: 'bad sleep or cycle value' });
+  assert.equal(V3.parseDeepSleepResponse('ff5304').reason, 'saving the cycle failed');
+  assert.equal(V3.parseDeepSleepResponse('FF5300').reason, 'not supported on this device');
+  assert.equal(V3.parseDeepSleepResponse('FF5399').reason, 'unknown error');
+  assert.equal(V3.parseDeepSleepResponse('0045'), null);
+});
+
+test('display page: the sleep cycle is ESP32 on 3.x only, and uses the shared encoder', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'firmware', 'display', 'index.html'), 'utf8');
+  assert.match(html, /id="sleepCycleWrap" hidden/);
+  assert.match(html, /deviceChipTarget === 'esp32'/);
+  assert.match(html, /OpenDisplayV3\.encodeDeepSleepCycle\(/);
+  assert.match(html, /OpenDisplayV3\.parseDeepSleepResponse\(/);
+  // Declared before any function that runs at load can read them.
+  assert.ok(html.indexOf("let deviceChipTarget = 'unknown'") < html.indexOf('function setConnectedUI'));
+});

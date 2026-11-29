@@ -317,9 +317,9 @@
       <div class="esp-deep-sleep-option" id="espDeepSleepGroup" style="display: none;">
         <label for="espDeepSleepSlider">Deep sleep between updates</label>
         <div class="esp-deep-sleep-row">
-          <input type="range" id="espDeepSleepSlider" min="0" max="43200" step="60" value="0" />
+          <input type="range" id="espDeepSleepSlider" min="0" max="65520" step="60" value="0" />
           <button type="button" class="esp-deep-sleep-value" id="espDeepSleepValue" title="Click to enter minutes">Off</button>
-          <input type="number" id="espDeepSleepMinutesInput" class="esp-deep-sleep-minutes" min="0" max="720" step="1" value="0" style="display: none;" aria-label="Deep sleep in minutes" />
+          <input type="number" id="espDeepSleepMinutesInput" class="esp-deep-sleep-minutes" min="0" max="1092" step="1" value="0" style="display: none;" aria-label="Deep sleep in minutes" />
         </div>
       </div>
       <div class="button-feedback-option" id="buttonFeedbackOptionGroup" style="display: none;">
@@ -2870,7 +2870,8 @@ function tbSyncSliderFill(el) {
   const min = +el.min || 0, max = +el.max || 100;
   el.style.setProperty('--fill', ((+el.value - min) / Math.max(max - min, 1) * 100) + '%');
 }
-const ESP_DEEP_SLEEP_MAX_SECONDS = 12 * 60 * 60;
+// deep_sleep_time_seconds is a uint16: 65535 s; the slider moves in whole minutes (65520 s).
+const ESP_DEEP_SLEEP_MAX_SECONDS = 65520;
 const ESP_DEEP_SLEEP_MAX_MINUTES = ESP_DEEP_SLEEP_MAX_SECONDS / 60;
 
 function isEsp32DriverBoard(board) {

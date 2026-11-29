@@ -176,6 +176,55 @@
       default: return 'unknown';
     }
   }
+  // ---- CMD_DEEP_SLEEP 0x0053, extended form (protocol 2.7, Firmware_Unified PR #135) ----
+  // Request [00 53][first:2 BE][ver=01][flags][cycle:4 LE][first32:4 LE], flags bit 0 = PERSIST.
+  // ACK [00 53][status][cycle:4 LE]: 0 = held in RTC, 1 = saved, 2 = already the saved value.
+  // Firmware without the tail answers a plain 00 53 and only sleeps `first` once. ESP32 only:
+  // BG22 NACKs it (EM4 has no timer wake), Nordic NACKs 0x0053.
+  const SLEEP_MIN_S = 60, SLEEP_MAX_S = 604800, SLEEP_PERSIST_MAX_S = 65535;
+  const DEEP_SLEEP_NACK = Object.freeze({
+    0x00: 'not supported on this device', 0x01: 'deep sleep is off in the config', 0x02: 'the device is not on battery',
+    0x03: 'bad sleep or cycle value', 0x04: 'saving the cycle failed'
+  });
+  function le32hex(v) {
+    let h = '';
+    for (let i = 0; i < 4; i++) h += ((v >>> (8 * i)) & 0xFF).toString(16).padStart(2, '0');
+    return h;
+  }
+  /**
+   * @param {{first?:number, cycle:number, persist?:boolean}} o  seconds; first 0 = one cycle
+   * @returns {{hex:string}|{error:string}}
+   */
+  function encodeDeepSleepCycle({ first = 0, cycle, persist = false } = {}) {
+    if (!Number.isInteger(cycle) || cycle < SLEEP_MIN_S || cycle > SLEEP_MAX_S) {
+      return { error: 'The cycle must be 1 minute to 7 days.' };
+    }
+    if (persist && cycle > SLEEP_PERSIST_MAX_S) return { error: 'A saved cycle can be at most 1092 minutes (65535 s).' };
+    if (!Number.isInteger(first) || (first !== 0 && (first < SLEEP_MIN_S || first > SLEEP_MAX_S))) {
+      return { error: 'The first wake must be 1 minute to 7 days away.' };
+    }
+    const first16 = Math.min(first, 0xFFFF);
+    return { hex: '0053' + first16.toString(16).padStart(4, '0') + '01' + (persist ? '01' : '00') + le32hex(cycle) + le32hex(first) };
+  }
+  /**
+   * A response to 0x0053 (hex, any case).
+   * @returns {{kind:'cycle', status:number, cycle:number}|{kind:'plain'}|{kind:'nack', code:number, reason:string}|null}
+   */
+  function parseDeepSleepResponse(hex) {
+    const h = String(hex || '').toUpperCase();
+    if (h.startsWith('FF53')) {
+      const code = h.length >= 6 ? parseInt(h.substr(4, 2), 16) : NaN;
+      return { kind: 'nack', code, reason: DEEP_SLEEP_NACK[code] || 'unknown error' };
+    }
+    if (!h.startsWith('0053')) return null;
+    if (h.length >= 14) {
+      const c = h.substr(6, 8);
+      return { kind: 'cycle', status: parseInt(h.substr(4, 2), 16),
+        cycle: parseInt(c.substr(6, 2) + c.substr(4, 2) + c.substr(2, 2) + c.substr(0, 2), 16) };
+    }
+    return { kind: 'plain' };
+  }
+
   /** installConfig.type of a board preset -> target family. */
   function targetFromInstallType(type) {
     switch (String(type || '')) {
@@ -1476,6 +1525,7 @@
   return {
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
+    encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
     firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
