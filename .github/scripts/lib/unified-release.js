@@ -44,9 +44,10 @@ const LEGACY_NAME_PATTERNS = [/_full\.(bin|json)$/, /^NRF52840\./, /^nrf54l15-/,
 function bareVersion(v) { return String(v == null ? '' : v).trim().replace(/^v/i, ''); }
 
 /**
- * Toolbox install keys for one manifest board. The toolbox key is what board presets carry:
- * the ESP32 manifest stem (bin/<stem>_full.json, which is what `legacy_names` lists) or the
- * install type for the others. Unknown targets map to nothing and stay on 2.x.
+ * Legacy toolbox install keys for one manifest board, for board presets that predate
+ * `install.board` (Firmware_Unified PR #130): the ESP32 manifest stem (bin/<stem>_full.json,
+ * which is what `legacy_names` lists) or the install type for the others. Every board is also
+ * indexed under its release board tag (`board`), the key current presets carry.
  */
 function toolboxKeysForBoard(b) {
   const names = Array.isArray(b.legacy_names) ? b.legacy_names : [];
@@ -154,7 +155,7 @@ function planSync(manifest, release = {}, syncedAt = new Date().toISOString()) {
   const warnings = [];
   const index = { schema: 'opendisplay-toolbox-v3/1', repository: REPOSITORY, version: v, tag: manifest.tag || v, generation: 'v3', boards: {} };
   for (const b of manifest.boards) {
-    const keys = toolboxKeysForBoard(b);
+    const keys = [...new Set([b.board, ...toolboxKeysForBoard(b)].filter(k => typeof k === 'string' && k))];
     if (!keys.length) { warnings.push(`no toolbox board for ${b.target}/${b.board}; skipped`); continue; }
     const flows = {};
     for (const name of KNOWN_FLOWS) {

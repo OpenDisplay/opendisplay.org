@@ -59,6 +59,12 @@ test('plan: flows per board, only USB flows hosted, nothing under 2.x names', ()
   assert.equal(idx.generation, 'v3');
   assert.equal(idx.version, '3.0.0');
   const s3 = idx.boards['esp32-s3-N16R8'];
+  // Every board is also under its release board tag (install.board in the presets).
+  for (const tag of ['s3-n16r8', 'esp32-n4', 'c3-n4', 'xiao_nrf52840', 'xiao_nrf54l15', 'bg22']) {
+    assert.ok(idx.boards[tag], tag);
+    assert.equal(idx.boards[tag].board, tag);
+  }
+  assert.equal(idx.boards['s3-n16r8'], s3, 'one entry, two keys');
   assert.equal(s3.flows['usb-install'].webManifest, 'opendisplay-s3-n16r8-install-manifest.json');
   assert.equal(s3.flows['usb-install'].erasesConfig, true);
   assert.equal(s3.flows['usb-update'].webManifest, 'opendisplay-s3-n16r8-manifest.json');

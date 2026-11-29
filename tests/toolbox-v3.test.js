@@ -300,7 +300,7 @@ test('a display on firmware 2.x (or an unread version) is not written: update to
 
 test('install screen: firmware 3 only; a board without a firmware 3 web install gets no installer', async () => {
   const H = require('./helpers/toolbox-compose.js');
-  const fns = ['tbV3BoardKey', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source', 'tbFirmwareSource'];
+  const fns = ['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source', 'tbFirmwareSource'];
   const flows = (extra) => Object.assign({ 'usb-install': { hosted: true, webManifest: 'esp-install.json', files: ['app.hex'], types: ['merged-hex'], erasesConfig: true } }, extra);
   const index = { version: '3.3.0', boards: {
     'ee04': { flows: flows() }, nrf54l15: { flows: flows() }, nrf52840: { flows: flows() } } };
@@ -325,6 +325,12 @@ test('install screen: firmware 3 only; a board without a firmware 3 web install 
   // A board missing from the firmware 3 release: nothing either.
   const none = await ctx.__f.tbFirmwareOptions(board({ type: 'esp32', manifest: 'bin/other_full.json' }));
   assert.equal(none.versions.length, 0);
+  // Firmware_Unified PR #130 presets: install.board is the release board tag, no manifest.
+  index.boards['s3-n16r8'] = { flows: flows() };
+  const tagged = await ctx.__f.tbFirmwareOptions(board({ type: 'esp32', board: 's3-n16r8' }));
+  assert.equal(tagged.versions.length, 1);
+  assert.equal(ctx.__f.tbFirmwareSource(tagged, null).generation, 'v3');
+  assert.equal((await ctx.__f.tbFirmwareOptions(board({ type: 'esp32', board: 'c6-n4' }))).versions.length, 0, 'no such board in the release');
   const html = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
   for (const gone of ['fwproxy.php', 'api.github.com/repos/OpenDisplay/', "'firmware/NRF52840.zip'", "'firmware/nrf54l15.hex'"]) {
     assert.ok(!html.includes(gone), 'the Toolbox no longer installs 2.x: ' + gone);

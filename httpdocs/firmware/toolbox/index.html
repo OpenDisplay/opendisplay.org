@@ -5044,19 +5044,25 @@ function tbV3Index() {
   if (!tbV3IndexPromise) tbV3IndexPromise = tbFetchJson(TB_V3_INDEX_FILE, { cache: 'no-cache' });
   return tbV3IndexPromise;
 }
-// The key v3/index.json uses for a board preset: the ESP32 manifest stem, else the install type.
-function tbV3BoardKey(cfg) {
+// The keys v3/index.json may use for a board preset, in order: its release board tag
+// (install.board, e.g. s3-n16r8, xiao_nrf52840, bg22), then for an older presets file the ESP32
+// manifest stem or the install type.
+function tbV3BoardKeys(cfg) {
+  const keys = [];
+  if (cfg.board) keys.push(String(cfg.board));
   if (cfg.type === 'esp32') {
     const m = /([^/]+)_full\.json$/.exec(cfg.manifest || '');
-    return m ? m[1] : null;
-  }
-  return cfg.type;
+    if (m) keys.push(m[1]);
+  } else if (cfg.type) keys.push(cfg.type);
+  return keys;
 }
 async function tbV3Firmware(cfg) {
   const idx = await tbV3Index();
-  const key = tbV3BoardKey(cfg);
-  const b = idx && idx.boards && key ? idx.boards[key] : null;
-  return b ? { version: idx.version, entry: b } : null;
+  if (!idx || !idx.boards) return null;
+  for (const key of tbV3BoardKeys(cfg)) {
+    if (idx.boards[key]) return { version: idx.version, entry: idx.boards[key] };
+  }
+  return null;
 }
 // What can be installed on this board: { cfg, versions: [{ tag, generation: 'v3', v3 }], latest }.
 // Empty when this page has no firmware 3 install for the board.
