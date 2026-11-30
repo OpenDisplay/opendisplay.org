@@ -5246,15 +5246,25 @@ function renderFirmwareCard(board, latest) {
   const text = document.getElementById('tbHomeFwText');
   const btn = document.getElementById('tbHomeUpdateBtn');
   const current = tbFirmwareVersion;
-  const newer = !!(latest && current && tbCompareVersions(latest, current) > 0);
-  if (newer) {
+  // A 2.x display: firmware 3 is the update, unless its board has no firmware 3 (nRF52811 stays on
+  // Firmware_NRF). ESP32 and nRF52840 lose their settings on the way (tbUpdateLosesConfig).
+  const target = typeof tbConfigTarget === 'function' ? tbConfigTarget() : 'unknown';
+  const on2x = OpenDisplayV3.firmwareGeneration(current) === 'v2' && target !== 'nrf52811';
+  const newer = !!(latest && current && tbCompareVersions(latest, current) > 0) || (on2x && !!board);
+  const erases = target === 'esp32' || target === 'nrf52840';
+  if (on2x && latest) {
+    text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
+      + (erases ? 'Installing it erases the settings; the update saves them first and writes them back.' : 'Updating keeps the settings.');
+  } else if (on2x) {
+    text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
+  } else if (newer) {
     text.textContent = 'Version ' + current + '. Version ' + latest + ' is available; updating keeps the settings.';
   } else if (latest && current) {
     text.textContent = 'Version ' + current + ', the latest.';
   } else {
     text.textContent = (current ? 'Version ' + current + '. ' : '') + 'Updating keeps the settings.';
   }
-  btn.textContent = newer ? 'Update to ' + latest : 'Update the firmware';
+  btn.textContent = newer && latest ? 'Update to ' + latest : 'Update the firmware';
   btn.classList.toggle('bt-btn--primary', newer);
   btn.classList.toggle('bt-btn--outline', !newer);
   document.getElementById('toolboxHome').classList.toggle('has-update', newer);

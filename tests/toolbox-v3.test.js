@@ -352,3 +352,24 @@ test('encryption switch: off by default; WiFi forces it on and gives the user\'s
   slider.checked = true; ctx.f(true); ctx.f(false);
   assert.equal(slider.checked, true, 'a user who chose a key keeps it');
 });
+
+test('firmware card: a 2.x display is told firmware 3 is available, and whether its settings survive', () => {
+  const H = require('./helpers/toolbox-compose.js');
+  const run = ({ current, latest, target }) => {
+    const els = {};
+    const el = id => (els[id] = els[id] || { textContent: '', classList: { toggle() {} } });
+    const ctx = { OpenDisplayV3: V3, tbFirmwareVersion: current, tbConfigTarget: () => target, configKeyHex: () => '',
+      document: { getElementById: el } };
+    vm.runInNewContext(H.cut('tbCompareVersions') + H.cut('renderFirmwareCard') + ';renderFirmwareCard({ id: "b" }, latest);', Object.assign(ctx, { latest }));
+    return { text: els.tbHomeFwText.textContent, meta: els.tbHomeMeta.textContent, btn: els.tbHomeUpdateBtn.textContent };
+  };
+  const esp = run({ current: '2.7.0', latest: '3.2.0', target: 'esp32' });
+  assert.match(esp.text, /Firmware 3\.2\.0 is available\. Installing it erases the settings/);
+  assert.equal(esp.meta, 'Update available'); assert.equal(esp.btn, 'Update to 3.2.0');
+  const nrf = run({ current: '2.7.0', latest: null, target: 'nrf52840' });
+  assert.match(nrf.text, /not installed from this page/); assert.equal(nrf.meta, 'Update available');
+  const m3 = run({ current: '2.1.0', latest: null, target: 'nrf52811' });
+  assert.equal(m3.meta, '', 'nRF52811 has no firmware 3');
+  const cur = run({ current: '3.2.0', latest: '3.2.0', target: 'esp32' });
+  assert.match(cur.text, /the latest/); assert.equal(cur.meta, '');
+});
