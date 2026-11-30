@@ -492,6 +492,8 @@
         if (n && T.ALL[n.kind]) { e.message = txt(n.kind); e.tbFriendly = true; }
         throw e;
       }
+      // The bytes actually sent (checkWrite may zero or strip 0x27 fields): what a read-back is compared with.
+      bleLib.lastWrittenConfig = blob;
       lastStored = blob;
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
       const st = link && link.mode === 'sec2' ? (link.session.status || {}) : null;

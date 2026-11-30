@@ -76,9 +76,11 @@
     const st = sel.status;
     ble.log('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
     if (st.locked) { ble.log(txt('locked') + ' ' + OPEN_IN_TOOLBOX, 'error'); return 'failed'; }
-    if (!st.claimed || st.claimMode) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
+    if (!st.claimed) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
+    // A claimed display in claim mode still needs its key for anything but a new claim (Toolbox).
     const k = urlKey();
     if (k) ks.addCandidate(name, k, 'link');
+    if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
     const ask = o.ask || (again => defaultAsk(ble, again));
     let again = false;
     for (let tries = 0; tries < 4; tries++) {

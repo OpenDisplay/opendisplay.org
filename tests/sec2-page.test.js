@@ -91,6 +91,13 @@ test('H4: 2.x devices keep the v1 path; unclaimed 3.x devices need no session', 
   assert.ok(open.logs.some(([, m]) => m === Page.OPEN_IN_TOOLBOX));
 });
 
+test('a claimed 3.x device in claim mode still gets a sealed session with the stored key', async () => {
+  const r = setup({ kDev: KEY, claimMode: 'gesture' }, { keys: [KEY] });
+  assert.equal(await r.secure(), 'sec2');
+  assert.equal(r.asked.length, 0);
+  assert.equal(r.v1Login(), false);
+});
+
 test('H4: the designer, BLE Tester and battery page load sec2-page.js and its dependencies after ble-common.js', () => {
   const need = ['od-sec2.js', 'od-sec2-policy.js', 'od-keystore.js', 'od-sec2-session.js', 'ble-sec2.js', 'od-texts.js', 'sec2-page.js'];
   for (const p of ['designer/index.html', 'firmware/display/index.html', 'firmware/battery/index.html']) {

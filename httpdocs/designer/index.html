@@ -666,6 +666,18 @@
     let designerSimplePresetsCache = null;
     let displayConfig = { width: 800, height: 480, colorScheme: 0, panelIcType: null };
     let designerFirmwareVersion = null;
+    let designerFirmwarePending = null;   // the read started on connect; a send waits for it
+    function readDesignerFirmwareVersion() {
+      const p = new Promise(resolve => {
+        const t = setTimeout(() => resolve(null), 3000);
+        try {
+          bleLib.readFirmwareVersion((v, err) => { clearTimeout(t); resolve(v && !err ? v : null); })
+            .catch(() => { clearTimeout(t); resolve(null); });
+        } catch (e) { clearTimeout(t); resolve(null); }
+      }).then(v => { if (designerFirmwarePending === p) designerFirmwareVersion = v; return v; });
+      designerFirmwarePending = p;
+      return p;
+    }
     // Firmware 3.x: 4-colour codes from the device's 0xB1 code_map; 2.x: null (unchanged path).
     function deviceCodeMap4() {
       if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(designerFirmwareVersion))) return null;
@@ -4176,9 +4188,8 @@
           // 0x20 frame layout (firmware 3.2): the encoder packs 3.x frames in this order.
           displayConfig.frameLayout = displayCfg.frameLayout || null;
           // The 2.x / 3.x gate for the 4-colour code mapping (see deviceCodeMap4).
-          try {
-            bleLib.readFirmwareVersion((v, err) => { designerFirmwareVersion = v && !err ? v : null; });
-          } catch (e) { designerFirmwareVersion = null; }
+          designerFirmwareVersion = null;
+          readDesignerFirmwareVersion();
 
           document.getElementById('displayWidth').value = displayCfg.pixelWidth;
           document.getElementById('displayHeight').value = displayCfg.pixelHeight;
@@ -4204,11 +4215,13 @@
       });
     }
 
-    function sendCanvasToDisplay() {
+    async function sendCanvasToDisplay() {
       if (!bleLib || !bleLib.isConnected) {
         addBLELog("Cannot send to display: Not connected.", 'error');
         return;
       }
+      // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
+      if (!designerFirmwareVersion && designerFirmwarePending) await designerFirmwarePending;
       
       if (!canvas || canvas.width === 0 || canvas.height === 0) {
         addBLELog("Cannot send: Canvas not ready.", 'error');

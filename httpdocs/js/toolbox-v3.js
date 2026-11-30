@@ -315,7 +315,10 @@ async function tbWriteAndVerify({ expectDrive }) {
   tbDropUnsupportedDriveModes();
   const bytes = new Uint8Array(collectPacketBytes());
   tbAssertConfigFits(bytes);
+  bleLib.lastWrittenConfig = null;
   await tbWriteRawConfig(bytes);
+  // The security layer may adjust the 0x27 packet before it is sent; compare with what was sent.
+  const written = bleLib.lastWrittenConfig || bytes;
   const back = await tbReadBackAfterWrite();
   if (!back) {
     // The write was acknowledged, so the device holds the new config; it just could not be read yet.
@@ -323,7 +326,7 @@ async function tbWriteAndVerify({ expectDrive }) {
     err.tbUnverified = true;
     throw err;
   }
-  const same = V3.compareConfigs(bytes, back, tbLegacySize);
+  const same = V3.compareConfigs(written, back, tbLegacySize);
   if (!same.equal) throw new Error('The device did not keep the configuration as written (' + same.reason + ').');
   if (expectDrive) {
     const v = V3.verifyDriveReadback(back, tbLegacySize);

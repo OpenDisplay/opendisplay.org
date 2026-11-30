@@ -250,6 +250,7 @@ class OpenDisplayBLE {
 
     // READ_IDENT (0x0046, firmware 3.x, pre-auth): see readIdent().
     this.identState = { active: false, resolve: null, timer: null };
+    this._identPending = null;
     
     this.msdReadState = {
       active: false,
@@ -931,9 +932,16 @@ class OpenDisplayBLE {
           this.log(
             `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
             + `reconnecting to force re-discovery...`, 'warning');
-          try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
-          await new Promise(r => setTimeout(r, 600));
-          this.gattServer = await this.device.gatt.connect();
+          // Our own disconnect: handleDisconnect must not reset state or schedule a reconnect
+          // that would race this one.
+          this._gattRetrying = true;
+          try {
+            try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
+            await new Promise(r => setTimeout(r, 600));
+            this.gattServer = await this.device.gatt.connect();
+          } finally {
+            this._gattRetrying = false;
+          }
         }
       }
       this.log(`Service ${bluetoothUuidShortLabel(this.serviceUUID)} found`, 'success');
@@ -1056,6 +1064,7 @@ class OpenDisplayBLE {
    * Handle disconnection event
    */
   handleDisconnect() {
+    if (this._gattRetrying) return;   // the stale-GATT retry in _doConnectToGATT disconnected on purpose
     this.log('Device disconnected', 'warning');
     // SEC2: a disconnect right after refusals is the device closing the link on us.
     if (this.sec2Link && this.sec2Link.session.feSeen > 0 && !this.sec2Link.session.hasSession) {
@@ -3505,13 +3514,20 @@ class OpenDisplayBLE {
    */
   readIdent(timeoutMs = 1500) {
     if (!this.isConnected) return Promise.resolve(null);
-    return new Promise(resolve => {
+    // One reply slot: a second caller while a read is in flight shares it instead of
+    // overwriting the first caller's resolver (which would then only time out).
+    if (this._identPending) return this._identPending;
+    const p = new Promise(resolve => {
       const st = this.identState;
       st.active = true;
       st.resolve = resolve;
       st.timer = setTimeout(() => { st.active = false; st.resolve = null; resolve(null); }, timeoutMs);
       this.sendHexCommand('0046').catch(() => { clearTimeout(st.timer); st.active = false; st.resolve = null; resolve(null); });
     });
+    this._identPending = p;
+    const clear = () => { if (this._identPending === p) this._identPending = null; };
+    p.then(clear, clear);
+    return p;
   }
 
   /**
