@@ -479,6 +479,10 @@ async function tbMigrateIfNeeded(opts = {}) {
     editorMarkClean();
     renderEditor();
     addLog('Migration written and verified by read-back.', 'success');
+    if (typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey()) {
+      tbFlash('Drive data added and verified. The display restarts now; then send it an image to check the panel.', 'info');
+      return 'done';
+    }
     tbFlash(displayOnly ? 'Display settings updated and verified. Restart the display, then send it an image to check the panel.'
       : 'Drive data added and verified. Restart the display, then send it an image to check the panel.', 'info');
     return 'done';
@@ -559,7 +563,8 @@ async function tbRestoreConfig(backup) {
     parseRawBytes(back);
     editorMarkClean();
     renderEditor();
-    tbFlash('Settings restored and verified. Restart the display to apply them.', 'info');
+    tbFlash(typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey() ? 'Settings restored and verified. The display restarts now.'
+      : 'Settings restored and verified. Restart the display to apply them.', 'info');
     return 'done';
   } catch (err) {
     if (err && err.tbUnverified) { tbFlash(err.message, 'info'); return 'unverified'; }

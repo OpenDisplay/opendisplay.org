@@ -193,6 +193,37 @@ test('an open device: "Use without a key" is the primary button unless the page 
   assert.deepEqual(seen, ['no_key', 'claim']);
 });
 
+test('no key wanted: a new display (FRESH claim mode) leaves setup mode with EXIT; gesture and key cases do not', async () => {
+  const fresh = () => {
+    const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+    dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x29);
+    return dev;
+  };
+  const off = world({ dev: fresh() });
+  off.ctx.tbWantsKey = () => false;
+  await off.connect();
+  assert.equal(await off.TbSec2.leaveSetupModeWithoutKey(), true);
+  assert.equal(off.dev.exited, true);
+  assert.equal(off.dev.claimed, false);
+
+  const on = world({ dev: fresh(), answers: [() => ({ button: 'no' })] });
+  on.ctx.tbWantsKey = () => true;
+  await on.connect();
+  assert.equal(await on.TbSec2.leaveSetupModeWithoutKey(), false, 'a key is wanted: stay in setup mode for the claim');
+  assert.notEqual(on.dev.exited, true);
+
+  const gesture = world({ dev: new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'gesture' }) });
+  gesture.ctx.tbWantsKey = () => false;
+  await gesture.connect();
+  assert.equal(await gesture.TbSec2.leaveSetupModeWithoutKey(), false, 'the user asked for this claim mode');
+  assert.notEqual(gesture.dev.exited, true);
+
+  const open = world({ dev: new RefDevice({ uid: S.hexToBytes('0102030405060708') }), answers: [() => ({ button: 'no_key' })] });
+  open.ctx.tbWantsKey = () => false;
+  await open.connect();
+  assert.equal(await open.TbSec2.leaveSetupModeWithoutKey(), false, 'not in claim mode: nothing to leave');
+});
+
 const notices = w => w.ctx.document.body.children.filter(c => c.className === 'tb-notice');
 
 test('a migrated 2.x key rotates AUTOMATICALLY: no prompt, then one notice with a key backup', async () => {

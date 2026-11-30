@@ -3886,7 +3886,8 @@ async function startSimpleAutoInstall() {
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
-    await reboot();
+    // A new display set up without a key leaves setup mode (EXIT restarts it); else a plain restart.
+    if (!(await tbLeaveSetupModeWithoutKey())) await reboot();
     await bleLib.delay(3500);
     updateProgressBar(100);
     toolboxDeviceConfigured = true;
@@ -3921,6 +3922,10 @@ async function startSimpleAutoInstall() {
   }
 }
 /** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
+/** toolbox-sec2.js leaveSetupModeWithoutKey, when loaded: true when the display was told to leave setup mode. */
+async function tbLeaveSetupModeWithoutKey() {
+  return typeof TbSec2 !== 'undefined' && TbSec2.leaveSetupModeWithoutKey ? TbSec2.leaveSetupModeWithoutKey() : false;
+}
 function tbDeviceSec2() {
   return !!(bleLib && bleLib.sec2Link && bleLib.sec2Link.mode === 'sec2');
 }

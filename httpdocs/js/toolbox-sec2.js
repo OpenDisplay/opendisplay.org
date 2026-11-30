@@ -397,6 +397,29 @@
     if (plan.entry === 'verify' || plan.entry === 'claim') await claim();
   }
 
+  /**
+   * No key wanted, and the display is new (FRESH claim mode, unclaimed): end setup mode with
+   * SEC_CLAIM EXIT once its config is written. Claim mode refuses every upload, and the reboot
+   * that applies a config write keeps it (SECURITY_V2 § 7.3), so without this the display
+   * refuses images for up to 10 minutes. EXIT reboots it into normal mode, unclaimed and open
+   * (§ 13.2 "Cancel setup"); claiming later takes the power-cycle gesture. A gesture claim mode
+   * (the user asked for it) is left alone. Resolves true when EXIT was sent.
+   */
+  async function leaveSetupModeWithoutKey() {
+    if (!link || link.mode !== 'sec2' || wantsKey()) return false;
+    let st = null;
+    try { st = await link.own(ss => ss.readStatus()); } catch (e) { return false; }
+    if (!st || st.claimed || !st.claimMode || !st.claimModeFresh) return false;
+    try {
+      await link.own(ss => ss.exitClaimMode());
+      addLog('Setup mode ended without a key; the display restarts in normal mode.', 'info');
+      return true;
+    } catch (e) {
+      addLog('Could not end setup mode: ' + e.message + '. It ends by itself within 10 minutes.', 'warning');
+      return false;
+    }
+  }
+
   async function claim() {
     try {
       const res = await link.own(ss => ss.claim({
@@ -612,5 +635,5 @@
   try { addSecurityButton(); addClaimModeOption(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
   root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, runWizard, claim,
-    securityMenu, showKey, setClaimModeScan, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+    securityMenu, showKey, setClaimModeScan, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);
