@@ -1,8 +1,8 @@
 {
   "schema": "opendisplay-toolbox-v3/1",
   "repository": "OpenDisplay/Firmware_Unified",
-  "version": "3.2.0",
-  "tag": "3.2.0",
+  "version": "3.3.0",
+  "tag": "3.3.0",
   "generation": "v3",
   "boards": {
     "bg22": {
