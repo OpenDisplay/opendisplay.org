@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /*
  * Sync a Firmware_Unified (3.x) release into httpdocs/firmware/toolbox/v3/.
- * 2.x (OpenDisplay/Firmware) keeps its own sync-firmware-release.sh and paths; this never
- * writes outside v3/.
+ * This never writes outside v3/ (the 2.x files in bin/ and firmware/ are frozen).
  *
  *   node .github/scripts/sync-firmware-unified-release.js                 # latest published release (network)
  *   node .github/scripts/sync-firmware-unified-release.js --tag v3.0.0    # a given tag (network)

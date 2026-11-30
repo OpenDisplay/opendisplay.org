@@ -1,8 +1,8 @@
 name: Sync Firmware 3.x Release
 
 # 3.x firmware comes from OpenDisplay/Firmware_Unified and lands in
-# httpdocs/firmware/toolbox/v3/ only. The 2.x sync (sync-firmware.yml,
-# OpenDisplay/Firmware -> bin/ and firmware/) is unchanged and keeps running.
+# httpdocs/firmware/toolbox/v3/ only. 2.x firmware is no longer synced; the 2.x
+# files left in bin/ and firmware/ are frozen.
 
 on:
   schedule:
@@ -65,7 +65,7 @@ jobs:
             New release detected in [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified).
 
             - Tag: **${{ steps.sync.outputs.tag }}**
-            - Updated: `httpdocs/firmware/toolbox/v3/` only (2.x files untouched)
+            - Updated: `httpdocs/firmware/toolbox/v3/` only
 
             Merge this PR, then publish a GitHub Release on opendisplay.org to deploy to production.
 

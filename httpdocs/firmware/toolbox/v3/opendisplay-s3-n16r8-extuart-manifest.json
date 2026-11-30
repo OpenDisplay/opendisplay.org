@@ -1,0 +1,30 @@
+{
+  "name": "OpenDisplay Firmware",
+  "version": "3.2.0",
+  "home_assistant_domain": "open_display",
+  "new_install_prompt_erase": false,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "opendisplay-s3-n16r8-extuart-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "opendisplay-s3-n16r8-extuart-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "opendisplay-s3-n16r8-extuart-ota-data.bin",
+          "offset": 57344
+        },
+        {
+          "path": "opendisplay-s3-n16r8-extuart-app.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

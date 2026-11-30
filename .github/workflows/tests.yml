@@ -1,0 +1,32 @@
+name: Tests
+
+# Unit tests (node:test, no dependencies) and the simple-config validator.
+# The drift checks against py-opendisplay and Firmware_Unified skip here; the
+# preset sync workflow runs them with Firmware_Unified checked out.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Unit tests
+        run: node --test tests/*.test.js
+
+      - name: Validate simple-config presets
+        run: python3 .github/scripts/validate-simple-config-presets.py --repo-root "$GITHUB_WORKSPACE"

@@ -27,6 +27,7 @@
    "name": "SSD1619_420_BWR",
    "aliases": [],
    "notes": [
+    "0xB0 for full: i1Pro stock colours of ODE7D010 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x21 08 00 -> 00 00 (SSD RAM polarity: 0x21 RAM options set to normal for the wire's 1 = white / 1 = colour planes; the source value inverted the image). Checked on glass"
    ],
    "source": "2.x C driver, compiled and captured",
@@ -71,9 +72,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff0000000000000000a2000112000104012c0100023c050218800321000002110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f00000124000302110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f000001260003032100000222f70120000102110303440031024e00054500002b01034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000010941013cfd0100102700000000030071110e13d008"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    },
@@ -125,6 +131,7 @@
    "aliases": [],
    "notes": [
     "T3: 2.x held reset 50 ms per phase; od_epd_begin_pass holds 10 ms",
+    "0xB0 for full: i1Pro stock colours of OD5BCEB3 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x50 30 07 -> 31 07 (UC8179 data polarity: CDI DDX[0] set so DTM1 bit 1 = white, the wire's convention; the source value inverted the BW plane). Checked on glass"
    ],
    "source": "2.x C driver, compiled and captured",
@@ -169,9 +176,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff00000000000000006d0002000f035031070561032001e0010400010a900000031f000001df0001910a900000031f000001df00011000030a900000031f000001df000a900000031f000001df0001910a900000031f000001df000113000301920a900000031f000001df00011200056400000100010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0000000300001d09f20281ff01001027000000000300de1244178c0d"
     }
    ],
-   "drive_bytes": 184,
+   "drive_bytes": 216,
    "fits_target": {
     "nrf52811": true
    },
@@ -225,7 +237,8 @@
    "aliases": [],
    "notes": [
     "T2: bare data 00 after a busy wait is sent with cmd 0x04, before that wait",
-    "T3: 2.x held reset 50 ms per phase; od_epd_begin_pass holds 10 ms"
+    "T3: 2.x held reset 50 ms per phase; od_epd_begin_pass holds 10 ms",
+    "0xB0 for full: i1Pro stock colours of OD0F71E4 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok"
    ],
    "source": "2.x C driver, compiled and captured",
    "width": 168,
@@ -269,9 +282,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff00000000000000003700024d5502f30a0231000406e5353c025057030003090461a801800204000001011000030113000301040001011200056400000100010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0000000300002e096702f3fe0100102700000000030088103c14bd0b"
     }
    ],
-   "drive_bytes": 130,
+   "drive_bytes": 162,
    "fits_target": {
     "nrf52811": true
    }
@@ -282,6 +300,7 @@
    "aliases": [],
    "notes": [
     "T1: plane 1 inversion moved into 0x21 RED RAM option (XOR 0x80); datasheet-derived, needs a glass check",
+    "0xB0 for full: i1Pro stock colours of OD0DB292 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x21 88 00 -> 00 00 (SSD RAM polarity: 0x21 RAM options set to normal for the wire's 1 = white / 1 = colour planes; the source value inverted the image). Checked on glass",
     "deliberately differs from its source: 0x11 01 -> 03 (SSD gate scan reversed (0x11 Y increment, 0x45 window and 0x4F start from row 0): the source drew the wire image mirrored and rotated 180 degrees, a vertical flip). Checked on glass",
     "deliberately differs from its source: 0x45 80 01 00 00 -> 00 00 7f 01 (SSD gate scan reversed (0x11 Y increment, 0x45 window and 0x4F start from row 0): the source drew the wire image mirrored and rotated 180 degrees, a vertical flip). Checked on glass",
@@ -329,9 +348,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff0000000000000000a200011200010401800100023c050218800321000002110303440115024e01054500007f01034f000002110303440115024e01054500007f01034f00000124000302110303440115024e01054500007f01034f000002110303440115024e01054500007f01034f000002110303440115024e01054500007f01034f000001260003032100000222f70120000102110303440115024e01054500007f01034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000dd0722011eff0100102700000000030002121f187810"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    },
@@ -402,6 +426,7 @@
    "name": "SSD1619_016_BWR",
    "aliases": [],
    "notes": [
+    "0xB0 for full: i1Pro stock colours of OD0295D8 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=caution (consistent but weak: white about L* 50, contrast 12)",
     "deliberately differs from its source: 0x21 08 00 -> 00 00 (SSD RAM polarity: 0x21 RAM options set to normal for the wire's 1 = white / 1 = colour planes; the source value inverted the image). Checked on glass"
    ],
    "source": "2.x C driver, compiled and captured",
@@ -446,9 +471,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff0000000000000000a200011200010401c80000023c050218800321000002110303440018024e0005450000c700034f000002110303440018024e0005450000c700034f00000124000302110303440018024e0005450000c700034f000002110303440018024e0005450000c700034f000002110303440018024e0005450000c700034f000001260003032100000222f70120000102110303440018024e0005450000c700034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000a90d500170fb010010270000000003000812c80fb503"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    },
@@ -501,6 +531,7 @@
    "notes": [
     "T2: bare data 00 after a busy wait is sent with cmd 0x04, before that wait",
     "T3: 2.x held reset 50 ms per phase; od_epd_begin_pass holds 10 ms",
+    "0xB0 for full: i1Pro stock colours of OD5AAAD9 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x00 03 09 -> 0f 09 (UC8151 scan direction: PSR UD and SHL set (0F): the 2.7in panel is mounted rotated; the source value drew the image upside down). Checked on glass"
    ],
    "source": "2.x C driver, compiled and captured",
@@ -545,9 +576,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff00000000000000003700024d5502f30a0231000406e5353c02505703000f090461c8012c0204000001011000030113000301040001011200056400000100010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0000000300003d083c01a7fe010010270000000003001b10ad13b70b"
     }
    ],
-   "drive_bytes": 130,
+   "drive_bytes": 162,
    "fits_target": {
     "nrf52811": true
    },
@@ -704,7 +740,8 @@
    "aliases": [],
    "notes": [
     "T1: plane 0 inversion moved into 0x21 BW RAM option (XOR 0x08); datasheet-derived, needs a glass check",
-    "T1: plane 1 inversion moved into 0x21 RED RAM option (XOR 0x80); datasheet-derived, needs a glass check"
+    "T1: plane 1 inversion moved into 0x21 RED RAM option (XOR 0x80); datasheet-derived, needs a glass check",
+    "0xB0 for full: i1Pro stock colours of OD182A7A (i1pro_fleet_20261117.json), a type default; measured bit 0; bare, use=ok"
    ],
    "source": "2.x C driver, compiled and captured",
    "width": 144,
@@ -748,9 +785,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff0000000000000000a200011200010401c80000023c050218800321000002110303440112024e0105450000c700034f000002110303440112024e0105450000c700034f00000124000302110303440112024e0105450000c700034f000002110303440112024e0105450000c700034f000002110303440112024e0105450000c700034f000001260003032100000222f70120000102110303440112024e0105450000c700034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000d1098800d6fd010010270000000003006a115f12aa08"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    }
@@ -760,7 +802,8 @@
    "name": "SSD1619_022_LITE_BWR",
    "aliases": [],
    "notes": [
-    "T1: plane 0 inversion moved into 0x21 BW RAM option (XOR 0x08); datasheet-derived, needs a glass check"
+    "T1: plane 0 inversion moved into 0x21 BW RAM option (XOR 0x08); datasheet-derived, needs a glass check",
+    "0xB0 for full: i1Pro stock colours of OD545743 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=caution (consistent but weak: white about L* 50, contrast 14)"
    ],
    "source": "2.x C driver, compiled and captured",
    "width": 128,
@@ -804,9 +847,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff0000000000000000a200011200010401fa0000023c050218800321000002110303440110024e0105450000f900034f000002110303440110024e0105450000f900034f00000124000302110303440110024e0105450000f900034f000002110303440110024e0105450000f900034f000002110303440110024e0105450000f900034f000001260003032100000222f70120000102110303440110024e0105450000f900034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0000000300006a0c1e0110fb01001027000000000300631470117205"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    }
@@ -817,6 +865,7 @@
    "aliases": [],
    "notes": [
     "same drive as 0xE002 (SSD1619_420_BWR) with colour scheme 2; the same 2.x panel_ic_type 1001: pick by the panel's colour",
+    "0xB0 for full: i1Pro stock colours of OD390B21 (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x21 08 00 -> 00 00 (SSD RAM polarity: 0x21 RAM options set to normal for the wire's 1 = white / 1 = colour planes; the source value inverted the image). Checked on glass"
    ],
    "source": "2.x C driver, compiled and captured",
@@ -859,9 +908,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000201000000ffffffffffffffff0000000000000000a2000112000104012c0100023c050218800321000002110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f00000124000302110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f000002110303440031024e00054500002b01034f000001260003032100000222f70120000102110303440031024e00054500002b01034f000000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000020941004cfe01001027000000000300ab1e62056d1d"
     }
    ],
-   "drive_bytes": 233,
+   "drive_bytes": 265,
    "fits_target": {
     "nrf52811": true
    },
@@ -917,6 +971,7 @@
     "extracted, not cross-checked: op list transcribed, not compiled",
     "T1: plane 0 inversion moved into 0x21 BW RAM option (XOR 0x08); datasheet-derived, needs a glass check",
     "T5: the hardware reset before the sleep commands is left out (the panel is awake after a refresh)",
+    "0xB0 for full: i1Pro stock colours of OD18F3CD (i1pro_fleet_20261117.json), a type default; measured bit 0; plastic front, use=ok",
     "deliberately differs from its source: 0x11 01 -> 03 (SSD gate scan reversed (0x11 Y increment, 0x45 window and 0x4F start from row 0): the source drew the wire image mirrored and rotated 180 degrees, a vertical flip). Checked on glass",
     "deliberately differs from its source: 0x45 28 01 00 00 -> 00 00 27 01 (SSD gate scan reversed (0x11 Y increment, 0x45 window and 0x4F start from row 0): the source drew the wire image mirrored and rotated 180 degrees, a vertical flip). Checked on glass",
     "deliberately differs from its source: 0x4F 27 01 -> 00 00 (SSD gate scan reversed (0x11 Y increment, 0x45 window and 0x4F start from row 0): the source drew the wire image mirrored and rotated 180 degrees, a vertical flip). Checked on glass"
@@ -961,9 +1016,14 @@
      "id": 174,
      "number": 0,
      "body_hex": "000066756c6c00000000000000000101000000ffffffffffffffff000000000000000043000112000100050a00040128010002110305450000270103440114023c0502188003210000024e01034f000001240003024e01034f0000012600030222f7012000010000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000000030000d6096801e7fe0100102700000000030030124915ba0c"
     }
    ],
-   "drive_bytes": 134,
+   "drive_bytes": 166,
    "fits_target": {
     "nrf52811": true
    },

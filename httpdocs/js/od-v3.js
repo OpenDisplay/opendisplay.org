@@ -828,9 +828,10 @@
       // (ESP32 only, PROTOCOL_CHANGES_3.0 row 6) instead of 0xAE-0xB1.
       for (const [k, e] of Object.entries(generated.native_controllers || {})) {
         const t = num(e && e.panel_ic_type != null ? e.panel_ic_type : k);
-        // schema_minor 6: the 0xB3, then the board's native 0xAE modes (seq_len 0).
+        // schema_minor 6: the 0xB3, then the board's native 0xAE modes (seq_len 0), then the
+        // measured 0xB0 palettes of those modes (Firmware_Unified f894870; 4-bit codes, structs 2.10).
         const packets = normalizePacketList(((e && e.packets) || []).map(p => ({ pid: p.id != null ? p.id : p.pid, raw: p.body_hex != null ? p.body_hex : p.raw })))
-          .filter(p => p.pid === PID.DISPLAY_CONTROLLER || p.pid === PID.DISPLAY_MODE);
+          .filter(p => p.pid === PID.DISPLAY_CONTROLLER || p.pid === PID.DISPLAY_MODE || p.pid === PID.DISPLAY_CALIBRATION);
         if (t == null || !packets.some(p => p.pid === PID.DISPLAY_CONTROLLER)) continue;
         db.natives.set(t, { panelIcType: t, name: e.name || '', board: e.board || '',
           controllerClass: e.controller_class || '', displayPins: e.display_pins || {}, packets });
@@ -1225,6 +1226,16 @@
     const m = parseModeBody(hexToBytes(p.raw));
     return !!(m && m.native);
   }
+  /** The mode indexes of the native 0xAE modes in `packets`. */
+  function nativeModeIndexes(packets) {
+    return new Set((packets || []).filter(isNativeModePacket).map(p => hexToBytes(p.raw)[1]));
+  }
+  /** A 0xB0 palette of one of those native modes ([inst][mode_index]...): it belongs to the controller. */
+  function isNativeCalibrationPacket(p, nativeModes) {
+    if (!p || p.raw == null || normalizePid(p.pid) !== PID.DISPLAY_CALIBRATION) return false;
+    const b = hexToBytes(p.raw);
+    return b.length >= 2 && nativeModes.has(b[1]);
+  }
   /**
    * Drop the 0xAE modes whose sequence needs WINDOW/FILL, for a device that reports it has
    * neither (READ_IDENT escapes; a BG22 on firmware 3.2.0). The firmware bounds modes by the
@@ -1256,9 +1267,12 @@
       return plan;
     }
     const has = (packets || []).some(p => p && p.raw != null && normalizePid(p.pid) === PID.DISPLAY_CONTROLLER);
-    // A built-in controller's own 0xAE modes (seq_len 0, schema_minor 6) belong to it; every
-    // other drive packet (a sequence mode, 0xAF, 0xB0, 0xB1) does not.
-    const stale = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid) && !isNativeModePacket(p)));
+    // A built-in controller's own 0xAE modes (seq_len 0, schema_minor 6) and their measured 0xB0
+    // palettes belong to it; every other drive packet (a sequence mode, 0xAF, other 0xB0, 0xB1)
+    // does not.
+    const natModes = nativeModeIndexes(packets);
+    const stale = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid)
+      && !isNativeModePacket(p) && !isNativeCalibrationPacket(p, natModes)));
     if (has && builtinDriver !== false && !deviceSaysNeedsMigration) {
       if (stale.length) { plan.needed = true; plan.remove = stale; plan.reason = 'remove packets a native-controller panel does not use'; }
       else plan.reason = 'already has its display controller packet';
@@ -1267,7 +1281,7 @@
     plan.needed = true;
     plan.reason = 'add the ' + native.controllerClass + ' display controller packet (0xB3)';
     plan.remove = stale.concat((packets || []).filter(p => p && p.raw != null
-      && (normalizePid(p.pid) === PID.DISPLAY_CONTROLLER || isNativeModePacket(p))));
+      && (normalizePid(p.pid) === PID.DISPLAY_CONTROLLER || isNativeModePacket(p) || isNativeCalibrationPacket(p, natModes))));
     plan.add = native.packets.map(p => Object.assign({}, p, { summary: decodeDrivePacket(p.pid, p.raw) }));
     return plan;
   }

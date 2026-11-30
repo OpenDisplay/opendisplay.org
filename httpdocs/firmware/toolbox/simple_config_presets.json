@@ -4,10 +4,10 @@
  "schema_minor": 0,
  "generator": "presets/tools/gen_simple_config.py",
  "sources": {
-  "drive_presets_json_sha256": "549c2640f42749747560fbec27f91a459cf50db4d85773649ec913edb0273d5b",
+  "drive_presets_json_sha256": "563e3987fa138e2b1f81ec25ed6f05fdea8fe2781d3e45ac3c3cdb4f0c117c1a",
   "drive_presets_nrf52811_json_sha256": "f66ffa3638617cfb461013063557512eea951568acb73eb1e0a21ae9933ce49b",
-  "panels_yaml_sha256": "f94f6f27319f64b41380fdbd60754f6fd2cf4e72b044017fbea6809c5e475b31",
-  "structs_h_sha256": "dc99b42ddf884a1f21b69e05e6b78c3d878b19e835fa770f3ef3462a98d17d6d"
+  "panels_yaml_sha256": "22d94c6d8497f60d511fddb6a459ba8a68001e8e24d4d9ae847d3c856f5bde62",
+  "structs_h_sha256": "069288a863b41242199c37301f00480ccff218900f4f67c35b0f47dad33e3c4d"
  },
  "targets": {
   "esp32": {
@@ -74,9 +74,9 @@
    "defaults": {},
    "install": {
     "type": "nrf52840",
-    "downloadFile": "https://opendisplay.org/firmware/toolbox/firmware/NRF52840.uf2",
+    "board": "xiao_nrf52840",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -202,9 +202,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -230,7 +230,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 6,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0
     },
     "led": [
@@ -329,9 +329,9 @@
    "defaults": {},
    "install": {
     "type": "nrf52840",
-    "downloadFile": "https://opendisplay.org/firmware/toolbox/firmware/NRF52840.uf2",
+    "board": "xiao_nrf52840",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -455,9 +455,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -483,7 +483,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 6,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0
     },
     "led": [
@@ -584,9 +584,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -612,7 +612,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 21,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0,
      "capacity_estimator": 5
     },
@@ -752,9 +752,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -780,7 +780,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 21,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0,
      "capacity_estimator": 5
     },
@@ -920,9 +920,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8-extuart_full.json",
+    "board": "s3-n16r8-extuart",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -931,7 +931,14 @@
      "device_flags": 0,
      "pwr_pin": 255,
      "pwr_pin_2": 0,
-     "pwr_pin_3": 0
+     "pwr_pin_3": 0,
+     "sleep_hold_pins": [
+      39,
+      38,
+      11,
+      21
+     ],
+     "sleep_hold_high": 0
     },
     "manufacturer_data": {
      "manufacturer_id": 1,
@@ -950,7 +957,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 40,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "capacity_estimator": 5
     },
     "led": [
@@ -1037,7 +1044,7 @@
    "packets": [
     {
      "id": 1,
-     "body_hex": "02000100ff0000000000000000000000000000000000"
+     "body_hex": "02000100ff27260b1500000000000000000000000000"
     },
     {
      "id": 2,
@@ -1074,8 +1081,8 @@
    ],
    "largest_config": {
     "display": "seeed-ed103-1872x1404-4gray",
-    "bytes": 1237,
-    "with_options": 1595
+    "bytes": 1877,
+    "with_options": 2235
    }
   },
   {
@@ -1095,9 +1102,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1125,9 +1132,35 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 6,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0
-    }
+    },
+    "sensor_data": [
+     {
+      "sensor_type": 4,
+      "instance_number": 0,
+      "bus_id": 0,
+      "i2c_addr_7bit": 68,
+      "msd_data_start_byte": 7
+     }
+    ],
+    "data_bus": [
+     {
+      "instance_number": 0,
+      "bus_type": 1,
+      "pin_1": 41,
+      "pin_2": 42,
+      "pin_3": 0,
+      "pin_4": 0,
+      "pin_5": 0,
+      "pin_6": 0,
+      "pin_7": 0,
+      "bus_speed_hz": 400000,
+      "bus_flags": 0,
+      "pullups": 3,
+      "pulldowns": 0
+     }
+    ]
    },
    "packets": [
     {
@@ -1137,6 +1170,14 @@
     {
      "id": 2,
      "body_hex": "01000801000000000000000000000000000000000000"
+    },
+    {
+     "id": 35,
+     "body_hex": "000400004407000000000000000000000000000000000000000000000000"
+    },
+    {
+     "id": 36,
+     "body_hex": "0001292a0000000000801a06000003000000000000000000000000000000"
     }
    ],
    "displays_3x": [
@@ -1145,8 +1186,8 @@
    ],
    "largest_config": {
     "display": "seeed-ed103-1872x1404-4gray",
-    "bytes": 1049,
-    "with_options": 1407
+    "bytes": 1753,
+    "with_options": 2111
    }
   },
   {
@@ -1163,9 +1204,9 @@
    "defaults": {},
    "install": {
     "type": "nrf52840",
-    "downloadFile": "https://opendisplay.org/firmware/toolbox/firmware/NRF52840.uf2",
+    "board": "xiao_nrf52840",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1264,9 +1305,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N8R8_full.json",
+    "board": "s3-n8r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1365,9 +1406,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-c3-N4_full.json",
+    "board": "c3-n4",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1393,7 +1434,7 @@
     "power_defaults": {
      "battery_sense_pin": 255,
      "battery_sense_enable_pin": 255,
-     "voltage_scaling_factor": 1000
+     "voltage_scaling_factor": 0
     }
    },
    "packets": [
@@ -1451,9 +1492,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-c3-N4_full.json",
+    "board": "c3-n4",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1479,7 +1520,7 @@
     "power_defaults": {
      "battery_sense_pin": 255,
      "battery_sense_enable_pin": 255,
-     "voltage_scaling_factor": 1000
+     "voltage_scaling_factor": 0
     }
    },
    "packets": [
@@ -1537,9 +1578,9 @@
    "defaults": {},
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-c6-N4_full.json",
+    "board": "c6-n4",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -1895,7 +1936,8 @@
    "defaults": {},
    "install": {
     "firmwareLetter": "S",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware_Silabs",
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified",
+    "board": "bg22",
     "type": "silabs_bg22"
    },
    "fields": {
@@ -2090,7 +2132,8 @@
    "defaults": {},
    "install": {
     "firmwareLetter": "S",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware_Silabs",
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified",
+    "board": "bg22",
     "type": "silabs_bg22"
    },
    "fields": {
@@ -2265,9 +2308,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -2389,9 +2432,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-c3-N16_full.json",
+    "board": "c3-n16",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -2481,9 +2524,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N32R8_full.json",
+    "board": "s3-n32r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -2699,9 +2742,9 @@
    },
    "install": {
     "type": "nrf52840",
-    "downloadFile": "https://opendisplay.org/firmware/toolbox/firmware/NRF52840.uf2",
+    "board": "xiao_nrf52840",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -2829,9 +2872,9 @@
    },
    "install": {
     "type": "nrf52840",
-    "downloadFile": "https://opendisplay.org/firmware/toolbox/firmware/NRF52840.uf2",
+    "board": "xiao_nrf52840",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -2958,9 +3001,9 @@
    },
    "install": {
     "type": "nrf54lm20",
-    "downloadFile": "firmware/nrf54lm20a.hex",
+    "board": "xiao_nrf54lm20a",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware_NRF54"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3145,9 +3188,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N32R8-extuart_full.json",
+    "board": "s3-n32r8-extuart",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3176,7 +3219,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 21,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0,
      "capacity_estimator": 5
     },
@@ -3290,9 +3333,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-N4_full.json",
+    "board": "esp32-n4",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3380,9 +3423,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-wrover-e-N4R8_full.json",
+    "board": "esp32-wrover-e-n4r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3451,9 +3494,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-wrover-e-N4R8_full.json",
+    "board": "esp32-wrover-e-n4r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3519,9 +3562,9 @@
    "defaults": {},
    "install": {
     "type": "nrf54l15",
-    "downloadFile": "firmware/nrf54l15.hex",
+    "board": "xiao_nrf54l15",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware_NRF54"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3623,9 +3666,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3652,7 +3695,7 @@
     "power_defaults": {
      "battery_sense_pin": 1,
      "battery_sense_enable_pin": 6,
-     "voltage_scaling_factor": 177,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0
     },
     "led": [
@@ -3732,9 +3775,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3820,9 +3863,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3851,7 +3894,7 @@
     "power_defaults": {
      "battery_sense_pin": 3,
      "battery_sense_enable_pin": 255,
-     "voltage_scaling_factor": 161,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0,
      "capacity_estimator": 1
     },
@@ -3946,9 +3989,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-s3-N16R8_full.json",
+    "board": "s3-n16r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -3980,7 +4023,7 @@
      "battery_sense_enable_pin": 43,
      "battery_sense_flags": 0,
      "capacity_estimator": 1,
-     "voltage_scaling_factor": 161,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0
     },
     "sensor_data": [
@@ -4102,9 +4145,9 @@
    },
    "install": {
     "type": "esp32",
-    "manifest": "https://opendisplay.org/firmware/toolbox/bin/esp32-wrover-e-N4R8_full.json",
+    "board": "esp32-wrover-e-n4r8",
     "firmwareLetter": "O",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware"
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified"
    },
    "fields": {
     "system_config": {
@@ -4133,7 +4176,7 @@
     "power_defaults": {
      "battery_sense_pin": 35,
      "battery_sense_enable_pin": 255,
-     "voltage_scaling_factor": 174,
+     "voltage_scaling_factor": 2000,
      "deep_sleep_current_ua": 0,
      "capacity_estimator": 1
     },
@@ -4376,7 +4419,8 @@
    },
    "install": {
     "firmwareLetter": "S",
-    "githubRepo": "https://github.com/OpenDisplay/Firmware_Silabs",
+    "githubRepo": "https://github.com/OpenDisplay/Firmware_Unified",
+    "board": "bg22",
     "type": "silabs_bg22"
    },
    "fields": {
@@ -6824,6 +6868,46 @@
        "id": 174,
        "number": 12,
        "body_hex": "000c6c6f616462770000000000000001000000feffffffffffffff00000000000000000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0002041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0003000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0004000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0005000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0007041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0008041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0009041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "000a000200009a0f4d00c0fe0100102700000000"
       }
      ],
      "modes": [
@@ -6894,7 +6978,7 @@
       }
      ],
      "glass_reports": [],
-     "drive_bytes": 626
+     "drive_bytes": 1266
     }
    },
    "no_drive": {}
@@ -7002,6 +7086,46 @@
        "id": 174,
        "number": 12,
        "body_hex": "000c6c6f616462770000000000000001000000feffffffffffffff00000000000000000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0002041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0003000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0004000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0005000200009a0f4d00c0fe0100102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0007041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0008041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "0009041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+      },
+      {
+       "id": 176,
+       "number": 176,
+       "body_hex": "000a000200009a0f4d00c0fe0100102700000000"
       }
      ],
      "modes": [
@@ -7072,7 +7196,7 @@
       }
      ],
      "glass_reports": [],
-     "drive_bytes": 626
+     "drive_bytes": 1266
     }
    },
    "no_drive": {}
@@ -9604,6 +9728,24 @@
     }
    },
    "body_hex": "0100000000000000ffff00040000000000000000ffff0000000000000000"
+  },
+  {
+   "id": "battery-prim-3p",
+   "index": 14,
+   "name": "3 CR2450",
+   "fields": {
+    "power_option": {
+     "power_mode": 1,
+     "battery_capacity_mah": 1800,
+     "sleep_timeout_ms": 40000,
+     "tx_power": 8,
+     "sleep_flags": 0,
+     "battery_sense_flags": 0,
+     "capacity_estimator": 4,
+     "deep_sleep_time_seconds": 0
+    }
+   },
+   "body_hex": "01080700409c0800ffff00040000000000000000ffff0000000000000000"
   }
  ],
  "combinations": 840

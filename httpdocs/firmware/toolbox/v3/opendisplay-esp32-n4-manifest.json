@@ -1,0 +1,30 @@
+{
+  "name": "OpenDisplay Firmware",
+  "version": "3.2.0",
+  "home_assistant_domain": "open_display",
+  "new_install_prompt_erase": false,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        {
+          "path": "opendisplay-esp32-n4-bootloader.bin",
+          "offset": 4096
+        },
+        {
+          "path": "opendisplay-esp32-n4-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "opendisplay-esp32-n4-ota-data.bin",
+          "offset": 57344
+        },
+        {
+          "path": "opendisplay-esp32-n4-app.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

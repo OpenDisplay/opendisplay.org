@@ -573,7 +573,7 @@ test('nRF52811: a 2.x config is migrated to the 3.0 preset id with its drive pac
   const plan = V3.planMigration({ packets: pk, gen: 'v3', db, targetClass: 'nrf52811' });
   assert.equal(plan.needed, true); assert.equal(plan.blocked, false);
   assert.equal(plan.panelIcType, 0xE011);
-  assert.deepEqual(plan.add.map(p => p.pid).sort(), ['174', '177']);
+  assert.deepEqual(plan.add.map(p => p.pid).sort(), ['174', '176', '177']);   // 0xB0 since Firmware_Unified 2cc535f
   const out = V3.applyMigration(pk, plan);
   assert.equal(Number(out.find(p => p.pid === '32').fields.panel_ic_type), 0xE011);
   // Already migrated: nothing to do.

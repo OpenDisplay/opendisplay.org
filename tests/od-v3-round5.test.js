@@ -102,9 +102,13 @@ test('0xB3 for native-controller panels (IT8951 / parallel) from native_controll
   // schema_minor 6: the 0xB3, then the E1003's native modes (seq_len 0, a controller waveform each).
   const modes = gen.native_controllers['0x0BB8'].packets.filter(p => p.id === 0xAE);
   assert.ok(modes.length >= 10);
-  assert.equal(plan.add.length, 1 + modes.length); assert.equal(plan.add[0].pid, '179');
+  // Firmware_Unified f894870: the native GRAY16 modes carry their 0xB0 palette (cal_flags CODES_4BIT).
+  const cals = gen.native_controllers['0x0BB8'].packets.filter(p => p.id === 0xB0);
+  assert.ok(cals.length >= 1);
+  assert.equal(plan.add.length, 1 + modes.length + cals.length); assert.equal(plan.add[0].pid, '179');
   assert.match(plan.add[0].summary.text, /IT8951/);
-  assert.deepEqual(plan.add.slice(1).map(p => p.raw), modes.map(p => p.body_hex));
+  assert.deepEqual(plan.add.filter(p => p.pid === '174').map(p => p.raw), modes.map(p => p.body_hex));
+  assert.deepEqual(plan.add.filter(p => p.pid === '176').map(p => p.raw), cals.map(p => p.body_hex));
   const gc16 = plan.add.find(p => p.summary.modeName === 'gc16');
   assert.equal(gc16.summary.native, true);
   assert.equal(gc16.summary.waveform, 'GC16');
@@ -114,15 +118,17 @@ test('0xB3 for native-controller panels (IT8951 / parallel) from native_controll
   const out = V3.applyMigration([disp], plan, () => 'u');
   assert.equal(out.filter(p => p.pid === '179').length, 1);
   assert.equal(out.filter(p => p.pid === '174').length, modes.length);
+  assert.equal(out.filter(p => p.pid === '176').length, cals.length);
   // Already there and the device drives it: nothing to do.
   const again = V3.planMigration({ packets: out, gen: 'v3', db, targetClass: 'default', chip: 'esp32', builtinDriver: true });
   assert.equal(again.needed, false);
   // Present but the device says it has no builtin driver: replace, never append a second.
   const fix = V3.planMigration({ packets: out, gen: 'v3', db, targetClass: 'default', chip: 'esp32', builtinDriver: false });
-  assert.equal(fix.needed, true); assert.equal(fix.remove.length, 1 + modes.length);
+  assert.equal(fix.needed, true); assert.equal(fix.remove.length, 1 + modes.length + cals.length);
   const fixed = V3.applyMigration(out, fix, () => 'v');
   assert.equal(fixed.filter(p => p.pid === '179').length, 1);
   assert.equal(fixed.filter(p => p.pid === '174').length, modes.length, 'native modes replaced, never doubled');
+  assert.equal(fixed.filter(p => p.pid === '176').length, cals.length, 'native palettes replaced, never doubled');
   // A sequence-driven mode left on a native panel is stale; the native modes are not.
   const seqMode = gen.panels['0x0002'].packets.find(p => p.id === 0xAE);
   const mixed = out.concat([{ uid: 's', pid: '174', raw: seqMode.body_hex, fields: {} }]);

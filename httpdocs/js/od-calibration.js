@@ -143,6 +143,9 @@
     if (!names) {
       return { ok: false, reason: `The palette measured on this unit (${where}) is not used: colour scheme ${scheme} has no 2-bit panel codes.` };
     }
+    // 4-bit codes (structs 2.10): the measured GRAY16 palette of an IT8951 native mode. Its scheme
+    // is not a 2-bit one and the library palette serves it; nothing to report.
+    if (pal.codeBits === 4) return null;
     if (pal.codeBits === 3) {
       return { ok: false, reason: `The palette measured on this unit (${where}) has 3-bit panel codes; colour scheme ${scheme} uses 2-bit codes, so it is not used.` };
     }

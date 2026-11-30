@@ -14,10 +14,12 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 |---|---|---|
 | `release-please` | Push to `main`, manual | Maintain the release PR; on release, call `deploy-ftp` |
 | `deploy-ftp` | Called by `release-please`, release published, manual | Upload `httpdocs/` to production FTP |
-| `sync-firmware` | Daily 04:00 UTC, manual | Open a PR when [OpenDisplay/Firmware](https://github.com/OpenDisplay/Firmware) (2.x) has a new release |
-| `sync-firmware-nrf54` | Daily 04:30 UTC, manual | Open a PR when [OpenDisplay/Firmware_NRF54](https://github.com/OpenDisplay/Firmware_NRF54) has a new release |
 | `sync-firmware-unified` | Daily 04:30 UTC, manual | Open a PR when [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) (3.x) has a new release; writes `httpdocs/firmware/toolbox/v3/` only |
+| `sync-presets` | Daily 04:45 UTC, manual | Open a PR when Firmware_Unified main changed the presets or drive data (the vendored files below) |
+| `tests` | PR, push to `main`, manual | `node --test tests/*.test.js` and the simple-config validator |
 | `validate-simple-config` | PR/push touching toolbox presets | Keep simple-config board/display/battery ids & indexes stable |
+
+Firmware 2.x is no longer synced. The 2.x files left in `httpdocs/firmware/toolbox/bin/` and `firmware/` are frozen for existing links.
 
 Scheduled workflows run from `main` only.
 
@@ -31,7 +33,7 @@ The Toolbox, BLE Tester and designer pick the path by the connected device's fir
 |---|---|---|
 | `httpdocs/firmware/toolbox/simple_config_presets.json`, new ids of `simple-config-id-registry.json` | Firmware_Unified `presets/generated/simple_config_presets.json` (also a release asset) and `presets/simple_config/index_registry.json` | `python3 .github/scripts/sync-simple-config-presets.py <Firmware_Unified checkout>` or `--release <tag>` |
 | `httpdocs/firmware/toolbox/drive-presets.json` | Firmware_Unified `panels/generated/drive_presets.json` | `python3 .github/scripts/sync-drive-presets.py <Firmware_Unified checkout>` |
-| `httpdocs/firmware/toolbox/drive-presets-nrf52811.json` | Firmware_NRF `presets/drive_presets_nrf52811.json` | `python3 .github/scripts/sync-drive-presets.py --src <file> --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json` |
+| `httpdocs/firmware/toolbox/drive-presets-nrf52811.json` | Firmware_Unified `panels/generated/drive_presets_nrf52811.json` | `python3 .github/scripts/sync-drive-presets.py --src <file> --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json` |
 | `httpdocs/js/vendor/epaper-dithering.js` | npm `@opendisplay/epaper-dithering` `dist/index.js`, at the version py-opendisplay pins | copy, dropping the `sourceMappingURL` lines |
 | `httpdocs/js/vendor/palettes/*.json` | py-opendisplay `src/opendisplay/palettes/`; the maps in `httpdocs/js/dither.js` mirror `display_palettes.py` | copy |
 | `tests/fixtures/sec2_vectors.json` | py-opendisplay `tests/fixtures/` (same file in Firmware_Unified) | copy |
@@ -46,7 +48,7 @@ node --test tests/*.test.js
 python3 .github/scripts/validate-simple-config-presets.py
 ```
 
-`tests/drift.test.js` compares the vendored files with their sources. It runs when the sources are checked out next to this repository (`../py-opendisplay`, `../Firmware_Unified`, `../Firmware_NRF`) or named by `OPENDISPLAY_PY_DIR`, `OPENDISPLAY_FW_DIR` and `OPENDISPLAY_FW_NRF52811_DIR`, and is skipped otherwise.
+`tests/drift.test.js` compares the vendored files with their sources. It runs when the sources are checked out next to this repository (`../py-opendisplay`, `../Firmware_Unified`) or named by `OPENDISPLAY_PY_DIR` and `OPENDISPLAY_FW_DIR`, and is skipped otherwise. The presets and drive data are also synced daily by `sync-presets`.
 
 ### Simple-config presets
 

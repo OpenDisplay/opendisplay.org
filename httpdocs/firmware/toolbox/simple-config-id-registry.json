@@ -109,6 +109,7 @@
     "inkplate": 10,
     "battery-5000": 11,
     "m5paper-1150": 12,
-    "solum-r23-01-primary": 13
+    "solum-r23-01-primary": 13,
+    "battery-prim-3p": 14
   }
 }

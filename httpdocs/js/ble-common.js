@@ -4182,13 +4182,15 @@ class OpenDisplayBLE {
       } else if (pkt.id === 0xB0 && d.length >= 4) {
         // 4-byte head [inst, mode_index, cal_flags, entry_count] + 8 B/entry:
         // codes:u16 LE (pass p in bits [2p+1:2p], LSB-first -- structs 2.2; with cal_flags
-        // bit1 CODES_3BIT, 3-bit codes, pass p in bits [3p+2:3p], at most 5 passes -- 2.4)
+        // bit1 CODES_3BIT, 3-bit codes, pass p in bits [3p+2:3p], at most 5 passes -- 2.4; with
+        // bit2 CODES_4BIT, 4-bit codes, pass p in bits [4p+3:4p], at most 4 passes -- 2.10,
+        // the measured GRAY16 palettes of IT8951 native modes)
         // + CIELAB x100 as 3 x int16 LE, under D50/2 deg (Firmware_Unified #106). Adapted to
         // D65 here, once, because every reader (the quantiser, od-calibration.js, the swatch
         // previews) works in sRGB's D65 Lab.
         const n = Math.min(d[3], Math.floor((d.length - 4) / 8));
-        const codeBits = (d[2] & 0x02) ? 3 : 2;
-        const maxPasses = codeBits === 3 ? 5 : 8;
+        const codeBits = (d[2] & 0x04) ? 4 : (d[2] & 0x02) ? 3 : 2;
+        const maxPasses = codeBits === 4 ? 4 : codeBits === 3 ? 5 : 8;
         const codes = [], lab = [];
         const rd = (k) => { const u = d[k] | (d[k + 1] << 8); return (u > 32767 ? u - 65536 : u) / 100; };
         for (let i = 0; i < n; i++) {
@@ -4229,9 +4231,10 @@ class OpenDisplayBLE {
         // A multi-pass mode without a measured palette cannot be uploaded to:
         // the per-unit colours would have to be guessed. Nor can one whose palette has
         // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
-        uploadable: passes === 1 || (!!cal && cal.codeBits !== 3),
-        needs: passes === 1 || (!!cal && cal.codeBits !== 3) ? null
-          : (cal ? '6-colour multi-pass (not supported here yet)' : 'needs calibration')
+        uploadable: passes === 1 || (!!cal && cal.codeBits === 2),
+        needs: passes === 1 || (!!cal && cal.codeBits === 2) ? null
+          : (cal ? (cal.codeBits === 3 ? '6-colour multi-pass' : cal.codeBits + '-bit codes')
+            + ' (not supported here yet)' : 'needs calibration')
       });
     }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
@@ -4255,8 +4258,8 @@ class OpenDisplayBLE {
         'are per-unit so there is no safe default to fall back to.'
       );
     }
-    if (palette.codeBits === 3) {
-      throw new Error('This mode\'s palette has 3-bit panel codes (a 6-colour multi-pass mode); this page encodes 2-bit pass frames only.');
+    if (palette.codeBits === 3 || palette.codeBits === 4) {
+      throw new Error('This mode\'s palette has ' + palette.codeBits + '-bit panel codes; this page encodes 2-bit pass frames only.');
     }
     if (palette.lab && palette.lab.length !== palette.codes.length) {
       throw new Error(

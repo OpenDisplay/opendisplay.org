@@ -46,7 +46,7 @@
  },
  "sources": {
   "bb_epaper": "4edfa7f",
-  "panels_yaml_sha256": "f94f6f27319f64b41380fdbd60754f6fd2cf4e72b044017fbea6809c5e475b31"
+  "panels_yaml_sha256": "22d94c6d8497f60d511fddb6a459ba8a68001e8e24d4d9ae847d3c856f5bde62"
  },
  "panels": {
   "0x0002": {
@@ -9933,6 +9933,46 @@
      "id": 174,
      "number": 12,
      "body_hex": "000c6c6f616462770000000000000001000000feffffffffffffff00000000000000000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0002041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0003000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0004000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0005000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0007041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0008041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0009041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000a000200009a0f4d00c0fe0100102700000000"
     }
    ],
    "display_pins": {}
@@ -10012,6 +10052,46 @@
      "id": 174,
      "number": 12,
      "body_hex": "000c6c6f616462770000000000000001000000feffffffffffffff00000000000000000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0002041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0003000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0004000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0005000200009a0f4d00c0fe0100102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0007041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0008041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "0009041000005f0f4100c4fe010023112900c1fe02006e120500e3fe0300bf13eaffe1fe0400b815ccffcefe0500dd16c2ffbafe06002f19b2ffb7fe0700cb1aa4ffc5fe0800831ba0ffd8fe0900741d9effddfe0a00591f8dffe6fe0b0089218bfffbfe0c00be229fff49ff0d004b24c7ff8bff0e009a25e9ffd8ff0f00102700000000"
+    },
+    {
+     "id": 176,
+     "number": 176,
+     "body_hex": "000a000200009a0f4d00c0fe0100102700000000"
     }
    ],
    "display_pins": {}

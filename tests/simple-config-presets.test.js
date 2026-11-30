@@ -159,3 +159,13 @@ test('toolbox writes: refused on firmware 2.x and on an unread version, before a
     assert.match(body, /tbAssertConfigurable\(\)/, fn + ' checks the firmware first');
   }
 });
+
+test('every board install.board names a board of the vendored firmware 3 release (v3/index.json)', (t) => {
+  const indexFile = path.join(TOOLBOX, 'v3', 'index.json');
+  if (!fs.existsSync(indexFile)) return t.skip('v3/index.json not synced');
+  const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+  const missing = doc.boards
+    .filter(b => b.install && b.install.board && !index.boards[b.install.board])
+    .map(b => `${b.id} -> ${b.install.board}`);
+  assert.deepEqual(missing, []);
+});
