@@ -5251,18 +5251,23 @@ function renderFirmwareCard(board, latest) {
   const target = typeof tbConfigTarget === 'function' ? tbConfigTarget() : 'unknown';
   const on2x = OpenDisplayV3.firmwareGeneration(current) === 'v2' && target !== 'nrf52811';
   const newer = !!(latest && current && tbCompareVersions(latest, current) > 0) || (on2x && !!board);
-  const erases = target === 'esp32' || target === 'nrf52840';
+  // nRF54 installs from this page are the mass-erasing merged .hex, so every update loses the settings.
+  const alwaysErases = target === 'nrf54';
+  const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
+  const keepNote = alwaysErases
+    ? 'Updating from this page erases the settings and the key; the update saves them first and writes them back.'
+    : 'Updating keeps the settings.';
   if (on2x && latest) {
     text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
       + (erases ? 'Installing it erases the settings; the update saves them first and writes them back.' : 'Updating keeps the settings.');
   } else if (on2x) {
     text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
   } else if (newer) {
-    text.textContent = 'Version ' + current + '. Version ' + latest + ' is available; updating keeps the settings.';
+    text.textContent = 'Version ' + current + '. Version ' + latest + ' is available. ' + keepNote;
   } else if (latest && current) {
     text.textContent = 'Version ' + current + ', the latest.';
   } else {
-    text.textContent = (current ? 'Version ' + current + '. ' : '') + 'Updating keeps the settings.';
+    text.textContent = (current ? 'Version ' + current + '. ' : '') + keepNote;
   }
   btn.textContent = newer && latest ? 'Update to ' + latest : 'Update the firmware';
   btn.classList.toggle('bt-btn--primary', newer);
@@ -5390,6 +5395,14 @@ function initToolboxUi() {
       const newKey = tbSyncKeyAfterWrite();
       editorMarkClean();
       renderEditor();
+      // A new display written here without a key would stay in setup mode and refuse images for up
+      // to 10 minutes; end it as simple setup does (EXIT restarts the display with the new settings).
+      if (!newKey && await tbLeaveSetupModeWithoutKey()) {
+        document.getElementById('editorRestart').hidden = true;
+        tbFlash('Written. The display left setup mode and restarts with the new settings.', 'info');
+        updateEditorChanges();
+        return;
+      }
       document.getElementById('editorRestart').hidden = false;
       document.getElementById('editorRestartText').textContent = newKey && newKey !== oldKey
         ? 'Written. After the restart it uses the new encryption key; this browser remembers it.'

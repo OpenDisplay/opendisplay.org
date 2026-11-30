@@ -681,11 +681,16 @@ async function tbRestoreConfig(backup) {
 }
 
 // ---- 2.x -> 3.x guided update ----------------------------------------------------------
-/** ESP32 and nRF52840 lose their stored config when 2.x is replaced by 3.x (LittleFS/InternalFS -> NVS). */
+/**
+ * ESP32 and nRF52840 lose their stored config when 2.x is replaced by 3.x (LittleFS/InternalFS -> NVS).
+ * nRF54 loses it on every install from this page: the only flow offered is the merged .hex over web
+ * DAP, which mass-erases the chip (tbV3Installable), 3.x -> 3.x included.
+ */
 function tbUpdateLosesConfig() {
   const from = V3.firmwareGeneration(tbFirmwareVersion);
   const to = tbInstallGeneration;
   const t = tbConfigTarget();
+  if (t === 'nrf54' && to === 'v3') return true;
   return from !== to && (from === 'v3' || to === 'v3') && (t === 'esp32' || t === 'nrf52840');
 }
 function tbRenderUpdateBackupStep() {
@@ -697,7 +702,9 @@ function tbRenderUpdateBackupStep() {
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
   document.getElementById('tbUpdateBackupText').textContent = down ? down : loses
-    ? 'Installing firmware 3.x on this board erases its settings. Save them first; after the install the Toolbox writes them back, with the panel drive data 3.x needs.'
+    ? (tbConfigTarget() === 'nrf54'
+      ? 'Installing firmware on an nRF54 from this page erases the whole chip, settings and encryption key included, also from 3.x to 3.x. Save them first; after the install the Toolbox writes them back.'
+      : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install the Toolbox writes them back, with the panel drive data 3.x needs.')
     : 'Optional: save the display’s settings to a file before updating.';
   const st = document.getElementById('tbUpdateBackupStatus');
   st.textContent = tbLastBackup ? 'Saved ' + tbLastBackup.bytes.length + ' bytes from ' + (tbLastBackup.meta.name || 'the display') + '.' : '';

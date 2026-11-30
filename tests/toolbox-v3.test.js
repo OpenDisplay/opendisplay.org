@@ -429,3 +429,16 @@ test('migration: the current preset is offered first and recommended; name and W
   assert.equal(await later.api.tbMigrateIfNeeded(), 'declined');
   assert.equal(later.writes.length, 0);
 });
+
+test('tbUpdateLosesConfig: nRF54 installs from this page always erase (merged hex), 3.x to 3.x included', () => {
+  const sys = ic => [{ uid: 's', pid: '1', fields: { ic_type: ic } }];
+  const nrf54 = makeWorld({ packets: sys('0x7'), firmware: '3.2.0' });
+  vm.runInContext("tbInstallGeneration = 'v3'", nrf54.ctx);
+  assert.equal(nrf54.ctx.tbUpdateLosesConfig(), true);
+  const esp = makeWorld({ packets: sys('0x2'), firmware: '3.2.0' });
+  vm.runInContext("tbInstallGeneration = 'v3'", esp.ctx);
+  assert.equal(esp.ctx.tbUpdateLosesConfig(), false, 'ESP32 3.x to 3.x keeps the settings');
+  const esp2 = makeWorld({ packets: sys('0x2'), firmware: '2.7.0' });
+  vm.runInContext("tbInstallGeneration = 'v3'", esp2.ctx);
+  assert.equal(esp2.ctx.tbUpdateLosesConfig(), true);
+});
