@@ -14,7 +14,7 @@ const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(
   JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'simple_config_presets.json'), 'utf8')),
   require('./helpers/toolbox-compose.js').schemaOf());
 const drive = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'drive-presets.json'), 'utf8'));
-const SIZES = { 1: 22, 2: 22, 32: 46, 38: 160, 39: 64 };
+const SIZES = { 1: 22, 2: 22, 32: 46, 38: 160, 39: 64, 44: 100 };
 const schema = { packet_types: Object.fromEntries(Object.entries(SIZES).map(([k, n]) => [k, { fields: [{ name: 'body', size: String(n) }] }])) };
 
 function el() {
@@ -32,7 +32,7 @@ function el() {
 
 // `answer`: 'ok' | 'cancel', or an array with one answer per dialog in order.
 // `identTarget`: READ_IDENT fw_target byte (6 = not a fw_target value, so the chip decides).
-function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', identFlags = null, identTarget = 6, driveDoc = drive, identTail = [] }) {
+function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', identFlags = null, identTarget = 6, driveDoc = drive, identTail = [], page = {} }) {
   const byId = new Map();
   const asked = [];
   const document = {
@@ -46,6 +46,7 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
         const a = Array.isArray(answer) ? answer[n] : answer;
         setImmediate(() => {
           if (a === 'ok') dlg.querySelector('#tbMigrateForm').onsubmit({ preventDefault() {} });
+          else if (a === 'alt') dlg.querySelector('#tbMigrateAlt').onclick();
           else dlg.querySelector('#tbMigrateCancel').onclick();
         });
       };
@@ -93,6 +94,7 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
       return Array.from(b);
     }
   };
+  Object.assign(ctx, typeof page === 'function' ? page(ctx) : page);
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'toolbox-v3.js'), 'utf8') + '\n;this.__api = { tbConfirmUntested, tbMigrateIfNeeded, tbLoadDriveDb, tbCheckConfigSize, tbTargetGeneration, tbTargetClassInfo, tbAssertConfigFits, tbDropUnsupportedDriveModes, get db() { return tbDriveDb; } };', ctx);
   return { ctx, api: ctx.__api, asked, writes, logs, flashes, get stored() { return stored; } };
@@ -372,4 +374,58 @@ test('firmware card: a 2.x display is told firmware 3 is available, and whether 
   assert.equal(m3.meta, '', 'nRF52811 has no firmware 3');
   const cur = run({ current: '3.2.0', latest: '3.2.0', target: 'esp32' });
   assert.match(cur.text, /the latest/); assert.equal(cur.meta, '');
+});
+
+// A 2.x config whose board and display the presets know: the current preset is offered first.
+test('migration: the current preset is offered first and recommended; name and Wi-Fi are carried over', async () => {
+  const board = presets.driverBoards.find(b => b.id === 'ee04');
+  const display = presets.displays.find(d => d.id === 'ep29yr-168x384');
+  const old = () => [
+    { uid: 'a', pid: '1', fields: { ic_type: '0x2', communication_modes: '0x5' } },
+    { uid: 'b', pid: '2', fields: { simple_config_driver_index: String(board.index), simple_config_display_index: String(display.index) } },
+    { uid: 'c', pid: '32', fields: { panel_ic_type: '0x1e', pixel_width: '0xa8', pixel_height: '0x180' } },
+    { uid: 'd', pid: '38', fields: { ssid: 'home' } },
+    { uid: 'e', pid: '39', fields: { encryption_key: 'ab'.repeat(16) } },
+    { uid: 'g', pid: '44', fields: { friendly_name: 'Kitchen', model_name: 'old' } }
+  ];
+  // The page's preset builder: board, display and 0x2C from the preset, drive data for 3.x.
+  const page = ctx => ({
+    OD_COMM_MODE_WIFI: 0x4,
+    parseValueToNumber: v => Number(v),
+    applySimpleSelection(t) { ctx.selected = t; },
+    mergeSimpleConfigToFull(o) {
+      assert.equal(o.hardwareOnly, true);
+      ctx.instances.packets.push(
+        { uid: 'n1', pid: '1', fields: { ic_type: '0x2', communication_modes: '0x1' } },
+        { uid: 'n2', pid: '2', fields: { simple_config_driver_index: String(board.index) } },
+        { uid: 'n3', pid: '32', fields: { panel_ic_type: '0x1e', pixel_width: '0xa8', pixel_height: '0x180' } },
+        { uid: 'n4', pid: '44', fields: { friendly_name: '', model_name: 'EE04' } });
+      const plan = V3.planMigration({ packets: ctx.instances.packets, gen: 'v3', db: ctx.__api.db, targetClass: 'default' });
+      ctx.instances.packets = V3.applyMigration(ctx.instances.packets, plan, () => 'u' + Math.random());
+    }
+  });
+  const w = makeWorld({ packets: old(), page });
+  assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+  assert.equal(w.asked.length, 1);
+  assert.equal(w.asked[0].ok, 'Use the current preset (recommended)');
+  assert.deepEqual({ ...w.ctx.selected }, { driverBoardId: 'ee04', displayId: 'ep29yr-168x384', powerId: null });
+  assert.equal(w.writes.length, 1);
+  const pk = w.ctx.instances.packets;
+  const ext = pk.find(p => p.pid === '44');
+  assert.equal(ext.fields.friendly_name, 'Kitchen', 'the name is kept');
+  assert.equal(ext.fields.model_name, 'EE04', 'the model comes from the preset');
+  assert.equal(pk.find(p => p.pid === '1').fields.communication_modes, '0x5', 'the Wi-Fi bit is kept');
+  for (const pid of ['38', '39']) assert.ok(pk.some(p => p.pid === pid), 'kept ' + pid);
+  assert.equal(pk.filter(p => p.pid === '1').length, 1, 'preset packets replaced, not doubled');
+  assert.ok(pk.some(p => p.pid === '174'), 'drive data');
+
+  const keep = makeWorld({ packets: old(), page, answer: ['alt', 'ok'] });
+  assert.equal(await keep.api.tbMigrateIfNeeded(), 'done');
+  assert.equal(keep.asked.length, 2, 'Keep my settings goes on to the drive-data-only dialog');
+  assert.equal(keep.ctx.selected, undefined);
+  assert.equal(keep.ctx.instances.packets.find(p => p.pid === '44').fields.model_name, 'old');
+
+  const later = makeWorld({ packets: old(), page, answer: 'cancel' });
+  assert.equal(await later.api.tbMigrateIfNeeded(), 'declined');
+  assert.equal(later.writes.length, 0);
 });

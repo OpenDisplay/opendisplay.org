@@ -350,13 +350,14 @@ function tbMigrateDialog() {
     + '<select id="tbMigratePick"></select></label>'
     + '<p class="tb-field__error" id="tbMigrateError" role="alert"></p>'
     + '<div class="tb-actions"><button type="button" class="bt-btn bt-btn--outline" id="tbMigrateCancel">Not now</button>'
+    + '<button type="button" class="bt-btn bt-btn--outline" id="tbMigrateAlt" hidden></button>'
     + '<button type="submit" class="bt-btn bt-btn--primary" id="tbMigrateOk">Add and write</button></div></form>';
   document.body.appendChild(d);
   return d;
 }
 /**
- * Ask the user. opts: { title, text, lines, pick: [{value,label,disabled,title}], okLabel, infoOnly }
- * Resolves { ok, pick }.
+ * Ask the user. opts: { title, text, lines, pick: [{value,label,disabled,title}], okLabel, altLabel, infoOnly }
+ * Resolves { ok, pick }, or { ok: false, alt: true } for the altLabel button.
  */
 function tbAskMigration(opts) {
   const d = tbMigrateDialog();
@@ -375,17 +376,21 @@ function tbAskMigration(opts) {
   }
   d.querySelector('#tbMigrateError').textContent = '';
   const ok = d.querySelector('#tbMigrateOk'), cancel = d.querySelector('#tbMigrateCancel');
+  const alt = d.querySelector('#tbMigrateAlt');
   ok.textContent = opts.okLabel || 'Add and write';
   ok.hidden = !!opts.infoOnly;
   cancel.textContent = opts.infoOnly ? 'OK' : 'Not now';
+  if (alt) { alt.hidden = !opts.altLabel || !!opts.infoOnly; alt.textContent = opts.altLabel || ''; }
   return new Promise(resolve => {
     const finish = (res) => {
       d.querySelector('#tbMigrateForm').onsubmit = null; cancel.onclick = null; d.oncancel = null;
+      if (alt) alt.onclick = null;
       if (d.open) d.close();
       resolve(res);
     };
     d.querySelector('#tbMigrateForm').onsubmit = (e) => { e.preventDefault(); finish({ ok: true, pick: opts.pick ? pick.value : null }); };
     cancel.onclick = () => finish({ ok: false });
+    if (alt) alt.onclick = () => finish({ ok: false, alt: true });
     d.oncancel = (e) => { e.preventDefault(); finish({ ok: false }); };
     d.showModal();
   });
@@ -422,6 +427,102 @@ function tbPickableDisplays(gen, board) {
  * panel_ic_type, after the user confirms; the rest of the config is kept as it is.
  * @returns {Promise<'none'|'declined'|'blocked'|'done'|'failed'>}
  */
+// ---- refresh from the current presets ----------------------------------------------------------
+// The packets a board / display / power preset owns (the editor's "Start from a known board" set).
+const TB_PRESET_OWNED = ['1', '2', '4', '32', '33', '35', '36', '37', '40', '41', '42', '43', '44'];
+// 0x2C fields the user writes (name, place, ids); the preset owns manufacturer_name and model_name.
+const TB_USER_EXTENDED_FIELDS = ['friendly_name', 'device_location', 'device_id', 'serial_number',
+  'custom_string_1', 'custom_string_2', 'custom_string_3'];
+/**
+ * Can the stored config be rebuilt from today's presets? Needs the board and display it was made
+ * from (V3.identifyPreset), a display firmware 3 drives on this board, and the page's preset builder.
+ */
+function tbRefreshablePreset(ident) {
+  if (!ident || !ident.driverBoard || !ident.display) return null;
+  if (typeof applySimpleSelection !== 'function' || typeof mergeSimpleConfigToFull !== 'function') return null;
+  const a = tbDisplayAvailability(ident.display, tbDeviceGeneration(), ident.driverBoard);
+  return a && a.selectable ? ident : null;
+}
+/**
+ * Rebuild the editor packets from the current presets: board, display and power packets and the
+ * panel drive data come from the presets; Wi-Fi, security, Find My, actions, unknown packets, the
+ * user's 0x2C strings and the Wi-Fi bit of communication_modes are carried over. Without an
+ * identified power preset the stored power packet stays.
+ */
+function tbApplyCurrentPreset(ident) {
+  const old = instances.packets;
+  const oldExt = old.find(p => String(p.pid) === '44');
+  const oldSys = old.find(p => String(p.pid) === '1');
+  const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
+  applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
+  instances.packets = old.filter(p => !owned.has(String(p.pid)));
+  mergeSimpleConfigToFull({ hardwareOnly: true });
+  const ext = instances.packets.find(p => String(p.pid) === '44');
+  if (ext && oldExt && oldExt.fields) {
+    for (const k of TB_USER_EXTENDED_FIELDS) {
+      const v = oldExt.fields[k];
+      if (v != null && String(v).trim() !== '') ext.fields[k] = v;
+    }
+  }
+  const sys = instances.packets.find(p => String(p.pid) === '1');
+  const wifiBit = typeof OD_COMM_MODE_WIFI === 'number' ? OD_COMM_MODE_WIFI : 0;
+  const toNum = v => (typeof parseValueToNumber === 'function' ? parseValueToNumber(v) : Number(v)) || 0;
+  if (wifiBit && sys && oldSys && (toNum(oldSys.fields.communication_modes) & wifiBit)) {
+    sys.fields.communication_modes = '0x' + ((toNum(sys.fields.communication_modes) | wifiBit) >>> 0).toString(16);
+  }
+  return old;
+}
+/**
+ * Offer the current presets first, and recommend them: a config made for 2.x misses what the
+ * firmware 3 presets add (sensors, power values, pins). Resolves 'done' | 'unverified' | 'failed'
+ * when it wrote, 'keep' to go on with the drive-data-only migration, 'declined' for Not now.
+ */
+async function tbOfferCurrentPreset(ident, opts) {
+  const name = toolboxDeviceName() || 'This display';
+  const label = [ident.driverBoard.name, ident.display.name].filter(Boolean).join(' with ');
+  const ans = await tbAskMigration({
+    title: opts.restoring ? 'Restore with the current preset' : 'Update the settings to firmware 3',
+    text: name + ' runs firmware ' + tbFirmwareVersion + ' with settings made for firmware 2.x. '
+      + 'We strongly recommend rebuilding them from the current preset for ' + label + ': '
+      + 'it has the panel drive data and everything firmware 3 adds for this board.',
+    lines: [
+      'Replaced from the current preset: board, display, power, buttons, LED, sensors and the panel drive data.',
+      'Kept: the name and location, Wi-Fi, encryption, Find My and actions.',
+      'Keep my settings only adds the drive data; anything else that is new for firmware 3 is missed.'
+    ],
+    okLabel: 'Use the current preset (recommended)',
+    altLabel: 'Keep my settings'
+  });
+  if (ans.alt) return 'keep';
+  if (!ans.ok) return 'declined';
+  const avail = tbDisplayAvailability(ident.display, tbDeviceGeneration(), ident.driverBoard);
+  if (avail.needsDrive && !(await tbConfirmUntested(avail.entry, ident.display.name))) return 'declined';
+  let before = null;
+  tbMigrationInFlight = true;
+  try {
+    before = tbApplyCurrentPreset(ident);
+    addLog('Writing the configuration rebuilt from the current preset (' + label + ')…', 'info');
+    const back = await tbWriteAndVerify({ expectDrive: true });
+    parseRawBytes(back);
+    editorMarkClean();
+    renderEditor();
+    addLog('Current preset written and verified by read-back.', 'success');
+    const restarts = typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey();
+    tbFlash('Settings rebuilt from the current preset and verified. '
+      + (restarts ? 'The display restarts now; then send it an image.' : 'Restart the display, then send it an image to check the panel.'), 'info');
+    return 'done';
+  } catch (err) {
+    if (err && err.tbUnverified) { renderEditor(); tbFlash(err.message, 'info'); return 'unverified'; }
+    if (before) instances.packets = before;
+    renderEditor();
+    addLog('Writing the current preset failed: ' + (err && err.message ? err.message : err), 'error');
+    tbFlash('Writing the current preset failed: ' + (err && err.message ? err.message : err));
+    return 'failed';
+  } finally {
+    tbMigrationInFlight = false;
+  }
+}
+
 async function tbMigrateIfNeeded(opts = {}) {
   if (tbMigrationInFlight) return 'none';
   const gen = tbDeviceGeneration();
@@ -451,6 +552,12 @@ async function tbMigrateIfNeeded(opts = {}) {
   if (plan.blocked) {
     await tbAskMigration({ title: 'This display can’t be driven by firmware 3.x yet', text: plan.reason, infoOnly: true });
     return 'blocked';
+  }
+  // A config made for 2.x (it needs drive data): offer the current presets first, recommended.
+  const fresh = plan.add.length ? tbRefreshablePreset(ident) : null;
+  if (fresh) {
+    const r = await tbOfferCurrentPreset(fresh, opts);
+    if (r !== 'keep') return r;
   }
   const e = plan.entry;
   const lines = V3.describePlan(plan);

@@ -193,7 +193,11 @@ table code {
 
   <div class="col panel">
     <h2>What changes</h2>
-    <p class="intro-text">Firmware 3 drives the e-paper panel from the device's configuration: the panel's init sequence, waveforms and colour codes are packets in the config (<a href="adding-displays.html">how panels are described</a>). A configuration made for 2.x does not have them, so after the upgrade the Toolbox adds them for your panel. It shows you what it will add and asks first; it changes nothing else.</p>
+    <p class="intro-text">Firmware 3 drives the e-paper panel from the device's configuration: the panel's init sequence, waveforms and colour codes are packets in the config (<a href="adding-displays.html">how panels are described</a>). A configuration made for 2.x does not have them, so after the upgrade the Toolbox offers two ways and asks first:</p>
+    <ul>
+      <li><strong>Use the current preset (recommended).</strong> When the Toolbox recognises the board and display, it rebuilds the settings from today's firmware 3 preset: board, display, power, buttons, LED, sensors and the panel's drive data. It keeps the name and location, Wi-Fi, encryption, Find My and actions. Do this unless you changed the hardware settings by hand: a 2.x configuration misses what firmware 3 adds for the board.</li>
+      <li><strong>Keep my settings.</strong> Only the drive data for your panel is added; nothing else changes.</li>
+    </ul>
     <ul>
       <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. The Toolbox installs and sets up firmware 3 only: it offers no 2.x versions and writes no settings to a display on 2.x. Update such a display to firmware 3 first, then set it up again. Where the Toolbox can't install firmware 3 on a board (nRF52840, below), it points to these steps instead.</li>
       <li>In the Toolbox's version list, firmware 3 is marked <em>firmware 3, config-driven</em>. It is not installed unless you pick it.</li>
@@ -211,7 +215,7 @@ table code {
       <li>Connect to the display in the <a href="toolbox/index.html">Toolbox</a> and choose <strong>Update the firmware</strong>.</li>
       <li>Pick the firmware 3 version, then <strong>Connect and save the settings</strong>. A file is downloaded; it contains the encryption key, so keep it private.</li>
       <li>Install over USB.</li>
-      <li>Press <strong>Connect and restore the settings</strong>. The Toolbox writes the saved settings back, adds the drive data for your panel, reads the configuration back and checks it.</li>
+      <li>Press <strong>Connect and restore the settings</strong>. The Toolbox writes the saved settings back, rebuilt from the current preset (recommended) or with only the drive data added, reads the configuration back and checks it.</li>
       <li>Send an image and look at the panel.</li>
     </ol>
     <p>Later 3.x updates keep the settings: the Toolbox then installs only the bootloader, partition table, OTA data and app (<code>opendisplay-&lt;board&gt;-manifest.json</code>), which never write the settings area of the flash (0x9000-0xDFFF). It does this only when the connected device already runs 3.x; a move from 2.x always uses the full image (<code>opendisplay-&lt;board&gt;-install-manifest.json</code>). A board is offered firmware 3 only when the release has a build for it.</p>
@@ -230,7 +234,7 @@ table code {
         <pre><code>adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-1-sd-erase.zip -p &lt;port&gt; -b 115200 --singlebank
 adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zip -p &lt;port&gt; -b 115200 --singlebank</code></pre>
         Step 1 removes the SoftDevice that 2.x used and returns to the bootloader; step 2 installs MCUboot and the app. Step 1 is only for a board that still runs 2.x.</li>
-      <li>Connect in the Toolbox and press <strong>Restore settings from a file</strong>. It adds the drive data for your panel, reads the configuration back and checks it. Then send an image and look at the panel.</li>
+      <li>Connect in the Toolbox and press <strong>Restore settings from a file</strong>. It rebuilds the settings from the current preset (recommended) or adds only the drive data, reads the configuration back and checks it. Then send an image and look at the panel.</li>
     </ol>
     <p>Later 3.x updates are made over Bluetooth with <code>opendisplay-xiao_nrf52840-ota.bin</code> or <code>-dfu.zip</code> (nRF Connect Device Manager or Home Assistant), or over USB with step 2 alone. The <code>-dfu.zip</code> (MCUboot) and the <code>-usb-*.zip</code> (serial DFU) packages are different formats and are not interchangeable.</p>
   </div>
@@ -241,7 +245,7 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
     <ol>
       <li>Optional: save the settings to a file (Toolbox, connect, <strong>Save the settings to a file</strong>).</li>
       <li>Install <code>opendisplay-bg22-ota.gbl</code> over Bluetooth (Home Assistant or Simplicity Connect; the website does not install BG22 firmware).</li>
-      <li>Connect in the Toolbox. It sees a 3.x device without drive data and offers to add it. Confirm.</li>
+      <li>Connect in the Toolbox. It sees a 3.x device without drive data and offers to rebuild the settings from the current preset. Confirm (recommended), or keep your settings and add only the drive data.</li>
       <li>Send an image and look at the panel.</li>
     </ol>
     <p>BG22 stores at most 3120 bytes of configuration on 3.x (2048 on 2.x). The Toolbox refuses to write a larger one and says by how much it is over.</p>
