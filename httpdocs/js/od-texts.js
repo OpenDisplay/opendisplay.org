@@ -34,7 +34,7 @@
   });
   const WEBSITE = Object.freeze({
     busy_retry: "The display is busy drawing. Trying again in a moment.",
-    claim_choice: "This display is not claimed. Claim it to protect it with a key (needs the power-cycle gesture on the display), or use it without a key.",
+    claim_choice: "This display is not claimed. Use it without a key, or claim it to protect it with a key (needs the power-cycle gesture on the display). You can also claim it later.",
     claimed_ok: "Claimed. The key is stored in this browser.",
     code_mismatch: "The code does not match the display. Nothing was claimed. Check the code on the display and try again; if it still does not match, someone may be interfering.",
     config_busy: "The display is busy drawing. Wait a few seconds and try again; nothing was written.",
@@ -63,7 +63,7 @@
     storage_not_durable: "This browser cannot keep the key safely (private window or storage not allowed). Claiming and key replacement are refused, because the display would end up with a key nobody has. Use a normal browser window, or download the key first.",
     storage_not_persisted: "This browser may delete stored keys when it runs low on space. Download a copy of the key before continuing.",
     unclaim_confirm: "Unclaim this display? Its key, WiFi password and FindMy keys are erased and anyone nearby can then change it.",
-    use_without_key: "Use without a key: anyone nearby can change this display, and it cannot store a WiFi password or FindMy keys.",
+    use_without_key: "Use without a key: anyone nearby can change this display, and it cannot store a WiFi password or FindMy keys. To claim it later, put it into claim mode (switch it off and on twice) and press Security in the Toolbox.",
     verify_panel: "Does the display show SETUP MODE and the ID {id}?"
   });
   const ALL = Object.freeze(Object.assign({}, SHARED, WEBSITE));

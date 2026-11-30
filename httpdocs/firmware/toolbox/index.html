@@ -281,11 +281,11 @@
         <button type="button" class="tb-link tb-skip" id="tbFindUsbNameBtn" hidden>Many displays nearby? Find its name over USB</button>
         <div id="simpleConfigStatus" class="toolbox-status toolbox-status--pending" role="status"></div>
         <details class="tb-fold" id="configOptionsFold">
-          <summary>More options <span class="tb-fold__hint" id="configOptionsSummary">Encrypted</span></summary>
+          <summary>More options <span class="tb-fold__hint" id="configOptionsSummary">No encryption</span></summary>
           <div class="tb-fold__body">
       <div class="encryption-option tb-option" id="encryptionOptionGroup">
         <label class="tb-switch">
-          <input type="checkbox" role="switch" id="initRandomEncryptionSlider" checked />
+          <input type="checkbox" role="switch" id="initRandomEncryptionSlider" />
           <span class="tb-switch__text"><span class="tb-switch__title">Protect with an encryption key</span><span class="tb-switch__hint" id="encryptionHint"></span></span>
         </label>
       </div>
@@ -2830,14 +2830,12 @@ function updateEncryptionSupport(board) {
   const encGroup = document.getElementById('encryptionOptionGroup');
   if (!encSlider) return;
   const supported = boardSupportsEncryption(board);
-  const wasUnsupported = !!(encGroup && encGroup.classList.contains('is-unsupported'));
   if (encGroup) encGroup.classList.toggle('is-unsupported', !supported);
   if (!supported) {
     encSlider.checked = false;
     encSlider.disabled = true;
   } else {
-    // Back from a board without encryption: the default (on) returns.
-    if (wasUnsupported) encSlider.checked = true;
+    // Back from a board without encryption: the default (off) stays; the user turns it on.
     if (!isWifiEnabledInUi()) encSlider.disabled = false;
   }
   syncEncryptionOptionUi();
@@ -2853,7 +2851,7 @@ function syncEncryptionOptionUi() {
       ? 'Required for Wi-Fi. You get the key when setup finishes.'
       : encSlider.checked
         ? 'Only someone with the key can connect. You get the key when setup finishes.'
-        : 'Anyone nearby can connect to the device and change it.';
+        : 'Anyone nearby can connect to the device and change it. You can protect it with a key later (Security).';
   }
   updateOptionsSummary();
 }
@@ -2901,9 +2899,15 @@ function forceEncryptionForWifi(enabled) {
   }
   if (!encSlider) return;
   if (enabled) {
+    // WiFi needs a key: force the switch on, and remember the user's own choice for when WiFi is off again.
+    if (encSlider.dataset.beforeWifi === undefined) encSlider.dataset.beforeWifi = encSlider.checked ? '1' : '0';
     encSlider.checked = true;
     encSlider.disabled = true;
   } else {
+    if (encSlider.dataset.beforeWifi !== undefined) {
+      encSlider.checked = encSlider.dataset.beforeWifi === '1';
+      delete encSlider.dataset.beforeWifi;
+    }
     encSlider.disabled = false;
   }
   syncEncryptionOptionUi();
@@ -3976,9 +3980,11 @@ function showDone(kind) {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
     // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
     // replaces this text's promise once it is made.
-    text.textContent = tbDeviceSec2() && tbWantsKey() && !tbClaimedKeyHex
+    text.textContent = !tbDeviceSec2() || tbClaimedKeyHex
+      ? 'It restarts in a moment.'
+      : tbWantsKey()
       ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
-      : 'It restarts in a moment.';
+      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.';
     tbRenderDoneKey();
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';

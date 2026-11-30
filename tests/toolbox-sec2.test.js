@@ -178,6 +178,21 @@ test('an open device offers claim (gesture text) or use without a key', async ()
   assert.ok(g.flashes.some(f => /not in claim mode/.test(f)), 'the device was not put into claim mode');
 });
 
+test('an open device: "Use without a key" is the primary button unless the page asked for a key', async () => {
+  const primaryOf = dlg => dlg.all().find(x => x.tag === 'button' && /bt-btn--primary/.test(x.className)).dataset.id;
+  const seen = [];
+  const off = world({ dev: new RefDevice({ uid: S.hexToBytes('0102030405060708') }),
+    answers: [dlg => { seen.push(primaryOf(dlg)); assert.match(dlg.text(), /claim it later/); return { button: 'no_key' }; }] });
+  off.ctx.tbWantsKey = () => false;
+  await off.connect();
+  assert.ok(off.flashes.some(f => /To claim it later, put it into claim mode/.test(f)));
+  const on = world({ dev: new RefDevice({ uid: S.hexToBytes('0102030405060708') }),
+    answers: [dlg => { seen.push(primaryOf(dlg)); return { button: 'no_key' }; }] });
+  on.ctx.tbWantsKey = () => true;
+  await on.connect();
+  assert.deepEqual(seen, ['no_key', 'claim']);
+});
+
 const notices = w => w.ctx.document.body.children.filter(c => c.className === 'tb-notice');
 
 test('a migrated 2.x key rotates AUTOMATICALLY: no prompt, then one notice with a key backup', async () => {
@@ -393,7 +408,7 @@ test('#216: claim mode with the encryption switch off: no claim, no dialog', asy
   assert.ok(w.logs.some(([, m]) => /Use without a key/.test(m)));
 });
 
-test('#216: the switch on (default): claimed, and the page is handed the claimed key', async () => {
+test('#216: the switch on: claimed, and the page is handed the claimed key', async () => {
   const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
   dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x29);
   const w = world({ dev, answers: [() => ({ button: 'yes' }), (dlg, W) => ({ button: 'ok', value: S.formatCode(W.dev.lastCode) })] });

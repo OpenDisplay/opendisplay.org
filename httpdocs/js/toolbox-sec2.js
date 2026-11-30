@@ -372,7 +372,10 @@
     }
     if (plan.offer.length) {
       const a = await ask({ title: 'Set up security', lines: plan.textKeys.map(k => txt(k)),
-        buttons: [{ id: 'no_key', label: 'Use without a key' }, { id: 'claim', label: 'Claim', primary: true }] });
+        // No key is the default; Claim is the primary choice only when the page asked for a key.
+        buttons: wantsKey()
+          ? [{ id: 'no_key', label: 'Use without a key' }, { id: 'claim', label: 'Claim', primary: true }]
+          : [{ id: 'claim', label: 'Claim' }, { id: 'no_key', label: 'Use without a key', primary: true }] });
       if (!a) return;
       if (a === 'no_key') { tbFlash(txt('use_without_key'), 'info'); return; }
       const g = await ask({ title: 'Claim mode', lines: [txt('gesture')], buttons: [CANCEL, { id: 'ok', label: 'The display shows SETUP MODE', primary: true }] });

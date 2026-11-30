@@ -336,3 +336,19 @@ test('install screen: firmware 3 only; a board without a firmware 3 web install 
     assert.ok(!html.includes(gone), 'the Toolbox no longer installs 2.x: ' + gone);
   }
 });
+
+test('encryption switch: off by default; WiFi forces it on and gives the user\'s choice back', () => {
+  const H = require('./helpers/toolbox-compose.js');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox', 'index.html'), 'utf8');
+  assert.match(page, /<input type="checkbox" role="switch" id="initRandomEncryptionSlider" \/>/, 'no `checked`: no key is the default');
+  const slider = { checked: false, disabled: false, dataset: {} };
+  const group = { classList: { toggle() {} } };
+  const ctx = { document: { getElementById: id => (id === 'initRandomEncryptionSlider' ? slider : id === 'encryptionOptionGroup' ? group : null) }, syncEncryptionOptionUi() {} };
+  require('node:vm').runInNewContext(H.cut('forceEncryptionForWifi') + ';this.f = forceEncryptionForWifi;', ctx);
+  ctx.f(true);
+  assert.deepEqual([slider.checked, slider.disabled], [true, true]);
+  ctx.f(false);
+  assert.deepEqual([slider.checked, slider.disabled], [false, false], 'back to off');
+  slider.checked = true; ctx.f(true); ctx.f(false);
+  assert.equal(slider.checked, true, 'a user who chose a key keeps it');
+});
