@@ -9,14 +9,20 @@
 //     filter, usable before connecting) or the device's own opt-out is on. No prompt; one
 //     non-blocking notice afterwards with "Back up this key". Without a store the browser keeps
 //     (private window, eviction allowed) the rotation is skipped and reported, never attempted;
-//   - unclaimed devices: the wizard (claim with the typed code, or use without a key);
+//   - unclaimed devices: the wizard (claim with the typed code, or use without a key). A device
+//     in claim mode is claimed only when the page wants a key (the "Protect with an encryption
+//     key" switch, or WiFi; tbWantsKey()); the claimed key is handed to the page (tbOnClaimed)
+//     for the done screen. The key is never taken from 0x27: a key typed into 0x27 on an
+//     unclaimed device is left out of the write, the claim makes the real one;
 //   - config writes: secrets refused client-side on an unclaimed device (or written after the
 //     claim), confirmations for SHOW_KEY_ON_SCREEN and "no recovery", NACKs explained;
 //   - ?key= in the address bar is taken and removed; no generated link carries a key;
-//   - a Security dialog: claim, rotate, unclaim, forget, download key, the rotation opt-out.
+//   - a Security dialog: claim, rotate, unclaim, forget, show the key (as text, with Copy and
+//     Download: iOS browsers such as Bluefy ignore file downloads), the rotation opt-out.
 // Texts come from od-texts.js only.
 /* global bleLib, addLog, tbFlash, toolboxDeviceName, ensureAuthenticatedOnConnect:writable,
-   ensureAuthenticatedOnDemand:writable, getEncryptionKeyFromUrl:writable, tbSavedKey, tbAskForKey */
+   ensureAuthenticatedOnDemand:writable, getEncryptionKeyFromUrl:writable, tbSavedKey, tbAskForKey,
+   tbWantsKey, tbOnClaimed */
 'use strict';
 
 (function (root) {
@@ -88,7 +94,7 @@
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
    * typed value for `input`), null on cancel.
    */
-  function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null }) {
+  function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null, code = null }) {
     const doc = root.document;
     const dlg = doc.createElement('dialog');
     dlg.className = 'tb-dialog';
@@ -98,6 +104,11 @@
     const h = doc.createElement('h2'); h.textContent = title; head.appendChild(h);
     for (const l of [].concat(lines)) { const p = doc.createElement('p'); p.textContent = l; head.appendChild(p); }
     form.appendChild(head);
+    if (code != null) {
+      // Selectable text: the one way to get a key out on browsers that ignore downloads.
+      const pre = doc.createElement('pre'); pre.className = 'tb-mono tb-dialog__code'; pre.textContent = code;
+      form.appendChild(pre);
+    }
     let inp = null, cb = null;
     if (input) {
       const lab = doc.createElement('label'); lab.className = 'tb-dialog__field'; lab.textContent = input.label || '';
@@ -124,6 +135,8 @@
         el.className = 'bt-btn ' + (b.primary ? 'bt-btn--primary' : 'bt-btn--outline');
         el.textContent = b.label;
         el.dataset.id = b.id;
+        // A button with run() acts and keeps the dialog open (Copy, Download).
+        if (b.run) { el.onclick = () => b.run(el); acts.appendChild(el); continue; }
         el.onclick = () => done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
         acts.appendChild(el);
       }
@@ -163,15 +176,37 @@
   async function beforeOnlyKey({ kind, keyHex, persisted }) {
     if (persisted) return true;
     const a = await ask({ title: kind === 'rotate' ? 'Replace the key' : 'Claim this display', lines: [txt('storage_not_persisted')],
-      buttons: [CANCEL, { id: 'skip', label: 'Continue without' }, { id: 'dl', label: 'Download the key', primary: true }] });
+      buttons: [CANCEL, { id: 'skip', label: 'Continue without' }, { id: 'dl', label: 'Back up the key', primary: true }] });
     if (!a) return false;
-    if (a === 'dl') downloadKey(deviceName(), keyHex);
+    if (a === 'dl') await showKey(deviceName(), keyHex);
     return true;
   }
+  /** The backup text for one key, or the store's export for `name` when keyHex is null. */
+  function keyText(name, keyHex) {
+    return keyHex ? ['OpenDisplay key backup', 'Device: ' + name, 'Key: ' + keyHex,
+      'Anyone with this key can control the display and read its WiFi password.', ''].join('\n') : keyStore().exportText(name);
+  }
+  /**
+   * The key as text with Copy and Download. Text first: iOS browsers (Bluefy) silently ignore a
+   * file download, so a download-only button left no way to get the key out there.
+   */
+  async function showKey(name, keyHex) {
+    const text = keyText(name, keyHex);
+    if (!text) return;
+    const flashBtn = (el, label, back) => { el.textContent = label; setTimeout(() => { el.textContent = back; }, 2000); };
+    await ask({ title: 'Back up the key', code: text,
+      lines: ['Keep a copy somewhere safe: you need the key to connect from another browser or device.'],
+      buttons: [
+        { id: 'copy', label: 'Copy', run: el => {
+          const c = root.navigator && root.navigator.clipboard;
+          if (!c || !c.writeText) { flashBtn(el, 'Select the text to copy it', 'Copy'); return; }
+          c.writeText(text).then(() => flashBtn(el, 'Copied', 'Copy'), () => flashBtn(el, 'Select the text to copy it', 'Copy'));
+        } },
+        { id: 'download', label: 'Download', run: () => downloadKey(name, keyHex) },
+        { id: 'ok', label: 'Done', primary: true }] });
+  }
   function downloadKey(name, keyHex) {
-    const s = keyStore();
-    const text = keyHex ? ['OpenDisplay key backup', 'Device: ' + name, 'Key: ' + keyHex,
-      'Anyone with this key can control the display and read its WiFi password.', ''].join('\n') : s.exportText(name);
+    const text = keyText(name, keyHex);
     if (!text) return;
     try {
       const blob = new root.Blob([text], { type: 'text/plain' });
@@ -295,7 +330,7 @@
   function notifyRotated(name, keyHex) {
     const lines = [txt('legacy_key_rotated')];
     if (P.sec27Of && lastStored && (P.sec27Of(lastStored) || {}).flags & P.SEC_FLAG.SHOW_KEY_ON_SCREEN) lines.push(txt('rotation_done_show_key'));
-    showNotice({ lines, actions: [{ label: 'Back up this key', run: () => downloadKey(name, keyHex) }] });
+    showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
   }
   /** A notice that stays until dismissed and blocks nothing (textContent only). */
   function showNotice({ lines, actions = [] }) {
@@ -318,12 +353,23 @@
   }
 
   // ---- the wizard ------------------------------------------------------------------------
-  async function runWizard({ status, ident = null, choice = null }) {
+  /** Does the page want this display protected by a key? (Its encryption switch, or WiFi.) */
+  function wantsKey() { return typeof tbWantsKey === 'function' ? !!tbWantsKey() : true; }
+  const CLAIM_STATES = ['virgin', 'fresh', 'gesture'];
+
+  async function runWizard({ status, ident = null, choice = null, asked = false }) {
     const sp = setupParams(root.location ? root.location.search : '');
     const plan = W.planWizard({ trigger: sp ? 'qr' : 'toolbox', status, ident, choice,
       url: sp ? { status: sp.newer ? 'generic' : 'setup', kind: sp.kind, name: sp.name, newerFormat: sp.newer, preset: { b: null, d: null, p: null } } : null,
       noRotate: keyStore().noRotateFor(deviceName()) });
     addLog('Setup: ' + plan.state + (plan.entry ? ', step ' + plan.entry : ''), 'info');
+    // Claim mode, but the page was told not to protect this display: leave it unclaimed. The
+    // Security dialog can still claim it later (asked = true).
+    if (!asked && CLAIM_STATES.includes(plan.state) && !wantsKey()) {
+      addLog(txt('use_without_key'), 'info');
+      if (plan.entry === 'configure') tbFlash('Choose the board and display, then write the configuration.', 'info');
+      return;
+    }
     if (plan.offer.length) {
       const a = await ask({ title: 'Set up security', lines: plan.textKeys.map(k => txt(k)),
         buttons: [{ id: 'no_key', label: 'Use without a key' }, { id: 'claim', label: 'Claim', primary: true }] });
@@ -333,7 +379,7 @@
       if (!g) return;
       const st = await link.own(ss => ss.readStatus());
       if (!st || !st.claimMode) { tbFlash(txt('not_in_claim_mode')); return; }
-      return runWizard({ status: st });
+      return runWizard({ status: st, asked: true });
     }
     if (plan.entry === 'configure') {
       tbFlash(txt('awaiting_claim') + ' Choose the board and display, then write the configuration. The claim follows.', 'info');
@@ -364,6 +410,7 @@
       }));
       addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
       if (!res.codeChecked) addLog('Claimed without checking the code.', 'warning');
+      if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
       if (pendingSecrets) await writeSecretsAfterClaim();
       return true;
     } catch (e) {
@@ -399,6 +446,13 @@
     if (!link || link.mode !== 'sec2') return bytes;
     const sess = link.session, st = sess.status || {};
     let blob = Uint8Array.from(bytes);
+    // On an unclaimed device the key comes from the claim, never from 0x27 (a 2.x-style key
+    // there is refused, and would not be the key the device ends up with). Leave it out.
+    const s27in = !st.claimed && P.sec27Of ? P.sec27Of(blob) : null;
+    if (s27in && s27in.key && Array.from(s27in.key).some(b => b)) {
+      blob = P.zeroKeyField(blob);
+      addLog('The key field of the security settings is left empty: the claim sets the key.', 'info');
+    }
     const chk = P.clientWriteCheck(blob, { sec2: true, claimed: !!st.claimed,
       kDev: sess.key ? S.hexToBytes(sess.key) : null, legacySecrets: !!st.legacySecretsOpen });
     if (!chk.ok && chk.textKey === 'secrets_need_key') {
@@ -484,12 +538,12 @@
     const buttons = [CANCEL];
     if (st && !st.claimed) buttons.push({ id: 'claim', label: 'Claim', primary: true });
     if (sess.hasSession) buttons.push({ id: 'rotate', label: 'Replace the key' }, { id: 'unclaim', label: 'Unclaim' });
-    if (s.hasAnyKey(name)) buttons.push({ id: 'download', label: 'Download the key' }, { id: 'forget', label: 'Forget the key' });
+    if (s.hasAnyKey(name)) buttons.push({ id: 'show', label: 'Show the key' }, { id: 'forget', label: 'Forget the key' });
     const a = await ask({ title: 'Security', lines, buttons, checkbox: { label: txt('no_rotate_this_display'), checked: s.noRotate(name) } });
     if (!a) return;
     const id = typeof a === 'string' ? a : a.id;
     if (a && typeof a === 'object') s.setNoRotate(name, !!a.checked);
-    if (id === 'claim') return runWizard({ status: st });
+    if (id === 'claim') return runWizard({ status: st, asked: true });
     if (id === 'rotate') {
       try { await link.own(async ss => { await ss.rotate({ beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
@@ -497,7 +551,7 @@
       if ((await ask({ title: 'Unclaim', lines: [txt('unclaim_confirm')], buttons: [CANCEL, { id: 'ok', label: 'Unclaim', primary: true }] })) !== 'ok') return;
       try { await link.own(ss => ss.unclaim()); tbFlash('Unclaimed.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
-    if (id === 'download') downloadKey(name, null);
+    if (id === 'show') await showKey(name, null);
     if (id === 'forget') s.forget(name);
   }
 
@@ -553,5 +607,5 @@
   try { addSecurityButton(); addClaimModeOption(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
   root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, runWizard, claim,
-    securityMenu, setClaimModeScan, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+    securityMenu, showKey, setClaimModeScan, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);

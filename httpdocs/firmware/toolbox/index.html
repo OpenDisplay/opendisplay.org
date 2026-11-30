@@ -624,6 +624,9 @@ function tbFlash(message, kind) {
   el._t = setTimeout(function() { el.classList.remove('is-visible'); }, 5000);
 }
 let lastAutoInstallRedirectKeyHex = null;
+// Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
+// screen; never put in a link (the BLE Tester reads it from this browser's key store).
+let tbClaimedKeyHex = null;
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -3913,8 +3916,39 @@ async function startSimpleAutoInstall() {
     updateStepStates();
   }
 }
+/** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
+function tbDeviceSec2() {
+  return !!(bleLib && bleLib.sec2Link && bleLib.sec2Link.mode === 'sec2');
+}
+/**
+ * Should a display in claim mode be claimed (protected by a key)? The "Protect with an
+ * encryption key" switch says so, and WiFi needs a key. Read by toolbox-sec2.js.
+ */
+function tbWantsKey() {
+  if (isWifiEnabledInUi()) return true;
+  const encSlider = document.getElementById('initRandomEncryptionSlider');
+  const board = simpleConfigSelections && simpleConfigSelections.driverBoard;
+  return !!(encSlider && encSlider.checked) && boardSupportsEncryption(board);
+}
+/** toolbox-sec2.js: the display was claimed with `keyHex` (already in the key store). */
+function tbOnClaimed(name, keyHex) {
+  tbClaimedKeyHex = keyHex || null;
+  lastAutoInstallRedirectKeyHex = null;
+  tbRenderDoneKey();
+}
+/** The key box of the done screen: the claimed key on firmware 3, else the 0x27 key. */
+function tbRenderDoneKey() {
+  const keyBox = document.getElementById('tbDoneKey');
+  if (!keyBox) return;
+  const key = tbClaimedKeyHex || lastAutoInstallRedirectKeyHex;
+  keyBox.hidden = !key;
+  document.getElementById('tbDoneKeyValue').textContent = (key || '').toUpperCase();
+  const tester = document.getElementById('tbDoneTesterLink');
+  if (tester && tester.textContent === 'Send an image') tester.href = displayTesterUrlForDevice();
+}
 // One key per setup run: generated when configuring starts, reused by every rebuild.
 function newSetupKey() {
+  tbClaimedKeyHex = null;
   const encSlider = document.getElementById('initRandomEncryptionSlider');
   const locked = (encSlider && encSlider.checked) || isWifiEnabledInUi();
   if (!locked) { setupKeyHex = null; return; }
@@ -3940,9 +3974,12 @@ function showDone(kind) {
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
-    text.textContent = 'It restarts in a moment.';
-    keyBox.hidden = !lastAutoInstallRedirectKeyHex;
-    document.getElementById('tbDoneKeyValue').textContent = (lastAutoInstallRedirectKeyHex || '').toUpperCase();
+    // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
+    // replaces this text's promise once it is made.
+    text.textContent = tbDeviceSec2() && tbWantsKey() && !tbClaimedKeyHex
+      ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
+      : 'It restarts in a moment.';
+    tbRenderDoneKey();
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';
     tester.className = 'bt-btn bt-btn--primary';
@@ -4417,7 +4454,9 @@ function mergeSimpleConfigToFull(opts) {
     encSlider.checked = true;
     encSlider.disabled = true;
   }
-  if (encSlider && encSlider.checked && boardSupportsEncryption(simpleConfigSelections.driverBoard)) {
+  // Firmware 3 (SEC2) makes its key in the claim (toolbox-sec2.js); a 2.x-style 0x27 key would be
+  // refused on the unclaimed device and is not the key it ends up with, so none is written.
+  if (encSlider && encSlider.checked && boardSupportsEncryption(simpleConfigSelections.driverBoard) && !tbDeviceSec2()) {
     if (!setupKeyHex) newSetupKey();
     const keyHex = setupKeyHex;
     lastAutoInstallRedirectKeyHex = keyHex;
@@ -5006,6 +5045,9 @@ function configEncryptionEnabled() {
 }
 // Whatever key the device now has is the one to remember; no key means nothing to remember.
 function tbSyncKeyAfterWrite() {
+  // Firmware 3 keeps its keys in the SEC2 key store (toolbox-sec2.js); a 0x27 key is never
+  // written to an unclaimed one, and a claimed one keeps the key it has.
+  if (tbDeviceSec2()) { lastAutoInstallRedirectKeyHex = null; return ''; }
   const name = toolboxDeviceName();
   const key = configKeyHex();
   if (key) tbRememberKey(name, key); else tbForgetKey(name);

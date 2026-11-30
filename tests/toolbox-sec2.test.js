@@ -183,7 +183,15 @@ const notices = w => w.ctx.document.body.children.filter(c => c.className === 't
 test('a migrated 2.x key rotates AUTOMATICALLY: no prompt, then one notice with a key backup', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev, origin: 'LEGACY' });
-  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) } });
+  let shownKey = null, downloaded = null;
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
+    // "Back up this key" opens the key as text (with Copy and Download).
+    dlg => {
+      shownKey = (dlg.all().find(x => x.tag === 'pre') || {}).textContent;
+      dlg.all().find(x => x.tag === 'button' && x.dataset.id === 'download').onclick();
+      return { button: 'ok' };
+    }
+  ] });
   await w.connect();
   assert.equal(w.shown.length, 0, 'no dialog');
   assert.notEqual(S.bytesToHex(dev.kDev), S.bytesToHex(kDev), 'rotated');
@@ -196,13 +204,12 @@ test('a migrated 2.x key rotates AUTOMATICALLY: no prompt, then one notice with 
   assert.match(n[0].text(), /factory reset/);
   const backup = n[0].all().find(x => x.tag === 'button' && x.textContent === 'Back up this key');
   assert.ok(backup);
-  let downloaded = null;
-  const origCreate = w.ctx.document.createElement;
   w.ctx.URL.createObjectURL = b => { downloaded = b.p.join(''); return 'blob:x'; };
   w.ctx.URL.revokeObjectURL = () => {};
   backup.onclick();
-  assert.ok(downloaded && downloaded.includes(S.bytesToHex(dev.kDev)), 'the backup holds the new key');
-  w.ctx.document.createElement = origCreate;
+  await new Promise(r => setImmediate(r));
+  assert.ok(shownKey && shownKey.includes(S.bytesToHex(dev.kDev)), 'the dialog shows the new key as text');
+  assert.ok(downloaded && downloaded.includes(S.bytesToHex(dev.kDev)), 'the download holds the new key');
   // Next connect: the key is not legacy any more; nothing more is said.
   dev.disconnect(); w.ble.sec2Link.onDisconnect();
   await w.connect();
@@ -369,4 +376,67 @@ test('M1: unreadable saved keys are never overwritten; the owner may set them as
   for (const k of ['opendisplay.sec2.devices']) keys.push(w2.localStorage.getItem(k));
   assert.notEqual(keys[0], bad, 'a new list');
   assert.ok(JSON.parse(keys[0]).devices[NAME], 'holds this display');
+});
+
+// Issue #216: a tag set up with the encryption switch off stays unclaimed; the done screen gets
+// the key the claim made (not a 0x27 key); a 0x27 key never reaches an unclaimed device; the key
+// can be read as text (iOS browsers ignore downloads).
+test('#216: claim mode with the encryption switch off: no claim, no dialog', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+  dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x29);
+  const w = world({ dev });
+  w.ctx.tbWantsKey = () => false;
+  await w.connect();
+  assert.equal(w.shown.length, 0, 'no verify or code dialog');
+  assert.equal(dev.claimed, false);
+  assert.equal(w.TbSec2.keyStore().hasAnyKey(NAME), false);
+  assert.ok(w.logs.some(([, m]) => /Use without a key/.test(m)));
+});
+
+test('#216: the switch on (default): claimed, and the page is handed the claimed key', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+  dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x29);
+  const w = world({ dev, answers: [() => ({ button: 'yes' }), (dlg, W) => ({ button: 'ok', value: S.formatCode(W.dev.lastCode) })] });
+  const got = [];
+  w.ctx.tbWantsKey = () => true;
+  w.ctx.tbOnClaimed = (name, key) => got.push([name, key]);
+  await w.connect();
+  assert.equal(dev.claimed, true);
+  assert.deepEqual(got, [[NAME, S.bytesToHex(dev.kDev)]], 'the key the device holds');
+});
+
+test('#216: a 0x27 key on an unclaimed device is left out of the write, nothing asked', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+  dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x00, 0x29, 0, 0, 0, 0, 0);
+  const w = world({ dev });
+  await w.connect();
+  const s27 = new Uint8Array(64); s27[0] = 1; s27.fill(0x4e, 1, 17);
+  await w.ble.writeConfig(P.buildBlob([sysPkt(), { number: 0, type: 0x27, body: s27 }]));
+  assert.equal(w.shown.length, 0);
+  assert.ok(dev.config, 'written');
+  const stored = P.sec27Of(dev.config);
+  assert.ok(stored && stored.key.every(b => b === 0), 'no key stored');
+});
+
+test('#216: Security > Show the key: the key as text, with Copy and Download', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const copied = [];
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
+    () => ({ button: 'show' }),
+    dlg => {
+      const pre = dlg.all().find(x => x.tag === 'pre');
+      assert.ok(pre && /4242424242424242/i.test(pre.textContent), 'the key is shown as text');
+      const btn = id => dlg.all().find(x => x.tag === 'button' && x.dataset.id === id);
+      assert.ok(btn('download'), 'Download is still offered');
+      btn('copy').onclick();
+      assert.equal(dlg.open, true, 'Copy keeps the dialog open');
+      return { button: 'ok' };
+    }
+  ] });
+  w.ctx.navigator.clipboard = { writeText: async t => { copied.push(t); } };
+  await w.connect();
+  await w.TbSec2.securityMenu();
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /4242424242424242/i);
 });

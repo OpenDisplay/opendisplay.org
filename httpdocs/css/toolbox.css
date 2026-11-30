@@ -618,6 +618,7 @@ input[type=file]{background:var(--card-background)!important;border:1.5px solid 
 .tb-dialog .tb-field__error{min-height:0;margin:6px 0 0}
 .page-inner.tool-ui .tb-dialog__remember{margin:14px 0 16px}
 .tb-dialog .tb-actions{grid-template-columns:1fr 1fr}
+.tb-dialog__code{margin:4px 0 12px;padding:10px;border:1px solid var(--od-paper-line);border-radius:8px;white-space:pre-wrap;word-break:break-all;font-size:.82rem;user-select:all;-webkit-user-select:all}
 
 /* Busy feedback, as in the BLE Tester: a working button keeps its colour and says what's happening.
    With a percentage it fills; without one it pulses. Afterwards it briefly shows how it went. */
