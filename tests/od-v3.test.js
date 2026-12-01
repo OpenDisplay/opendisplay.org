@@ -87,9 +87,9 @@ test('config size limit per target and generation', () => {
   assert.equal(V3.configSizeLimit('bg22', 'unknown'), 2048);
   assert.equal(V3.configSizeLimit('nrf52811', 'v2'), 512);
   assert.equal(V3.configSizeLimit('nrf52811', 'v3'), 2000);
-  assert.equal(V3.configSizeLimit('esp32', 'v3'), 4096);
+  assert.equal(V3.configSizeLimit('esp32', 'v3'), 4000, '20 chunks x 200 B');
   assert.equal(V3.configSizeLimit('nrf52840', 'v2'), 4096);
-  assert.equal(V3.configSizeLimit('nrf54', 'v3'), 4096);
+  assert.equal(V3.configSizeLimit('nrf54', 'v3'), 4000);
   assert.equal(V3.targetFromIcType('0x6'), 'bg22');
   assert.equal(V3.targetFromIcType(5), 'nrf52811');
   assert.equal(V3.targetFromIcType(9), 'esp32');
@@ -619,7 +619,7 @@ test('Telink: fw_target 0x06, install type and class', () => {
   assert.deepEqual(V3.deviceTargetClass({ identTarget: 6, target: 'telink' }), { cls: 'telink', how: 'read-ident', restrictive: false });
   assert.equal(V3.deviceTargetClass({ identTarget: 6, target: 'esp32' }).cls, V3.RESTRICTIVE_CLASS);
   assert.equal(V3.TARGET_CLASS_LIMITS.telink.window, false);
-  assert.equal(V3.configSizeLimit('telink', 'v3'), 4096);
+  assert.equal(V3.configSizeLimit('telink', 'v3'), 4000);
   assert.equal(V3.targetSupportsEncryption('telink'), true);
   assert.equal(V3.panelNeedsDriveData(0xF001), true);
   assert.equal(V3.panelNeedsDriveData(0xF002), true);
@@ -685,8 +685,11 @@ test('SEC2 client walk: 0x2C data_extended is 288 B, as in the firmware (DataExt
 });
 
 test('M3: the device-reported max_config and the claimed device\'s 0x27 insert are part of the size check', () => {
-  // READ_IDENT max_config 4000 (od_cmd_ident.c:33-34) wins over the 4096 table value.
-  assert.equal(V3.checkConfigSize(4050, 'esp32', 'v3').ok, true, 'table only');
+  // READ_IDENT max_config (od_cmd_ident.c:33-34) wins when it is below the table value; without
+  // it a 3.x ESP32 gets 4000 too (20 chunks x 200 B, od_config_asm.h).
+  assert.equal(V3.checkConfigSize(4050, 'esp32', 'v3').ok, false, 'table only: 4000');
+  assert.equal(V3.checkConfigSize(4050, 'esp32', 'v2').ok, true, '2.x keeps 4096');
+  assert.equal(V3.checkConfigSize(3990, 'esp32', 'v3', { deviceMax: 3900 }).limit, 3900);
   const r = V3.checkConfigSize(4050, 'esp32', 'v3', { deviceMax: 4000 });
   assert.equal(r.ok, false); assert.equal(r.limit, 4000);
   assert.equal(V3.checkConfigSize(4000, 'esp32', 'v3', { deviceMax: 4000 }).ok, true);

@@ -266,15 +266,18 @@
    * Largest config (outer packet, header + CRC included) the target stores.
    *   BG22 3.x 3120 (shared/profiles.cmake), BG22 2.x 2048 (Firmware_Silabs, truncates silently),
    *   nRF52811 3.x 2000 (Firmware_NRF 3.0, READ_IDENT max_config), legacy Firmware_NRF 2.x 512,
-   *   ESP32 / nRF52840 / nRF54 4096; Telink TLSR825x 4096 (3.x only, provisional target).
+   *   ESP32 / nRF52840 / nRF54 4096 on 2.x; Telink TLSR825x (3.x only, provisional target).
+   *   Firmware 3.x stores 4096 there but transfers at most 20 chunks of 200 B = 4000
+   *   (Firmware_Unified od_config_asm.h OD_CONFIG_ASM_MAX_TRANSFERABLE; READ_IDENT says 4000).
    * BG22 with an unknown generation gets the 2.x cap: the smaller one is the safe one.
    */
   function configSizeLimit(target, gen) {
     switch (target) {
       case 'bg22': return gen === 'v3' ? 3120 : 2048;
       case 'nrf52811': return gen === 'v3' ? 2000 : 512;
-      case 'esp32': case 'nrf52840': case 'nrf54': case 'telink': return 4096;
-      default: return 4096;
+      case 'esp32': case 'nrf52840': case 'nrf54': return gen === 'v2' ? 4096 : 4000;
+      case 'telink': return 4000;
+      default: return gen === 'v2' ? 4096 : 4000;
     }
   }
   /**
