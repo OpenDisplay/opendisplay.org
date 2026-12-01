@@ -5565,6 +5565,17 @@ class OpenDisplayBLE {
             mode !== this.directWriteState.requestedDriveMode) {
           this.log(`Device substituted drive mode ${mode} for requested ` +
                    `${this.directWriteState.requestedDriveMode} (temperature policy)`, 'warning');
+          // M6: under SUBSTITUTE the device now expects mode 0's frame (one pass, the 0x20 scheme;
+          // Firmware_Unified docs/CONFIG_DRIVEN_DISPLAY.md "Fallback to mode 0"), not the
+          // multi-pass frames prepared here. Streaming them on would overrun what it adopted.
+          if (passes !== (this.directWriteState.passes || 1)) {
+            const err = new Error(`The display is outside this drive mode's temperature range and switched to its standard mode (${mode}). ` +
+              'Nothing more was sent. Choose the standard drive mode and send the image again.');
+            err.code = 'drive_temp_substituted';
+            err.substitutedMode = mode;
+            this._abortDirectWrite(err);
+            return true;
+          }
         }
       }
       responseType = 0x70;

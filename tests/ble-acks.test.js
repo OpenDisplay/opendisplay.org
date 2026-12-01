@@ -195,3 +195,23 @@ test('M4: firmware 3.x short upload NACKs [FF][cmd] and [FF][cmd][00] end the up
   assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x76), ''), true);
   assert.equal(fellBack, true);
 });
+
+test('M6: a temperature substitution to a single-pass mode stops the multi-pass upload with the reason', () => {
+  const run = (ack) => {
+    const b = ble();
+    let done = null, sent = 0;
+    b.directWriteState = { active: true, passes: 3, requestedDriveMode: 2, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    b.sendNextDirectWriteChunk = () => { sent++; };
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.from(ack), ''), true);
+    return { done, sent };
+  };
+  const sub = run([0x00, 0x85, 0x00, 0x01, 0x7f]);
+  assert.equal(sub.sent, 0, 'no multi-pass frames after the substitution');
+  assert.equal(sub.done.ok, false);
+  assert.equal(sub.done.err.code, 'drive_temp_substituted');
+  assert.match(sub.done.err.message, /temperature range/);
+  const same = run([0x00, 0x85, 0x02, 0x03, 0x14]);
+  assert.equal(same.sent, 1, 'the requested mode: frames go out');
+  assert.equal(same.done, null);
+});
