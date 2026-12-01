@@ -4246,6 +4246,9 @@
                                                { codeMap: deviceDriveModes.codeMap });
       } else if (driveMode) {
         extra.driveModeIndex = driveMode.modeIndex;
+        // A mode with its own pixel format (0xAE colour_scheme; 0xFF = the display's): the device
+        // sizes and draws the frame in it (an IT8951 panel's "gray16" is 16 grey levels).
+        if (driveMode.colorScheme !== 0xFF && driveMode.colorScheme < 10) colorScheme = driveMode.colorScheme;
         // The unit's own palette (0xB0): each colour goes on the wire as its stored panel
         // code, never through code_map (0xB1) or the 2.x yellow/red swap.
         const unit = unitPaletteInfo();

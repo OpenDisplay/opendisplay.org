@@ -215,3 +215,23 @@ test('M6: a temperature substitution to a single-pass mode stops the multi-pass 
   assert.equal(same.sent, 1, 'the requested mode: frames go out');
   assert.equal(same.done, null);
 });
+
+test('a single-pass drive mode other than 0 goes out on 0x0085 with its mode, never PIPE or partial', async () => {
+  const b = ble();
+  let prepared = null;
+  b._startFullUpload = p => { prepared = p; };
+  b._beginPartialDirectWrite = () => { throw new Error('no partial for a named mode'); };
+  const W = 16, H = 2, data = new Uint8ClampedArray(W * H * 4).fill(255);
+  const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ data, width: W, height: H }) }) };
+  // E1003 "gray16": mode 2, colour scheme 6 (4 bpp), single pass; the device advertises PIPE.
+  await b.sendCanvasToDisplay(canvas, 6, { driveModeIndex: 2, transmissionModes: 0x10, partialUpdateSupport: 1 });
+  assert.ok(prepared, 'a full upload');
+  assert.match(prepared.startCommandHex, /^008502/, '0x0085 naming mode 2');
+  assert.equal(prepared.requestedDriveMode, 2);
+  assert.equal(b._pipeEligible(prepared), false, 'PIPE cannot name a mode');
+  assert.equal(prepared.passes, 1);
+  // Mode 0 (or no mode) keeps the 0x0070 path.
+  prepared = null;
+  await b.sendCanvasToDisplay(canvas, 6, { driveModeIndex: 0 });
+  assert.match(prepared.startCommandHex, /^0070/);
+});

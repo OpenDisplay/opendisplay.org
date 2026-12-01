@@ -5063,7 +5063,10 @@ class OpenDisplayBLE {
       this.log('This panel takes its frame in a split or reordered layout: sending a full frame instead of a partial update.', 'info');
       partialMode = PARTIAL_UPDATE_NONE;
     }
-    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0;
+    // A named drive mode other than 0 is a full write in that mode (0x0085); a partial update
+    // (0x0076 / PIPE partial) cannot name one.
+    const namedMode = driveModeIndex !== null && driveModeIndex !== undefined && (driveModeIndex & 0xFF) !== 0;
+    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0 && !namedMode;
     let paletteBuffer = null;
     let paletteWidth = 0;
     let paletteHeight = 0;
@@ -5127,7 +5130,10 @@ class OpenDisplayBLE {
       // form here and the compressed branch then rebuilt it as '0070', so a
       // multi-pass upload silently went out on the legacy opcode and the device
       // answered FF 70 -- it had been told nothing about the mode or the 3x size.
-      const useDriveWrite = isMultipass;
+      // A single-pass mode other than 0 needs 0x0085 too: 0x0070 (and PIPE 0x0080) cannot name a
+      // mode, so the device would draw mode 0 in the display's own colour scheme (an IT8951
+      // panel's "gray16" sent that way came out as mode 0 "full", monochrome).
+      const useDriveWrite = isMultipass || namedMode;
       let startPrefixHex = '0070';
       let requestedDriveMode = null;
       if (useDriveWrite) {
@@ -5690,6 +5696,8 @@ class OpenDisplayBLE {
    * has not already probed the device as pipe-unsupported.
    */
   _pipeEligible(prepared) {
+    // PIPE START cannot name a drive mode; an upload that does goes out on 0x0085.
+    if (prepared.requestedDriveMode != null) return false;
     return prepared.transmissionModes != null &&
            (prepared.transmissionModes & TRANSMISSION_MODE_PIPE_WRITE) !== 0 &&
            !(this.pipeProbe.probed && !this.pipeProbe.supported);

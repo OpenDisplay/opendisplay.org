@@ -2517,7 +2517,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (wrap) wrap.hidden = !value;
         }
         function getScheme() {
-            return clampScheme(document.getElementById('colorSchemeSelect')?.value || '0');
+            // The selected drive mode's own pixel format when it has one (currentColorScheme).
+            return clampScheme(String(currentColorScheme()));
         }
 
         /** CIELAB (D65) -> '#rrggbb'. Inverse of the encoder's sRGB->Lab. */
@@ -3214,7 +3215,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }
             ctx.fillStyle = 'black';
             ctx.fillText(text, x, y);
-            const colorScheme = parseInt(document.getElementById('colorSchemeSelect').value) || 0;
+            const colorScheme = currentColorScheme();
             if (colorScheme >= 1 && colorScheme !== 6) {
                 let y2 = y + fontSize * 0.7;
                 ctx.fillStyle = 'rgb(255, 0, 0)';  // Pure red - exact display color
@@ -3277,8 +3278,17 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         let ditherQueued = false;
         let coarsePreview = false;
 
+        /**
+         * The pixel format the upload is encoded in. A selected single-pass drive mode with its own
+         * colour scheme (0xAE byte 14; 0xFF = the display's) wins: the device sizes and draws the
+         * frame in the mode's scheme (Firmware_Unified od_cmd_drive.c native_begin), e.g. an
+         * IT8951 panel set up monochrome drawing its "gray16" mode in 16 grey levels.
+         */
         function currentColorScheme() {
-            return parseInt(document.getElementById('colorSchemeSelect').value) || 0;
+            const base = parseInt(document.getElementById('colorSchemeSelect').value) || 0;
+            const m = selectedDriveMode();
+            if (m && m.passes === 1 && m.colorScheme !== 0xFF && m.colorScheme < 10) return m.colorScheme;
+            return base;
         }
         /**
          * The selected multi-pass mode's measured palette as {r,g,b}, or null.
