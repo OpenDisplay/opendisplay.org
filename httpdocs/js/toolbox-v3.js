@@ -450,6 +450,11 @@ const TB_USER_EXTENDED_FIELDS = ['friendly_name', 'device_location', 'device_id'
 function tbRefreshablePreset(ident) {
   if (!ident || !ident.driverBoard || !ident.display) return null;
   if (typeof applySimpleSelection !== 'function' || typeof mergeSimpleConfigToFull !== 'function') return null;
+  // The board the stored indexes name must be this chip: indexes from another preset file (or a
+  // config moved between boards) would rebuild the wrong board.
+  const sys = instances && instances.packets && instances.packets.find(p => String(p.pid) === '1' && p.fields);
+  const want = ident.driverBoard.systemConfig && ident.driverBoard.systemConfig.ic_type;
+  if (sys && want != null && sys.fields.ic_type != null && tbFieldNum(sys.fields.ic_type) !== tbFieldNum(want)) return null;
   const a = tbDisplayAvailability(ident.display, tbDeviceGeneration(), ident.driverBoard);
   return a && a.selectable ? ident : null;
 }
@@ -459,10 +464,25 @@ function tbRefreshablePreset(ident) {
  * user's 0x2C strings and the Wi-Fi bit of communication_modes are carried over. Without an
  * identified power preset the stored power packet stays.
  */
+function tbFieldNum(v) {
+  if (v == null || String(v).trim() === '') return null;
+  const n = typeof parseValueToNumber === 'function' ? parseValueToNumber(v) : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+/** Set `bit` of field `k` in `to` as it is in `from` (both packets' fields; hex string out). */
+function tbCarryFlagBit(to, from, k, bit) {
+  if (!to || !from || !bit) return;
+  const a = tbFieldNum(to[k]) || 0, b = tbFieldNum(from[k]) || 0;
+  to[k] = '0x' + (((a & ~bit) | (b & bit)) >>> 0).toString(16);
+}
 function tbApplyCurrentPreset(ident) {
   const old = instances.packets;
   const oldExt = old.find(p => String(p.pid) === '44');
   const oldSys = old.find(p => String(p.pid) === '1');
+  const first = (list, pid) => list.find(p => String(p.pid) === pid && p.fields
+    && (p.fields.instance_number == null || tbFieldNum(p.fields.instance_number) === 0));
+  const oldPower = first(old, '4'), oldDisp = first(old, '32'), oldLed = first(old, '33'), oldBuzzer = first(old, '41');
+  const oldPowerFields = oldPower ? Object.assign({}, oldPower.fields) : null;
   const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
   applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
   instances.packets = old.filter(p => !owned.has(String(p.pid)));
@@ -480,6 +500,21 @@ function tbApplyCurrentPreset(ident) {
   if (wifiBit && sys && oldSys && (toNum(oldSys.fields.communication_modes) & wifiBit)) {
     sys.fields.communication_modes = '0x' + ((toNum(sys.fields.communication_modes) | wifiBit) >>> 0).toString(16);
   }
+  // What the user chose, not the board: deep sleep, the mounting rotation, the button-press LED
+  // and buzzer options. Without an identified power preset the stored power packet stays whole
+  // (the merge fills the kept packet from the board's defaults).
+  const pk = instances.packets;
+  const power = first(pk, '4');
+  if (power && oldPowerFields) {
+    if (!ident.power) power.fields = oldPowerFields;
+    else if (oldPowerFields.deep_sleep_time_seconds != null) power.fields.deep_sleep_time_seconds = oldPowerFields.deep_sleep_time_seconds;
+  }
+  const disp = first(pk, '32');
+  if (disp && oldDisp && oldDisp.fields.rotation != null) disp.fields.rotation = oldDisp.fields.rotation;
+  const led = first(pk, '33');
+  if (led && oldLed && typeof OD_LED_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(led.fields, oldLed.fields, 'led_flags', OD_LED_FLAG_BUTTON_PRESS);
+  const buzzer = first(pk, '41');
+  if (buzzer && oldBuzzer && typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(buzzer.fields, oldBuzzer.fields, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS);
   return old;
 }
 /**
@@ -496,8 +531,9 @@ async function tbOfferCurrentPreset(ident, opts) {
       + 'We strongly recommend rebuilding them from the current preset for ' + label + ': '
       + 'it has the panel drive data and everything firmware 3 adds for this board.',
     lines: [
-      'Replaced from the current preset: board, display, power, buttons, LED, sensors and the panel drive data.',
-      'Kept: the name and location, Wi-Fi, encryption, Find My and actions.',
+      'Replaced from the current preset: board, display' + (ident.power ? ', power' : '') + ', buttons, LED, sensors and the panel drive data.',
+      'Kept: the name and location, rotation, deep sleep time, LED and buzzer button-press options, Wi-Fi, encryption, Find My and actions'
+        + (ident.power ? '.' : ', and the power settings.'),
       'Keep my settings only adds the drive data; anything else that is new for firmware 3 is missed.'
     ],
     okLabel: 'Use the current preset (recommended)',

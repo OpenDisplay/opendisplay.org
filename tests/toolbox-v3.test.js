@@ -14,7 +14,7 @@ const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(
   JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'simple_config_presets.json'), 'utf8')),
   require('./helpers/toolbox-compose.js').schemaOf());
 const drive = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'drive-presets.json'), 'utf8'));
-const SIZES = { 1: 22, 2: 22, 32: 46, 38: 160, 39: 64, 44: 100 };
+const SIZES = { 1: 22, 2: 22, 4: 32, 32: 46, 33: 12, 38: 160, 39: 64, 41: 16, 44: 100 };
 const schema = { packet_types: Object.fromEntries(Object.entries(SIZES).map(([k, n]) => [k, { fields: [{ name: 'body', size: String(n) }] }])) };
 
 function el() {
@@ -519,4 +519,50 @@ test('H3: migrating a built-in controller panel passes the read-back check (0xB3
   const ids = V3.walkConfig(w.stored, id => SIZES[id] ?? null).packets.map(p => p.id);
   assert.ok(ids.includes(0xB3)); assert.ok(!ids.includes(0xB1));
   assert.ok(!w.logs.some(([k]) => k === 'error'), JSON.stringify(w.logs));
+});
+
+test('M3: the current preset keeps deep sleep, rotation, the button-press flags and an unidentified power packet; another chip is not rebuilt', async () => {
+  const board = presets.driverBoards.find(b => b.id === 'ee04');
+  const display = presets.displays.find(d => d.id === 'ep29yr-168x384');
+  const old = (ic = '0x2') => [
+    { uid: 'a', pid: '1', fields: { ic_type: ic, communication_modes: '0x1' } },
+    { uid: 'b', pid: '2', fields: { simple_config_driver_index: String(board.index), simple_config_display_index: String(display.index) } },
+    { uid: 'p', pid: '4', fields: { battery_capacity_mah: '0x7d0', deep_sleep_time_seconds: '0x708' } },
+    { uid: 'c', pid: '32', fields: { instance_number: '0x0', panel_ic_type: '0x1e', rotation: '0x2' } },
+    { uid: 'l', pid: '33', fields: { instance_number: '0x0', led_flags: '0x10' } },
+    { uid: 'z', pid: '41', fields: { instance_number: '0x0', flags: '0x0' } }
+  ];
+  const page = ctx => ({
+    OD_COMM_MODE_WIFI: 0x4, OD_LED_FLAG_BUTTON_PRESS: 0x10, OD_BUZZER_FLAG_BUTTON_PRESS: 0x2,
+    parseValueToNumber: v => Number(v),
+    applySimpleSelection(t) { ctx.selected = t; },
+    mergeSimpleConfigToFull() {
+      // As the page does: the kept 0x04 is overwritten from the board's defaults and the slider (0).
+      const kept = ctx.instances.packets.find(p => p.pid === '4');
+      const pw = { battery_capacity_mah: '0x3e8', deep_sleep_time_seconds: '0' };
+      if (kept) kept.fields = pw; else ctx.instances.packets.push({ uid: 'n0', pid: '4', fields: pw });
+      ctx.instances.packets.push(
+        { uid: 'n1', pid: '1', fields: { ic_type: '0x2', communication_modes: '0x1' } },
+        { uid: 'n2', pid: '2', fields: { simple_config_driver_index: String(board.index) } },
+        { uid: 'n3', pid: '32', fields: { instance_number: '0x0', panel_ic_type: '0x1e', rotation: '0x0' } },
+        { uid: 'n4', pid: '33', fields: { instance_number: '0x0', led_flags: '0x1' } },
+        { uid: 'n5', pid: '41', fields: { instance_number: '0x0', flags: '0x3' } });
+      const plan = V3.planMigration({ packets: ctx.instances.packets, gen: 'v3', db: ctx.__api.db, targetClass: 'default' });
+      ctx.instances.packets = V3.applyMigration(ctx.instances.packets, plan, () => 'u' + Math.random());
+    }
+  });
+  const w = makeWorld({ packets: old(), page });
+  assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+  assert.equal(w.asked[0].ok, 'Use the current preset (recommended)');
+  const pk = w.ctx.instances.packets;
+  const f = pid => pk.find(p => p.pid === pid).fields;
+  assert.deepEqual({ ...f('4') }, { battery_capacity_mah: '0x7d0', deep_sleep_time_seconds: '0x708' }, 'no power preset identified: the stored power packet stays');
+  assert.equal(f('32').rotation, '0x2', 'rotation kept');
+  assert.equal(Number(f('33').led_flags), 0x11, 'LED button-press bit kept, the rest from the preset');
+  assert.equal(Number(f('41').flags), 0x1, 'buzzer button-press bit kept off');
+  // Stored indexes that name a board with another chip: no rebuild offered.
+  const other = makeWorld({ packets: old('0x1'), page });
+  await other.api.tbMigrateIfNeeded();
+  assert.notEqual(other.asked[0] && other.asked[0].ok, 'Use the current preset (recommended)');
+  assert.equal(other.ctx.selected, undefined);
 });
