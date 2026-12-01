@@ -680,7 +680,7 @@
     }
     // Firmware 3.x: 4-colour codes from the device's 0xB1 code_map; 2.x: null (unchanged path).
     function deviceCodeMap4() {
-      if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(designerFirmwareVersion))) return null;
+      if (!OpenDisplayV3.deviceIsConfigDriven(designerFirmwareVersion, deviceDriveModes)) return null;
       return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
     }
     // Drive modes read off the CONNECTED device (config packets 0xAE/0xB0/0xB1).

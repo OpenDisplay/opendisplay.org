@@ -90,6 +90,16 @@
     return major >= 3 ? 'v3' : 'v2';
   }
   function isConfigDriven(gen) { return gen === 'v3'; }
+  /**
+   * Does the connected device pack frames the 3.x way? The firmware version decides when it was
+   * read; while it is unknown (the read failed or is still on its way), the config does: 0xAE
+   * modes and the 0xB1 code map exist only on 3.x. `driveModes` is extractDriveModes()'s result.
+   */
+  function deviceIsConfigDriven(version, driveModes) {
+    const g = firmwareGeneration(version);
+    if (g !== 'unknown') return isConfigDriven(g);
+    return !!(driveModes && ((driveModes.modes && driveModes.modes.length) || driveModes.codeMap));
+  }
 
   /**
    * Which generation the preset picker builds for (maintainer decision 2026-11-11): the
@@ -1600,7 +1610,7 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
-    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,

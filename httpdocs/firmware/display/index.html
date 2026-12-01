@@ -1260,11 +1260,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
          * unknown: null (2.x ignores those bytes and packs scheme 8 itself).
          */
         function deviceFrameLayout() {
-            if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview))) return null;
+            if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
             return displayFrameLayout || OpenDisplayFrameLayout.IDENTITY;
         }
         function deviceCodeMap4() {
-            if (!OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview))) return null;
+            if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
             return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
         }
 

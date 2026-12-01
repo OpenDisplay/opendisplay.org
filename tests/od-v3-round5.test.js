@@ -196,3 +196,20 @@ test('M13: the 0x27 the device inserts, its read view and the unclaimed SHOW_KEY
   const bad = P.buildBlob([sys]); bad[bad.length - 1] ^= 0xff;
   assert.equal(V3.verifyDriveReadback(bad, size).reason, 'read-back CRC mismatch');
 });
+
+test('M7: frame packing follows the config while the firmware version is unknown', () => {
+  const none = { modes: [], codeMap: null };
+  const v3cfg = { modes: [{ modeIndex: 0 }], codeMap: null };
+  assert.equal(V3.deviceIsConfigDriven(null, v3cfg), true, 'no version yet: 0xAE says 3.x');
+  assert.equal(V3.deviceIsConfigDriven(undefined, { modes: [], codeMap: [0, 1, 3, 2] }), true, '0xB1 says 3.x');
+  assert.equal(V3.deviceIsConfigDriven(null, none), false);
+  assert.equal(V3.deviceIsConfigDriven('3.3.0', none), true);
+  assert.equal(V3.deviceIsConfigDriven('2.7.0', v3cfg), false, 'a version read wins');
+  // Both upload pages decide the 3.x packing (frame layout, code map) with it.
+  const fs = require('node:fs'), path = require('node:path');
+  for (const f of ['firmware/display/index.html', 'designer/index.html']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', f), 'utf8');
+    const fn = src.slice(src.indexOf('function deviceCodeMap4()'), src.indexOf('function deviceCodeMap4()') + 200);
+    assert.match(fn, /deviceIsConfigDriven\(\w+, deviceDriveModes\)/, f);
+  }
+});
