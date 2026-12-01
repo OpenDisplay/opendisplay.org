@@ -194,6 +194,9 @@ ble_proto:
           7:
             name: rockbase_iot
             description: RockBase IoT
+          8:
+            name: paperlesspaper
+            description: paperlesspaper
       - name: board_type
         size: 1
         description: Board identifier (depends on manufacturer_id)
@@ -303,6 +306,13 @@ ble_proto:
               0:
                 name: NM-EPD-420
                 description: RockBase IoT NM-EPD-420 (ESP32-S3, 4.2" e-paper)
+            8:
+              0:
+                name: OpenPaper_7
+                description: paperlesspaper OpenPaper 7 (ESP32-C6, 7.3" Spectra6)
+              1:
+                name: OpenPaper_L
+                description: paperlesspaper OpenPaper L (ESP32-C6, 13.3" Spectra6)
       - name: board_revision
         size: 1
         description: Board revision number
