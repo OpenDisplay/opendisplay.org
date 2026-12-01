@@ -40,6 +40,7 @@
     config_busy: "The display is busy drawing. Wait a few seconds and try again; nothing was written.",
     config_malformed: "This configuration is damaged (it does not end at its checksum). Nothing was written.",
     enter_code: "Type the 6-digit code shown on the display.",
+    forget_key_confirm: "Forget the key of {name} in this browser? It cannot be brought back. If the display is claimed and you have no other copy of the key, only a factory reset lets you change it again.",
     frame_too_long: "The display refused a message as too long for this connection. Nothing more was sent.",
     key_from_link: "A key was taken from the link and removed from the address bar.",
     key_mismatch: "The display refused this configuration because it carries a different key. Remove the key from the configuration, or use this display's own key.",

@@ -406,7 +406,8 @@
    * (the user asked for it) is left alone. Resolves true when EXIT was sent.
    */
   async function leaveSetupModeWithoutKey() {
-    if (!link || link.mode !== 'sec2' || wantsKey()) return false;
+    // Secrets stripped from the write wait for the claim; EXIT would end the claim mode they need.
+    if (!link || link.mode !== 'sec2' || wantsKey() || pendingSecrets) return false;
     let st = null;
     try { st = await link.own(ss => ss.readStatus()); } catch (e) { return false; }
     if (!st || st.claimed || !st.claimMode || !st.claimModeFresh) return false;
@@ -580,7 +581,12 @@
       try { await link.own(ss => ss.unclaim()); tbFlash('Unclaimed.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
     if (id === 'show') await showKey(name, null);
-    if (id === 'forget') s.forget(name);
+    if (id === 'forget') {
+      const f = await ask({ title: 'Forget the key', lines: [txt('forget_key_confirm', { name })],
+        buttons: [CANCEL, { id: 'show', label: 'Show the key first' }, { id: 'forget', label: 'Forget the key' }] });
+      if (f === 'show') await showKey(name, null);
+      else if (f === 'forget') { s.forget(name); tbFlash('Key forgotten in this browser.', 'info'); }
+    }
   }
 
   function addSecurityButton() {

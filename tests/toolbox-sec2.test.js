@@ -508,3 +508,31 @@ test('#216: Security > Show the key: the key as text, with Copy and Download', a
   assert.equal(copied.length, 1);
   assert.match(copied[0], /4242424242424242/i);
 });
+
+test('M12: with stripped secrets waiting for the claim, setup mode is not ended with EXIT', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+  dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x29);
+  const w = world({ dev, answers: [() => ({ button: 'strip' })] });
+  w.ctx.tbWantsKey = () => false;
+  await w.connect();
+  await w.ble.writeConfig(P.buildBlob([sysPkt(), wifiPkt()]));
+  assert.ok(w.TbSec2._state().pendingSecrets, 'secrets wait for the claim');
+  assert.equal(await w.TbSec2.leaveSetupModeWithoutKey(), false);
+  assert.notEqual(dev.exited, true, 'still in claim mode');
+});
+
+test('M10: Security > Forget the key asks first; Cancel keeps it, Forget deletes it', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const run = async second => {
+    const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+    const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
+      () => ({ button: 'forget' }),
+      dlg => { assert.match(dlg.text(), /cannot be brought back/); return { button: second }; }
+    ] });
+    await w.connect();
+    await w.TbSec2.securityMenu();
+    return w.TbSec2.keyStore().hasAnyKey(NAME);
+  };
+  assert.equal(await run('cancel'), true, 'Cancel keeps the key');
+  assert.equal(await run('forget'), false, 'confirmed: forgotten');
+});
