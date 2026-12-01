@@ -116,6 +116,16 @@ function tbDriveEntryFor(display) {
   const cls = tbTargetClass();
   return V3.driveEntryFor(db, V3.displayPanelIcType(display, tbTargetGeneration(), cls), cls);
 }
+/**
+ * A built-in controller display (E1003, EE03, Inkplate, M5Paper): its 0xB3 set, from the drive
+ * file (which has the measured 0xB0 palettes) before the presets file. ESP32 only.
+ */
+function tbNativeEntryFor(display) {
+  if (!display) return null;
+  const t = V3.displayPanelIcType(display, tbTargetGeneration(), tbTargetClass());
+  const chip = tbConfigTarget();
+  return V3.nativeDriveEntry(tbDriveDb, t, chip) || V3.nativeDriveEntry(tbChoiceDriveDb(), t, chip);
+}
 function tbDisplayAvailability(display, gen, board) {
   gen = gen || tbTargetGeneration();
   const a = V3.driveAvailability(display, tbChoiceDriveDb(), gen, tbTargetClass());
@@ -161,7 +171,7 @@ function tbSyncDrivePackets() {
   const d = simpleConfigSelections && simpleConfigSelections.display;
   if (!d) return;
   const gen = tbTargetGeneration();
-  const entry = tbDriveEntryFor(d);
+  const entry = tbDriveEntryFor(d) || tbNativeEntryFor(d);
   instances.packets = V3.syncDrivePackets(instances.packets, entry, gen,
     () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tbTargetClass());
   // Firmware 3.2: the 0x20 the preset writes carries the panel's frame layout, and colour scheme

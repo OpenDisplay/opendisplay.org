@@ -96,7 +96,7 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
   };
   Object.assign(ctx, typeof page === 'function' ? page(ctx) : page);
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'toolbox-v3.js'), 'utf8') + '\n;this.__api = { tbConfirmUntested, tbMigrateIfNeeded, tbLoadDriveDb, tbCheckConfigSize, tbTargetGeneration, tbTargetClassInfo, tbAssertConfigFits, tbDropUnsupportedDriveModes, get db() { return tbDriveDb; } };', ctx);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'toolbox-v3.js'), 'utf8') + '\n;this.__api = { tbConfirmUntested, tbMigrateIfNeeded, tbLoadDriveDb, tbCheckConfigSize, tbTargetGeneration, tbTargetClassInfo, tbAssertConfigFits, tbDropUnsupportedDriveModes, tbSyncDrivePackets, get db() { return tbDriveDb; } };', ctx);
   return { ctx, api: ctx.__api, asked, writes, logs, flashes, get stored() { return stored; } };
 }
 
@@ -478,4 +478,45 @@ test('M1/M2: the update waits for a backup of the connected display, or for "Ins
   vm.runInContext("tbLastBackup = { bytes: new Uint8Array(4), meta: { name: 'OD123456' } }", w.ctx);
   w.ctx.tbGateInstallOnBackup();
   assert.equal(ids.installFirmwareBtn.disabled, false);
+});
+
+// H3: IT8951 / parallel panels (E1003, EE03, Inkplate, M5Paper) are driven from one 0xB3.
+test('H3: the setup wizard writes a built-in controller panel\'s 0xB3 set, and removes it for another panel', async () => {
+  const sys = { uid: 'a', pid: '1', fields: { ic_type: '0x2' } };
+  const w = makeWorld({ packets: [sys] });
+  await w.api.tbLoadDriveDb();
+  const m5 = presets.displays.find(d => d.id === 'm5-paper-960x540');
+  w.ctx.simpleConfigSelections.display = m5;
+  w.ctx.instances.packets = [sys, { uid: 'c', pid: '32', fields: { panel_ic_type: '3005' } }];
+  w.api.tbSyncDrivePackets();
+  const want = drive.native_controllers['0x0BBD'].packets;
+  const pk = () => w.ctx.instances.packets;
+  assert.equal(pk().filter(p => p.pid === '179').length, 1, 'one 0xB3');
+  assert.deepEqual(pk().filter(p => p.raw != null).map(p => [Number(p.pid), p.raw]), want.map(p => [p.id, p.body_hex]),
+    'the drive file\'s set, with the 0xB0 palettes');
+  w.api.tbSyncDrivePackets();
+  assert.equal(pk().filter(p => p.pid === '179').length, 1, 'chosen again: replaced, not doubled');
+  // Another display: the 0xB3 and the native modes of the M5Paper go.
+  w.ctx.simpleConfigSelections.display = presets.displays.find(d => d.id === 'ep29yr-168x384');
+  w.api.tbSyncDrivePackets();
+  assert.ok(!pk().some(p => p.pid === '179'));
+  assert.ok(pk().some(p => p.pid === '177'), 'the new panel\'s 0xB1');
+  // Not an ESP32: no 0xB3 is written.
+  const nrf = { uid: 'a', pid: '1', fields: { ic_type: '0x1' } };
+  w.ctx.instances.packets = [nrf, { uid: 'c', pid: '32', fields: { panel_ic_type: '3005' } }];
+  w.ctx.simpleConfigSelections.display = m5;
+  w.api.tbSyncDrivePackets();
+  assert.ok(!pk().some(p => p.pid === '179'));
+});
+
+test('H3: migrating a built-in controller panel passes the read-back check (0xB3, no 0xB1)', async () => {
+  const w = makeWorld({ packets: [
+    { uid: 'a', pid: '1', fields: { ic_type: '0x2' } },
+    { uid: 'b', pid: '2', fields: {} },
+    { uid: 'c', pid: '32', fields: { panel_ic_type: '3000' } }
+  ] });
+  assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+  const ids = V3.walkConfig(w.stored, id => SIZES[id] ?? null).packets.map(p => p.id);
+  assert.ok(ids.includes(0xB3)); assert.ok(!ids.includes(0xB1));
+  assert.ok(!w.logs.some(([k]) => k === 'error'), JSON.stringify(w.logs));
 });

@@ -906,6 +906,17 @@
     return (db && db.natives && t != null && db.natives.get(t)) || null;
   }
   /**
+   * What syncDrivePackets writes for a built-in controller panel (IT8951 / parallel): its 0xB3,
+   * the board's native 0xAE modes and their 0xB0 palettes. Those panels are driven by ESP32
+   * firmware only: null for any other known chip, and for a panel that is not one of them.
+   */
+  function nativeDriveEntry(db, panelIcType, chip) {
+    const n = nativeControllerFor(db, panelIcType);
+    if (!n || (chip && chip !== 'unknown' && chip !== 'esp32')) return null;
+    return { panelIcType: n.panelIcType, name: n.name, native: true, usable: true,
+      controllerClass: n.controllerClass, packets: n.packets };
+  }
+  /**
    * THE lookup for writing: the drive entry of panel `t` for target class `cls`.
    *  - `cls` null / unknown -> the restrictive class (bg22).
    *  - Per-class data (targets.<cls>) when the file has it. An entry without per-class data
@@ -989,8 +1000,8 @@
 
   /**
    * Make a config's drive packets match `entry` (the selected panel) for generation `gen`.
-   * - Always removes EVERY 0xAE-0xB1 packet: they all describe the previously configured panel,
-   *   whether a preset or the device put them there.
+   * - Always removes EVERY 0xAE-0xB1 and 0xB3 packet: they all describe the previously configured
+   *   panel, whether a preset or the device put them there. `entry` may be a nativeDriveEntry().
    * - v3: removes burned 0x2E-0x31 (ignored by 3.x, up to 850 B against a 3120 B cap) and appends
    *   the entry's packets.
    * - v2 / unknown: adds nothing, keeps burned packets byte-for-byte.
@@ -1001,6 +1012,8 @@
     const v3 = isConfigDriven(gen);
     const kept = (packets || []).filter(p => {
       if (isDrivePid(p.pid) && p.raw != null) return false;
+      // A built-in controller's 0xB3 belongs to the previously configured panel as well.
+      if (normalizePid(p.pid) === PID.DISPLAY_CONTROLLER && p.raw != null) return false;
       if (v3 && isBurnedPid(p.pid)) return false;
       return true;
     });
@@ -1398,11 +1411,15 @@
     if ((wa.tail && wa.tail.bytes) !== (wb.tail && wb.tail.bytes)) return { equal: false, reason: 'trailing bytes differ' };
     return { equal: true, reason: 'same packets' };
   }
-  /** After a migration write: the read-back must carry 0xB1 and at least one 0xAE. */
+  /**
+   * After a migration write: the read-back must carry 0xB1 and at least one 0xAE, or, for a
+   * built-in controller panel, its 0xB3 display_controller (no 0xB1 there).
+   */
   function verifyDriveReadback(readBack, legacySize) {
     const w = walkConfig(readBack, legacySize);
     if (!w.ok) return { ok: false, reason: 'read-back did not parse: ' + w.error };
     if (!w.crcOk) return { ok: false, reason: 'read-back CRC mismatch' };
+    if (w.packets.some(p => p.id === 0xB3)) return { ok: true, reason: 'display controller packet present' };
     const hasB1 = w.packets.some(p => p.id === 0xB1), hasAE = w.packets.some(p => p.id === 0xAE);
     if (!hasB1 || !hasAE) return { ok: false, reason: 'read-back is missing ' + (!hasB1 ? '0xB1 display_panel' : '0xAE display_mode') };
     return { ok: true, reason: 'drive packets present' };
@@ -1561,7 +1578,7 @@
     walkSequence, checkDrivePacketsFit,
     panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported,
     parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
-    buildDriveDb, driveEntryFor, nativeControllerFor, driveAvailability, badgeText,
+    buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,
     identifyPreset, planMigration, applyMigration, describePlan,

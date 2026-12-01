@@ -138,3 +138,26 @@ test('0xB3 for native-controller panels (IT8951 / parallel) from native_controll
   const nrf = V3.planMigration({ packets: [disp], gen: 'v3', db, targetClass: 'default', chip: 'nrf52840' });
   assert.equal(nrf.blocked, true); assert.match(nrf.reason, /only by ESP32/);
 });
+
+test('H3: verifyDriveReadback accepts a 0xB3 set; syncDrivePackets writes and replaces a native entry', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const gen = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox', 'drive-presets.json'), 'utf8'));
+  const db = V3.buildDriveDb({ generated: gen });
+  assert.equal(V3.nativeDriveEntry(db, 3000, 'nrf52840'), null, 'ESP32 only');
+  assert.equal(V3.nativeDriveEntry(db, 2, 'esp32'), null, 'not a native panel');
+  const e = V3.nativeDriveEntry(db, 3000, 'esp32');
+  const disp = { uid: 'd', pid: '32', fields: { panel_ic_type: '3000' } };
+  const once = V3.syncDrivePackets([disp], e, 'v3', () => 'u', 'default');
+  const twice = V3.syncDrivePackets(once, e, 'v3', () => 'v', 'default');
+  assert.equal(twice.filter(p => p.pid === '179').length, 1);
+  assert.equal(twice.length, once.length);
+  // A config with the 0xB3 set and nothing else drive-related, as the device would read it back.
+  const body = [];
+  let n = 0;
+  for (const p of twice.filter(p => p.raw != null)) { const b = V3.hexToBytes(p.raw); body.push(n++, Number(p.pid), b.length & 0xff, b.length >> 8, ...b); }
+  const out = [0, 0, 1, ...body, 0, 0];
+  out[0] = out.length & 0xff; out[1] = out.length >> 8;
+  const bytes = Uint8Array.from(out);
+  const crc = V3.outerCrc(bytes); bytes[bytes.length - 2] = crc & 0xff; bytes[bytes.length - 1] = crc >> 8;
+  assert.deepEqual(V3.verifyDriveReadback(bytes, () => null).ok, true);
+});
