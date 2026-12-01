@@ -537,7 +537,7 @@ async function tbOfferCurrentPreset(ident, opts) {
       'Kept: the name and location, rotation, deep sleep time, LED and buzzer button-press options, Wi-Fi, encryption, Find My and actions'
         + (ident.power ? '.' : ', and the power settings.'),
       'Keep my settings only adds the drive data; anything else that is new for firmware 3 is missed.'
-    ],
+    ].concat(opts.restoring ? ['After an erase the display starts unclaimed: the encryption key, Wi-Fi password and Find My keys are written only once it is claimed again. The Toolbox asks for that.'] : []),
     okLabel: 'Use the current preset (recommended)',
     altLabel: 'Keep my settings'
   });
