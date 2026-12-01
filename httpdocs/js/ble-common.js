@@ -5454,12 +5454,14 @@ class OpenDisplayBLE {
     
     // [FF][cmd][err][00]; for 0x0085 the fourth byte is the mode, not 0
     // (Firmware_Unified shared/core/od_cmd_drive.c:28 { RESP_NACK, RESP_DRIVE_WRITE_START, err, mode }).
-    if (bytes.length >= 4 && bytes[0] === 0xFF &&
-        (bytes[3] === 0x00 || bytes[1] === 0x85) &&
+    // Firmware 3.x also refuses with [FF][cmd] (od_xfer.c od_xfer_reply_simple_error) and, when a
+    // reply cannot be sealed, [FF][cmd][00] (od_reply.c queue_hard_nack).
+    const nackLen4 = bytes.length >= 4 && (bytes[3] === 0x00 || bytes[1] === 0x85);
+    if ((nackLen4 || bytes.length === 2 || bytes.length === 3) && bytes[0] === 0xFF &&
         (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76 ||
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
-      const err = bytes[2];
+      const err = bytes.length > 2 ? bytes[2] : 0;
       // L4: a refusal no other upload path can get past (needs migration, panel busy) ends it
       // with the reason, instead of a fallback that is refused the same way or a bare hex code.
       const reason = OpenDisplayBLE.uploadNackReason(opcode, err);

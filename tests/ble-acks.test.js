@@ -175,3 +175,23 @@ test('L4: upload NACKs 0x08 (needs migration) and 0x09 (panel busy) end the uplo
   assert.equal(legacy, false);
   assert.match(done.err.message, /no drive data/);
 });
+
+test('M4: firmware 3.x short upload NACKs [FF][cmd] and [FF][cmd][00] end the upload at once', () => {
+  for (const bytes of [[0xff, 0x70], [0xff, 0x71], [0xff, 0x72], [0xff, 0x71, 0x00], [0xff, 0x85, 0x00]]) {
+    const b = ble();
+    let done = null;
+    b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.from(bytes), ''), true, bytes.join(','));
+    assert.equal(done && done.ok, false, bytes.join(','));
+    assert.match(String(done.err.message), new RegExp('0x' + bytes[1].toString(16)));
+  }
+  // A short refusal of a partial START still falls back to a full upload.
+  const b = ble();
+  let fellBack = false;
+  b.directWriteState = { active: true, awaitingPartialStart: true, onComplete: () => {} };
+  b._clearDirectWriteAckTimer = () => {};
+  b._fallbackToFullDirectWrite = () => { fellBack = true; };
+  assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x76), ''), true);
+  assert.equal(fellBack, true);
+});
