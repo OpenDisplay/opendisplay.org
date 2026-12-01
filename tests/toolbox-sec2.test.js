@@ -536,3 +536,19 @@ test('M10: Security > Forget the key asks first; Cancel keeps it, Forget deletes
   assert.equal(await run('cancel'), true, 'Cancel keeps the key');
   assert.equal(await run('forget'), false, 'confirmed: forgotten');
 });
+
+test('M11: a display seen on SEC2 that answers like 2.x now is never sent the v1 login, on demand either', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708') });
+  const w = world({ dev, answers: [() => ({ button: 'no_key' })] });
+  await w.connect();
+  assert.equal(w.ble.sec2Link.mode, 'sec2');
+  // The same name now answers as firmware 2.x and not SEC_STATUS (an impostor or a 2.x reflash).
+  dev.handlers = {};
+  dev._plaintext = async cmd => (cmd === 0x0043 ? [Uint8Array.of(0x00, 0x43, 2, 7, 0, 0)] : []);
+  dev.session = null;
+  await w.connect();
+  assert.equal(w.ble.sec2Link.mode, 'refused');
+  await assert.rejects(vm.runInContext('ensureAuthenticatedOnDemand()', w.ctx), /secure sessions/);
+  await assert.rejects(w.ble.ensureAuthenticated(), /secure sessions/);
+  assert.equal(w.v1Calls(), 0, 'no v1 login');
+});

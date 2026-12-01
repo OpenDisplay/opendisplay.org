@@ -555,6 +555,7 @@
       if (!(await openSession())) throw new Error(txt('not_authorised'));
       return;
     }
+    if (link && link.mode === 'refused') throw new Error(txt('seen_on_sec2'));
     return origOnDemand();
   };
 

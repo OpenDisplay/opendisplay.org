@@ -1446,6 +1446,10 @@ class OpenDisplayBLE {
       if (r !== 'sec2' && r !== 'open') throw new Error('Encryption key required');
       return;
     }
+    // M11: a display seen on SEC2 that did not answer SEC_STATUS now is never sent the v1 login.
+    if (this.sec2Link && this.sec2Link.mode === 'refused') {
+      throw new Error('This display uses secure sessions; this browser will not talk to it without one.');
+    }
     if (this.encryptionSession.authenticated) return;
 
     let triedUrlKey = false;
