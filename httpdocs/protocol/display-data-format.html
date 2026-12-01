@@ -147,7 +147,10 @@
   content: "← ";
   margin-right: 4px;
 }
-</style>
+    .page-inner.doc-page .std-table { overflow-x: auto; margin: 12px 0; }
+    .page-inner.doc-page .std-table th, .page-inner.doc-page .std-table td { padding: 8px 10px; vertical-align: top; }
+    .page-inner.doc-page .std-table td:nth-child(2) code { white-space: nowrap; }
+  </style>
 </head>
 <body class="page-inner doc-page">
     <a href="#main-content" class="skip-link">Skip to main content</a>
@@ -195,7 +198,7 @@
       <a href="flex-standard.html" style="color: var(--accent);">Flex</a> configuration or third-party firmware. Image bytes are sent with the plain 
       upload (<code>0x0070</code>, <code>0x0071</code>, <code>0x0072</code>) — see <a href="standard.html#client" style="color: var(--accent);">the standard</a> 
       and the <a href="ble-flow.html" style="color: var(--accent);">communication protocol</a>. The standard colour schemes are 0-6; 
-      a display may also declare a <a href="standard.html#frame-layout" style="color: var(--accent);">frame layout</a> that reorders the bytes.
+      a display may also declare a <a href="#frame-layout" style="color: var(--accent);">frame layout</a> that reorders the bytes.
     </p>
     <div class="info-box">
       <strong>Pixel Order:</strong> Pixels are processed row by row, from top to bottom, left to right. 
@@ -641,6 +644,66 @@ Byte 1: Pixels 8-15 (Row 2: 8-11, Row 3: 12-15)</code>
     </div>
     
     <p>For bitplane schemes (1 and 2), all rows of Plane 1 are sent first, then all rows of Plane 2.</p>
+  </div>
+
+  <div class="col panel" id="frame-layout">
+    <h2>Frame layout (byte-order quirks)</h2>
+    <p class="intro-text">
+      Displays write the bytes straight into the panel controller as they arrive, so some controllers want them in a
+      different order than the plain row-major frame above. A display asks for that in bytes 33-41 of its
+      <code>0x20</code> packet; all zero means the plain frame. Every client must support every quirk.
+      The rules (valid combinations, which firmware honours a layout) are in
+      <a href="standard.html#frame-layout" style="color: var(--accent);">the OpenDisplay standard</a>.
+    </p>
+    <ul>
+      <li><strong>Order of the steps, per part:</strong> mirror X, mirror Y, row order, pack (LSB first, nibble),
+        column major, plane invert. Then the parts one after the other, then the planes (plane 0, then plane 1).</li>
+      <li><strong>Frame size:</strong> cell bits = 4 with NIBBLE, else the scheme's bits per pixel;
+        row bytes = ceil(part width × cell bits ÷ 8); frame bytes = planes × parts × row bytes × height.
+        Only NIBBLE (and HALVES padding) changes the size; the others only change the order.</li>
+    </ul>
+
+    <h3>Example: one-bit frame, 16 × 4 pixels</h3>
+    <p>A monochrome image whose plain frame is the 8 bytes below (two bytes per row, rows A to D). Each line shows
+    the bytes the client sends for one quirk.</p>
+    <div class="std-table">
+    <table>
+      <thead><tr><th>Quirk (field = value)</th><th>Bytes sent</th><th>What changed</th></tr></thead>
+      <tbody>
+          <tr><td>none (all zero)</td><td><code>A1 A2 B1 B2 C1 C2 D1 D2</code></td><td>plain row-major frame</td></tr>
+          <tr><td>frame_scan MIRROR_X (2)</td><td><code>45 85 4D 8D 43 83 4B 8B</code></td><td>each row read right to left</td></tr>
+          <tr><td>frame_scan MIRROR_Y (4)</td><td><code>D1 D2 C1 C2 B1 B2 A1 A2</code></td><td>rows bottom to top</td></tr>
+          <tr><td>frame_scan LSB_FIRST (8)</td><td><code>85 45 8D 4D 83 43 8B 4B</code></td><td>leftmost pixel in bit 0 of each byte</td></tr>
+          <tr><td>frame_scan COLUMN_MAJOR (1)</td><td><code>A1 B1 C1 D1 A2 B2 C2 D2</code></td><td>byte columns top to bottom, then the next column</td></tr>
+          <tr><td>frame_scan MIRROR_Y + COLUMN_MAJOR (5)</td><td><code>D1 C1 B1 A1 D2 C2 B2 A2</code></td><td>mirror first, then column major</td></tr>
+          <tr><td>row_order FOLD (1)</td><td><code>D1 D2 A1 A2 C1 C2 B1 B2</code></td><td>rows h-1, 0, h-2, 1, …</td></tr>
+          <tr><td>frame_split HALVES (1)</td><td><code>A1 B1 C1 D1 A2 B2 C2 D2</code></td><td>left half (columns 0-7) first, then the right half</td></tr>
+          <tr><td>plane_invert bit 0 (1)</td><td><code>5E 5D 4E 4D 3E 3D 2E 2D</code></td><td>every byte XOR FF</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <h3>Example: HALVES with a stride and padding, 12 × 2 pixels</h3>
+    <p>Plain frame: <code>A1 B0 C1 D0</code> (each row is 12 pixels, padded to 2 bytes). With
+    <code>part_width</code> 8 and <code>part_stride</code> 8, part 0 is columns 0-7 and part 1 is columns 8-15.
+    Columns 12-15 do not exist, so they are sent as white (1):</p>
+    <div class="code-block"><code>part 0: A1 C1 · part 1: BF DF · sent: A1 C1 BF DF</code></div>
+
+    <h3>Example: two-bit frame (BWRY), 8 × 2 pixels</h3>
+    <p>Row 0 is black, white, yellow, red repeated (codes 0 1 2 3 0 1 2 3); row 1 is four red then four white pixels
+    (3 3 3 3 1 1 1 1).</p>
+    <div class="std-table">
+    <table>
+      <thead><tr><th>Quirk (field = value)</th><th>Bytes sent</th><th>What changed</th></tr></thead>
+      <tbody>
+          <tr><td>none</td><td><code>1B 1B FF 55</code></td><td>four pixels per byte</td></tr>
+          <tr><td>pixel_pack NIBBLE (1)</td><td><code>01 23 01 23 33 33 11 11</code></td><td>each code in the low bits of a nibble, two pixels per byte; the frame doubles in size</td></tr>
+          <tr><td>row_order INTERLEAVE (2)</td><td><code>CD EF 45 67</code></td><td>rows in pairs: for each column, the pixel of row 1 and then the pixel of row 0</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>On two-plane schemes (BWR, BWY, GRAY4) each plane is laid out on its own and plane 1 follows plane 0;
+    <code>plane_invert</code> bit 1 inverts plane 1.</p>
   </div>
 
   <div class="col panel">
