@@ -373,3 +373,25 @@ test('constants match the merged protocol (OD_STANDARD_PROTO_MINOR, fw_target, f
   assert.equal(V3.honoursFrameLayout({ protoMinor: 9, target: 0x80 }, null), true);
   assert.equal(V3.honoursFrameLayout({ protoMinor: 8, target: 0x80 }, '3.9.0'), false);
 });
+
+// ---- 2.x displays without quirks (§ 11.2 MUST 14, decision 29) ------------------------------
+test('§ 11.2 MUST 13/14: a 2.x display ignores 0x02 byte 16 and keeps an all-zero layout', () => {
+  for (const version of [{ major: 2, minor: 27 }, '2.5.0', 'v1.9']) {
+    const k = V3.firmwareKind({ ident: null, firmwareFlags: 0x03, version });
+    assert.equal(k.thirdParty, false, JSON.stringify(version));
+    assert.equal(k.configReadOnly, false);
+    assert.equal(k.openDisplayFirmware, true);
+    assert.equal(k.staleThirdPartyFlag, false);
+    assert.deepEqual(V3.standardPermissions(k), { configWrite: true, warnConfigWrite: false, presets: true, firmwareUpdate: true, factoryReset: true });
+  }
+  // 3.x without IDENT: byte 16 counts; fw_target 0x80 wins over any version.
+  assert.equal(V3.firmwareKind({ ident: null, firmwareFlags: 0x03, version: '3.1.0' }).thirdParty, true);
+  assert.equal(V3.firmwareKind({ ident: { target: 0x80 }, firmwareFlags: 0, version: '2.0.0' }).thirdParty, true);
+  // The uploader refuses a layout only when it is not the default and the firmware does not
+  // honour it: a 2.x display (no IDENT) with zero bytes 33-45 passes, a non-zero one does not.
+  assert.equal(V3.honoursFrameLayout(null, { major: 2, minor: 9 }), false);
+  const zero = FL.fromDisplayBody(new Uint8Array(46));
+  assert.equal(FL.isDefault(FL.fromDisplayBody(Uint8Array.from({ length: 46 }, (_, i) => (i === 42 ? 1 : 0)))), false);
+  assert.equal(FL.isDefault(zero), true);
+  for (const scheme of [0, 1, 2, 3, 4, 6]) assert.doesNotThrow(() => FL.frameSize(zero, scheme, 296, 128));
+});

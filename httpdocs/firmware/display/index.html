@@ -1346,7 +1346,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
         function deviceFirmwareKind() {
             const pc = deviceParsedConfig;
-            return OpenDisplayV3.firmwareKind({ ident: deviceIdent,
+            return OpenDisplayV3.firmwareKind({ ident: deviceIdent, version: deviceVersionInfo,
                 firmwareFlags: pc ? OpenDisplayV3.firmwareFlagsOf(pc.packets) : 0 });
         }
         function deviceManufacturer() {

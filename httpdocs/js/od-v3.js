@@ -1539,14 +1539,21 @@
   /**
    * What firmware a device runs, by the trust order of OpenDisplay § 11.7: IDENT fw_target decides
    * (0x80 = third-party whatever byte 16 says; 0x01-0x06 = OpenDisplay firmware, THIRD_PARTY
-   * ignored). Without an IDENT answer (old firmware) the 0x02 flags are taken as read.
-   * @param {{ident?:object|null, firmwareFlags?:number|null}} o  ident: parseReadIdent() result
+   * ignored). Without an IDENT answer the 0x02 flags are taken as read, except on 2.x firmware
+   * (0x0043 major <= 2), where byte 16 is reserved: it is ignored and the display counts as
+   * OpenDisplay firmware (§ 11.2 MUST 13).
+   * @param {{ident?:object|null, firmwareFlags?:number|null, version?:object|string|null}} o
+   *   ident: parseReadIdent() result; version: 0x0043 as {major, minor} or "2.5"-style text
    * @returns {{thirdParty:boolean, configReadOnly:boolean, openDisplayFirmware:boolean|null,
    *   staleThirdPartyFlag:boolean, fwTarget:number|null}}
    */
-  function firmwareKind({ ident = null, firmwareFlags = 0 } = {}) {
-    const flags = num(firmwareFlags) || 0;
+  function firmwareKind({ ident = null, firmwareFlags = 0, version = null } = {}) {
     const t = ident && ident.target != null ? num(ident.target) : null;
+    const major = t === FW_TARGET.THIRD_PARTY ? null : versionMajorMinor(version).major;
+    if (major != null && major <= 2) {
+      return { thirdParty: false, configReadOnly: false, openDisplayFirmware: true, staleThirdPartyFlag: false, fwTarget: t };
+    }
+    const flags = num(firmwareFlags) || 0;
     const readOnly = !!(flags & FW_FLAG.CONFIG_READ_ONLY);
     if (t === FW_TARGET.THIRD_PARTY) {
       return { thirdParty: true, configReadOnly: readOnly, openDisplayFirmware: false, staleThirdPartyFlag: false, fwTarget: t };
@@ -1599,16 +1606,22 @@
    * Whether this device's firmware honours 0x20 bytes 33-41 (OpenDisplay § 11.3): IDENT
    * proto_minor >= 9, or fw_target 0x01-0x06 with 0x0043 >= 3.2.
    */
-  function honoursFrameLayout(ident, version) {
-    if (ident && num(ident.protoMinor) >= STANDARD_PROTO_MINOR) return true;
-    if (!ident || !isOpenDisplayTarget(ident.target)) return false;
+  /** 0x0043 as {major, minor} (numbers or null) from {major, minor} or "v3.2"-style text. */
+  function versionMajorMinor(version) {
     let major = null, minor = null;
     if (version && typeof version === 'object') { major = num(version.major); minor = num(version.minor); }
     else if (typeof version === 'string') {
       const m = version.trim().match(/^v?(\d+)\.(\d+)/i);
       if (m) { major = parseInt(m[1], 10); minor = parseInt(m[2], 10); }
     }
-    if (major == null || !Number.isFinite(major)) return false;
+    if (major != null && !Number.isFinite(major)) major = null;
+    return { major, minor };
+  }
+  function honoursFrameLayout(ident, version) {
+    if (ident && num(ident.protoMinor) >= STANDARD_PROTO_MINOR) return true;
+    if (!ident || !isOpenDisplayTarget(ident.target)) return false;
+    const { major, minor } = versionMajorMinor(version);
+    if (major == null) return false;
     return major > 3 || (major === 3 && minor != null && minor >= 2);
   }
 
