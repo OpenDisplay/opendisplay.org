@@ -38,6 +38,7 @@
   }
   const DEFAULT_FRAG_MAX = S.FRAG_MAX_MIN;
   const REPLY_TIMEOUT_MS = 5000;
+  const IDENT_TIMEOUT_MS = 2000;
   const HANDSHAKE_TIMEOUT_MS = 8000;
   // BUSY back-off, the same policy as py-opendisplay (sec2/client.py): the device counts
   // every BEGIN / HELLO it answers (BUSY included), every AUTH_FAILED on FINISH and every failed
@@ -170,7 +171,8 @@
       const r = await this._plainRequest(Uint8Array.of(0x00, 0x44), REPLY_TIMEOUT_MS);
       return r && r[0] === 0x00 && r.length >= 18 ? Uint8Array.from(r.subarray(2, 18)) : null;
     }
-    async readIdent() { return this._plainRequest(Uint8Array.of(0x00, 0x46), REPLY_TIMEOUT_MS); }
+    /** READ_IDENT (0x0046): old firmware answers FF 46 or nothing; OpenDisplay § 1.2 MUST 4 waits 2 s. */
+    async readIdent(timeoutMs = IDENT_TIMEOUT_MS) { return this._plainRequest(Uint8Array.of(0x00, 0x46), timeoutMs); }
 
     // ---- auth ----------------------------------------------------------------------------
     /**

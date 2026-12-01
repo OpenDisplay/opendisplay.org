@@ -776,6 +776,7 @@ function ensureToolboxBleLib(namePrefix) {
     onDisconnect: () => {
       addLog('Device disconnected.');
       tbFirmwareVersion = '';
+      if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
       setStatus("Disconnected");
       updateEditorDeviceBar();
       // The device's page only makes sense while connected.
@@ -869,6 +870,8 @@ async function readDeviceConfig(onProgress) {
     parseRawBytes(configBytes);
     // parseRawBytes already rendered against the previous read's baseline; render again against this one.
     editorMarkClean();
+    // OpenDisplay § 7: firmware_flags as read (kept on write-back; third-party / locked UI).
+    if (typeof tbNoteDeviceConfigRead === 'function') tbNoteDeviceConfigRead();
     renderEditor();
     addLog('Config loaded (' + configBytes.length + ' bytes)', 'success');
     return 'ok';
@@ -887,7 +890,7 @@ async function readDeviceConfig(onProgress) {
       }
     }
     addLog('Config read failed: ' + (error && error.message ? error.message : error), 'error');
-    return /config read failed/i.test(error && error.message || '') ? 'empty' : 'error';
+    return (error && error.noConfig) || /config read failed/i.test(error && error.message || '') ? 'empty' : 'error';
   }
 }
 async function editorReadConfig() {
@@ -1552,6 +1555,7 @@ function updateEditorChanges() {
     btn.textContent = count && editorBaseline ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
     btn.title = connected ? '' : 'Connect a device first';
   }
+  if (typeof tbApplyStandardUi === 'function') tbApplyStandardUi();
 }
 function editorValidate(fieldDef, value) {
   if (value === undefined || value === null || value === '') return '';
@@ -1880,6 +1884,8 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!(current & (1 << i));
+      // Set by the firmware (e.g. 0x02 firmware_flags): shown, never edited here.
+      if (f.read_only) cb.disabled = true;
       cb.onchange = () => {
         let val = (parseValueToNumber(inst.fields[f.name]) || 0) & hiddenMask;
         control.querySelectorAll('input').forEach(c => { if (c.checked) val |= 1 << parseInt(c.dataset.bit, 10); });
@@ -1966,6 +1972,8 @@ function comparePacketInstancesById(a, b) {
 // Serializes the editor model as it is. (Setup merges the hardware choice in explicitly before writing;
 // doing it here too silently replaced shared configurations with the preset.)
 function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema is still loading.'); return null; }
+  // 0x02 byte 16 (firmware_flags) goes back as the device reported it (OpenDisplay § 1.2 MUST 13).
+  if (typeof tbPreserveFirmwareFlags === 'function') tbPreserveFirmwareFlags();
   const container = document.getElementById('builderUI'); const version = container._getVersion ? container._getVersion() : schema.version||1;
   const pktBytes = [];
   const sortedPackets = instances.packets.slice().sort(comparePacketInstancesById);
@@ -5333,6 +5341,7 @@ function renderDeviceHome() {
   params.set('device', name || 'OD');
   if (key) params.set('key', key);
   document.getElementById('tbHomeSendLink').href = '../display/index.html?' + params.toString();
+  if (typeof tbApplyStandardUi === 'function') tbApplyStandardUi();
 }
 
 function populateEditorPresetSelect() {

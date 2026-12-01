@@ -173,30 +173,39 @@ ble_proto:
           0:
             name: diy
             description: self-built devices
+            url: ''
           1:
             name: seeed
             description: Seeed Studio
+            url: 'https://www.seeedstudio.com'
           2:
             name: waveshare
             description: Waveshare Electronics
+            url: 'https://www.waveshare.com'
           3:
             name: SOL
             description: SOL
+            url: ''
           4:
             name: OpenDisplay
             description: Only to be used for free giveaways
+            url: 'https://opendisplay.org'
           5:
             name: Soldered
             description: Soldered Electronics
+            url: 'https://soldered.com'
           6:
             name: good_display
             description: Good Display
+            url: 'https://www.good-display.com'
           7:
             name: rockbase_iot
             description: RockBase IoT
+            url: ''
           8:
             name: paperlesspaper
             description: paperlesspaper
+            url: 'https://paperlesspaper.de'
       - name: board_type
         size: 1
         description: Board identifier (depends on manufacturer_id)
@@ -328,8 +337,33 @@ ble_proto:
       - name: simple_config_configured_at
         size: 6
         description: Unix timestamp in seconds (48-bit LE) when simple config was last applied
+      - name: firmware_flags
+        size: 1
+        description: Firmware flags (bitfield, structs 2.15). Set by the display's firmware, not by
+          the Toolbox; kept as read when the config is written back.
+        read_only: true
+        bits:
+          0:
+            name: third_party
+            description: The display does not run OpenDisplay firmware; the firmware comes from
+              manufacturer_id
+          1:
+            name: config_read_only
+            description: The configuration can only be read; config writes are refused
+          2:
+            name: reserved_2
+          3:
+            name: reserved_3
+          4:
+            name: reserved_4
+          5:
+            name: reserved_5
+          6:
+            name: reserved_6
+          7:
+            name: reserved_7
       - name: reserved
-        size: 6
+        size: 5
         description: Reserved bytes for future use
     4:
       name: power_option

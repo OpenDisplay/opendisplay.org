@@ -369,6 +369,9 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
 .bt-conn__line{display:flex;align-items:center;gap:6px;min-width:0}
 .bt-conn__line:not(:has(.bt-conn__name:not(:empty))){display:none}
 .bt-conn__lock{display:inline-flex;color:var(--fg3)}
+.bt-conn__badge{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:.75rem;font-weight:600;line-height:1.5;white-space:nowrap;background:var(--od-paper-2);color:var(--fg2);border:1px solid var(--od-ink-line)}
+.bt-conn__badge a{color:inherit}
+.bt-conn__badge[hidden]{display:none}
 .bt-conn__lock svg{width:15px;height:15px}
 .bt-conn__detail{font-family:var(--font-sans);font-size:.85rem;color:var(--fg3)}
 /* Line up with the device name, which sits after the 8px status dot and 8px gap. */
@@ -622,7 +625,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
     <section id="connectionPanel" class="col panel bt-conn" aria-label="Connection">
         <div class="bt-conn__row">
             <div class="bt-conn__id">
-                <span class="bt-conn__line"><span class="bt-conn__name" id="connName"></span><span id="previewLockIcon" class="bt-conn__lock" style="display:none;"></span></span>
+                <span class="bt-conn__line"><span class="bt-conn__name" id="connName"></span><span id="previewLockIcon" class="bt-conn__lock" style="display:none;"></span><span id="firmwareKindBadge" class="bt-conn__badge" hidden></span></span>
                 <span class="bt-conn__meta">
                     <span class="bt-conn__detail" id="connDetail"></span>
                     <span id="previewBatterySoc" class="preview-meta preview-battery" hidden>
@@ -1145,7 +1148,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         let canvasRotation = 0; // extra rotation chosen by the user via the rotate button
         let transmissionModes = null;
         let displayPanelIcType = null; // needed for EP426/EP368 4-gray LUT v2
-        let displayFrameLayout = null; // 0x20 frame layout fields (firmware 3.2); used on 3.x only
+        let displayFrameLayout = null; // 0x20 frame layout fields (firmware 3.2); used where the firmware honours it
+        // OpenDisplay standard (protocol 2.9): what the connected device said about itself.
+        let deviceIdent = null;            // parseReadIdent() result; null = no answer (old firmware)
+        let deviceIdentDone = false;       // READ_IDENT asked (answered or not)
+        let deviceVersionInfo = null;      // 0x0043 {major, minor, patch}
+        let deviceVersionDone = false;     // 0x0043 asked (answered or not)
+        let deviceParsedConfig = null;     // the last parsed 0x0040 config
+        let deviceDisplayScheme = null;    // 0x20 color_scheme as stored
+        let lastStandardNotice = '';
         let displayPartialUpdateSupport = 0;
         const partialDemo = {
             running: false,
@@ -1260,12 +1271,132 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
          * unknown: null (2.x ignores those bytes and packs scheme 8 itself).
          */
         function deviceFrameLayout() {
-            if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
+            // OpenDisplay § 1.4: only firmware that honours bytes 33-41 (IDENT proto_minor >= 9, or
+            // OpenDisplay firmware reporting >= 3.2) gets a laid-out frame. Elsewhere a non-linear
+            // layout is refused (standardUploadRefusal) and a linear one is the plain frame.
+            if (!OpenDisplayV3.honoursFrameLayout(deviceIdent, deviceVersionInfo)) return null;
             return displayFrameLayout || OpenDisplayFrameLayout.IDENTITY;
         }
-        function deviceCodeMap4() {
+        /**
+         * Panel codes for 2-bit schemes. BWRY (3): on firmware 3.x the 0xB1 code_map (identity
+         * without 0xB1); 2.x / unknown null, so the 2.x per-panel-id mapping stays as it was.
+         * GRAY4 (5): the 0xB1 code_map only when panel_flags bit 2 (GRAY4_MAP) is set, else null
+         * and the encoder uses the fallback tables (OpenDisplay § 1.5).
+         */
+        function deviceCodeMap4(scheme) {
+            if (Number(scheme) === 5) return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.gray4Map) || null;
             if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
             return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
+        }
+
+        // ---- OpenDisplay standard checks (§ 1.2 MUST 6/8, § 1.4, § 7.4) ----
+        const STANDARD_SCHEMES = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+        /** Why the stored colour scheme cannot be sent, or null. Never a guessed frame (MUST 8). */
+        function schemeRefusal(cs) {
+            const n = parseInt(cs, 10);
+            if (Number.isNaN(n)) return 'The display reports no colour scheme.';
+            if (n === 8) return OpenDisplayFrameLayout.RETIRED_SPLIT_REASON;
+            if (n === 10) return 'The display stores colour scheme 10, which is a drive mode, not a colour scheme. '
+                + 'Open it in the Toolbox and write its configuration again with colour scheme 3.';
+            if (!STANDARD_SCHEMES.has(n)) return `The display uses colour scheme ${n}, which this page cannot send.`;
+            return null;
+        }
+        /**
+         * The reason an upload must not start, or null. Covers the required packets, the scheme,
+         * the reserved bytes and the frame layout, and the claim-mode state from READ_IDENT.
+         */
+        function standardUploadRefusal() {
+            if (deviceIdent && deviceIdent.claimMode && !deviceIdent.claimed) {
+                return 'This display is in setup (claim mode). Try again later.';
+            }
+            const pc = deviceParsedConfig;
+            if (pc && Array.isArray(pc.packets)) {
+                const missing = [0x01, 0x02, 0x04, 0x20].filter(id => !pc.packets.some(p => p.id === id));
+                if (missing.length) {
+                    return 'The display configuration is incomplete (missing packet '
+                        + missing.map(id => '0x' + id.toString(16).padStart(2, '0')).join(', ') + '). Open it in the Toolbox.';
+                }
+            }
+            if (deviceDisplayScheme != null) {
+                const why = schemeRefusal(deviceDisplayScheme);
+                if (why) return why;
+            }
+            const l = displayFrameLayout;
+            if (l) {
+                try {
+                    OpenDisplayFrameLayout.frameSize(l, deviceDisplayScheme, widthInput, heightInput);
+                } catch (e) {
+                    return 'The display asks for a frame layout that is not valid: ' + e.message;
+                }
+                if (!OpenDisplayFrameLayout.isDefault(l) && !OpenDisplayV3.honoursFrameLayout(deviceIdent, deviceVersionInfo)) {
+                    if (!deviceVersionDone || !deviceIdentDone) return 'Still reading the firmware version. Try again in a moment.';
+                    return 'The display asks for a split or reordered frame, but its firmware ('
+                        + (firmwareVersionPreview || 'version unknown') + ') does not take one. Update the firmware.';
+                }
+            }
+            return null;
+        }
+        /** Re-check after config, version or IDENT arrived; log a refusal once. */
+        function refreshStandardState() {
+            updateFirmwareKindUI();
+            if (!deviceParsedConfig || !deviceVersionDone || !deviceIdentDone) return;
+            const why = standardUploadRefusal();
+            if (why && why !== lastStandardNotice) addLog('Upload refused: ' + why, 'error');
+            lastStandardNotice = why || '';
+        }
+        function deviceFirmwareKind() {
+            const pc = deviceParsedConfig;
+            return OpenDisplayV3.firmwareKind({ ident: deviceIdent,
+                firmwareFlags: pc ? OpenDisplayV3.firmwareFlagsOf(pc.packets) : 0 });
+        }
+        function deviceManufacturer() {
+            const pc = deviceParsedConfig;
+            return OpenDisplayV3.manufacturerInfo(bleLib && bleLib.packetSchema,
+                pc ? OpenDisplayV3.manufacturerIdOf(pc.packets) : null);
+        }
+        let firmwareKindLogged = '';
+        /** § 7.4: a badge next to the name, the Toolbox link hidden, and one log line. */
+        function updateFirmwareKindUI() {
+            const badge = document.getElementById('firmwareKindBadge');
+            const toolbox = document.getElementById('toolboxLink');
+            const connected = !!(bleLib && bleLib.isConnected && deviceParsedConfig);
+            const kind = connected ? deviceFirmwareKind() : null;
+            if (badge) {
+                badge.hidden = true;
+                badge.textContent = '';
+                badge.removeAttribute('title');
+            }
+            if (toolbox) toolbox.hidden = !!(kind && (kind.thirdParty || kind.configReadOnly));
+            if (!kind) { firmwareKindLogged = ''; return; }
+            if (kind.thirdParty) {
+                const m = deviceManufacturer();
+                if (badge) {
+                    badge.hidden = false;
+                    const label = m.label + ' firmware';
+                    if (m.url) {
+                        const a = document.createElement('a');
+                        a.href = m.url;
+                        a.target = '_blank';
+                        a.rel = 'noopener';
+                        a.textContent = label;
+                        badge.appendChild(a);
+                    } else {
+                        badge.textContent = label;
+                    }
+                    badge.title = 'Uploads use the OpenDisplay standard. Settings are managed by ' + m.label + '.';
+                }
+                if (deviceVersionDone) {
+                    const line = 'Firmware: ' + m.label + ' ' + (firmwareVersionPreview || 'version unknown') + ' (third-party)';
+                    if (firmwareKindLogged !== line) { addLog(line, 'info'); firmwareKindLogged = line; }
+                }
+            } else if (kind.configReadOnly) {
+                if (badge) {
+                    badge.hidden = false;
+                    badge.textContent = 'Config locked';
+                    badge.title = 'This display\u2019s configuration is locked (read-only).';
+                }
+                if (firmwareKindLogged !== 'locked') { addLog('This display\u2019s configuration is locked (read-only).', 'info'); firmwareKindLogged = 'locked'; }
+            }
         }
 
         function populateDriveModes(parsedConfig) {
@@ -1345,6 +1476,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (typeof updateTextColorSwatches === 'function') updateTextColorSwatches();
         }
 
+        // Preview only: the select needs some scheme to draw with. What is SENT is guarded by
+        // schemeRefusal() (OpenDisplay § 1.2 MUST 8: unknown schemes are refused, never clamped).
         function clampScheme(cs) {
             // bwry16 (10) is a drive MODE, not a pixel format -- the panel is
             // still BWRY. Map it BEFORE the clamp below, which would otherwise
@@ -3887,7 +4020,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 canvas, scheme, displayRotation, widthInput, heightInput, displayPanelIcType,
                 usable ? usable.indices : null,
                 usable ? usable.wireMap : null,
-                deviceCodeMap4(), null, deviceFrameLayout()
+                deviceCodeMap4(scheme), null, deviceFrameLayout()
             );
             downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), `opendisplay-${canvas.width}x${canvas.height}-scheme${scheme}.bin`);
             addLog(`Exported ${bytes.length} bytes for color scheme ${scheme}.`, 'info');
@@ -3945,6 +4078,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             firmwareVersionPreview = '';
             deviceDisplayConfigReady = false;
             deviceEncryptionRequired = false;
+            deviceIdent = null;
+            deviceIdentDone = false;
+            deviceVersionInfo = null;
+            deviceVersionDone = false;
+            deviceParsedConfig = null;
+            deviceDisplayScheme = null;
+            lastStandardNotice = '';
+            updateFirmwareKindUI();
             activeWidthMm = 0;
             activeHeightMm = 0;
             displayPartialUpdateSupport = 0;
@@ -4028,6 +4169,13 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 if (extraOptions.onComplete) extraOptions.onComplete(false, new Error('Display config not loaded'));
                 return;
             }
+            const refusal = standardUploadRefusal();
+            if (refusal) {
+                addLog('Cannot upload: ' + refusal, 'error');
+                setStatus(refusal, true, true);
+                if (extraOptions.onComplete) extraOptions.onComplete(false, new Error(refusal));
+                return;
+            }
             if (bleLib && bleLib.directWriteState && bleLib.directWriteState.active) {
                 if (!extraOptions.quietLog) addLog("Cannot upload: transfer already in progress.", 'error');
                 if (extraOptions.onComplete) extraOptions.onComplete(false, new Error('Transfer in progress'));
@@ -4099,7 +4247,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 panelIcType: displayPanelIcType,
                 ditherIndices: dither.indices,
                 ditherWireMap: dither.wireMap,
-                codeMap4: deviceCodeMap4(),
+                codeMap4: deviceCodeMap4(effectiveScheme),
                 frameLayout: deviceFrameLayout(),
                 onProgress: extraOptions.onProgress || ((current, total) => {
                     const progress = Math.floor((current / total) * 100);
@@ -4263,11 +4411,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     updateToolboxLink();
                     setStatus('Connected', true);
                     setConnectedUI(true);
-                    setTimeout(() => {
-                        readDynamicConfig();
-                        setTimeout(() => {
-                            readFirmwareVersion();
-                        }, 200);
+                    // One command at a time (OpenDisplay § 1.2 MUST 3): config, version, IDENT.
+                    setTimeout(async () => {
+                        await readDynamicConfig();
+                        await readFirmwareVersion();
+                        await readDeviceIdent();
                     }, 450);
                 },
                 onDisconnect: () => {
@@ -4394,6 +4542,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
         function applyParsedConfig(parsedConfig) {
             lastDeviceParsedConfigForMsd = parsedConfig || null;
+            deviceParsedConfig = parsedConfig || null;
             const powerOption = extractPowerOptionFromParsedConfig(parsedConfig);
             deviceCapacityEstimator = powerOption && powerOption.capacityEstimator != null
                 ? powerOption.capacityEstimator
@@ -4439,17 +4588,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     transmissionModes = tm;
                     displayPanelIcType = displayCfg.panelIcType != null ? Number(displayCfg.panelIcType) : null;
                     displayFrameLayout = displayCfg.frameLayout || null;
+                    deviceDisplayScheme = Number(colorScheme);
                     if (displayFrameLayout && !OpenDisplayFrameLayout.isDefault(displayFrameLayout)) {
                         const l = displayFrameLayout;
                         addLog(`Frame layout: split ${l.frame_split}, scan 0x${l.frame_scan.toString(16)}, `
                             + `part ${l.part_width}/${l.part_stride}, row order ${l.row_order}, `
                             + `invert ${l.plane_invert}, pack ${l.pixel_pack} (firmware 3.2)`, 'info');
                     }
-                    if (Number(colorScheme) === 8 && deviceFrameLayout()) {
-                        addLog('This device stores colour scheme 8, which firmware 3.2 no longer accepts: '
-                            + 'it refuses uploads until the configuration is written again with colour scheme 4 '
-                            + 'and frame split "halves". Open the Toolbox (Edit configuration), which offers that rewrite.', 'warning');
-                    }
+                    const schemeWhy = schemeRefusal(colorScheme);
+                    if (schemeWhy) addLog(schemeWhy, 'warning');
                     displayPartialUpdateSupport = Number(displayCfg.partialUpdateSupport) || 0;
                     setPartialDemoUI(displayPartialUpdateSupport > 0);
                     if (displayPartialUpdateSupport === 2) {
@@ -4486,6 +4633,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 if (deviceBuzzerCount > 0) addLog('Passive buzzer config: ' + deviceBuzzerCount + ' instance(s)', 'info');
                 setupSensorCard();
                 addLog("Config parsing completed", 'success');
+                refreshStandardState();
             } catch (e) {
                 addLog("Error applying parsed config: " + e.message, 'error');
                 console.error("Config apply error:", e);
@@ -4517,21 +4665,28 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     : '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6h2c0-1.65 1.35-3 3-3s3 1.35 3 3v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm0 12H6V10h12v10zm-6-3c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"/></svg>');
             }
         }
+        /** 0x0043; resolves when the answer (or its timeout) is in, so commands go one at a time. */
         function readFirmwareVersion() {
             if (!bleLib || !bleLib.isConnected) {
                 addLog("Cannot read firmware version: Not connected.", 'error');
-                return;
+                return Promise.resolve();
             }
             addLog("Requesting firmware version...", 'info');
+            return new Promise(resolveDone => {
             bleLib.readFirmwareVersion((versionInfo, error) => {
+                deviceVersionDone = true;
+                resolveDone();
                 if (error) {
                     addLog("Error reading firmware version: " + error.message, 'error');
+                    refreshStandardState();
                     return;
                 }
                 if (!versionInfo) {
                     addLog("No firmware version received", 'error');
+                    refreshStandardState();
                     return;
                 }
+                deviceVersionInfo = versionInfo;
                 const { major, minor, patch, sha } = versionInfo;
                 firmwareVersionPreview = (patch != null)
                     ? `${major}.${minor}.${patch}`
@@ -4539,7 +4694,38 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 addLog(`Firmware Version: ${firmwareVersionPreview}${sha ? ' SHA: ' + sha.substring(0, 8) + '...' : ''}`, 'success');
                 updatePreviewLine();
                 updateSleepCycleUI();
+                refreshStandardState();
+            }).catch(e => {
+                deviceVersionDone = true;
+                resolveDone();
+                addLog('Error reading firmware version: ' + e.message, 'error');
+                refreshStandardState();
             });
+            });
+        }
+        /**
+         * READ_IDENT (0x0046, OpenDisplay § 1.2 MUST 4). sec2-page.js already asked on connect and
+         * left the answer on bleLib.ident; ask here only when it did not run. FF 46 or 2 s of
+         * silence = old firmware without IDENT.
+         */
+        async function readDeviceIdent() {
+            if (!bleLib || !bleLib.isConnected) return;
+            let ident = null;
+            if (bleLib.identAnswered !== undefined) ident = bleLib.ident || null;
+            else {
+                try { ident = OpenDisplayV3.parseReadIdent(await bleLib.readIdent()); } catch (e) { ident = null; }
+            }
+            deviceIdent = ident;
+            deviceIdentDone = true;
+            if (ident) {
+                const flags = ident.flags != null ? ', flags 0x' + ident.flags.toString(16).padStart(2, '0') : '';
+                addLog(`READ_IDENT: protocol 2.${ident.protoMinor}, target 0x${ident.target.toString(16).padStart(2, '0')}`
+                    + `${ident.targetName ? ' (' + ident.targetName + ')' : ''}${flags}`, 'info');
+                if (ident.claimMode && !ident.claimed) addLog('This display is in setup (claim mode) and refuses images until setup ends. Try again later.', 'warning');
+            } else {
+                addLog('No READ_IDENT answer (old firmware): carrying on without it', 'info');
+            }
+            refreshStandardState();
         }
         function doAll() {
             createCanvas();

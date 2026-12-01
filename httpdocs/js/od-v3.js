@@ -377,8 +377,12 @@
    * 0x05 nRF52840; and 0x06 Telink TLSR825x (PROVISIONAL, row 10: defined in
    * targets/telink-tlsr/CMakeLists.txt, not yet in shared/protocol). Anything else is unknown (null).
    */
-  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05, TELINK: 0x06 });
-  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x' });
+  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05, TELINK: 0x06,
+    THIRD_PARTY: 0x80 });
+  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x',
+    0x80: 'third-party firmware' });
+  /** fw_target 0x01-0x06: OpenDisplay firmware (Firmware_Unified, Firmware_NRF). */
+  function isOpenDisplayTarget(fwTarget) { const t = num(fwTarget); return t != null && t >= 0x01 && t <= 0x06; }
   function targetClassFromIdent(fwTarget) {
     switch (num(fwTarget)) {
       case 0x01: case 0x02: case 0x05: return 'default';
@@ -1488,7 +1492,8 @@
     const b = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes || []);
     if (b.length < 5 || b[0] !== 0x00 || b[1] !== 0x46) return null;
     const count = b[4];
-    const res = { protoMinor: b[2], target: b[3], targetName: FW_TARGET_NAME[b[3]] || null, displays: [],
+    const res = { protoMinor: b[2], target: b[3], targetName: FW_TARGET_NAME[b[3]] || null,
+      thirdParty: b[3] === FW_TARGET.THIRD_PARTY, openDisplayFirmware: isOpenDisplayTarget(b[3]), displays: [],
       flags: null, configDriven: null, needsMigration: false, builtinDriver: false,
       sec2: false, claimed: false, claimMode: false, legacySecretsOpen: false,
       maxConfig: null, maxSeqSteps: null, escapes: null };
@@ -1515,6 +1520,96 @@
     return res;
   }
 
+  // ---- OpenDisplay standard (protocol 2.9, structs 2.15): third-party firmware ---------
+  // ManufacturerData (0x02) byte 16 firmware_flags; OD_ERR_CONFIG_READ_ONLY on 0x41/0x42.
+  const FW_FLAG = Object.freeze({ THIRD_PARTY: 0x01, CONFIG_READ_ONLY: 0x02 });
+  const MANUFACTURER_FIRMWARE_FLAGS_OFFSET = 16;
+  const ERR_CONFIG_READ_ONLY = 0x02;
+  /** firmware_flags of a parsed config (packets [{id, data}]); 0 without a long enough 0x02. */
+  function firmwareFlagsOf(packets) {
+    const p = (packets || []).find(x => x && Number(x.id) === 0x02 && x.data && x.data.length > MANUFACTURER_FIRMWARE_FLAGS_OFFSET);
+    return p ? p.data[MANUFACTURER_FIRMWARE_FLAGS_OFFSET] & 0xFF : 0;
+  }
+  function manufacturerIdOf(packets) {
+    const p = (packets || []).find(x => x && Number(x.id) === 0x02 && x.data && x.data.length >= 2);
+    return p ? (p.data[0] | (p.data[1] << 8)) : null;
+  }
+  /**
+   * What firmware a device runs, by the trust order of OpenDisplay § 7.2: IDENT fw_target decides
+   * (0x80 = third-party whatever byte 16 says; 0x01-0x06 = OpenDisplay firmware, THIRD_PARTY
+   * ignored). Without an IDENT answer (old firmware) the 0x02 flags are taken as read.
+   * @param {{ident?:object|null, firmwareFlags?:number|null}} o  ident: parseReadIdent() result
+   * @returns {{thirdParty:boolean, configReadOnly:boolean, openDisplayFirmware:boolean|null,
+   *   staleThirdPartyFlag:boolean, fwTarget:number|null}}
+   */
+  function firmwareKind({ ident = null, firmwareFlags = 0 } = {}) {
+    const flags = num(firmwareFlags) || 0;
+    const t = ident && ident.target != null ? num(ident.target) : null;
+    const readOnly = !!(flags & FW_FLAG.CONFIG_READ_ONLY);
+    if (t === FW_TARGET.THIRD_PARTY) {
+      return { thirdParty: true, configReadOnly: readOnly, openDisplayFirmware: false, staleThirdPartyFlag: false, fwTarget: t };
+    }
+    if (isOpenDisplayTarget(t)) {
+      return { thirdParty: false, configReadOnly: readOnly, openDisplayFirmware: true,
+        staleThirdPartyFlag: !!(flags & FW_FLAG.THIRD_PARTY), fwTarget: t };
+    }
+    const tp = !!(flags & FW_FLAG.THIRD_PARTY);
+    return { thirdParty: tp, configReadOnly: readOnly, openDisplayFirmware: tp ? false : null, staleThirdPartyFlag: false, fwTarget: t };
+  }
+  /**
+   * What a client may offer (OpenDisplay § 7.2 matrix). `warnConfigWrite`: a third-party display
+   * that takes config writes gets them with a warning, plain packets only.
+   * @param {ReturnType<typeof firmwareKind>} kind
+   */
+  function standardPermissions(kind) {
+    const k = kind || {};
+    if (k.thirdParty) {
+      return { configWrite: !k.configReadOnly, warnConfigWrite: !k.configReadOnly, presets: false, firmwareUpdate: false, factoryReset: false };
+    }
+    if (k.configReadOnly) return { configWrite: false, warnConfigWrite: false, presets: false, firmwareUpdate: true, factoryReset: true };
+    return { configWrite: true, warnConfigWrite: false, presets: true, firmwareUpdate: true, factoryReset: true };
+  }
+  /**
+   * The manufacturer of a device from config.yaml's manufacturer_id enum: {id, name, label, url}.
+   * `schema` is the parsed config.yaml (or its packet_types); unknown ids give "manufacturer <id>".
+   */
+  function manufacturerInfo(schema, id) {
+    const n = num(id);
+    const types = schema && (schema.packet_types || schema);
+    const pkt = types && (types[2] || types['2']);
+    const f = pkt && Array.isArray(pkt.fields) ? pkt.fields.find(x => x.name === 'manufacturer_id') : null;
+    const e = f && f.enum ? (f.enum[n] || f.enum[String(n)]) : null;
+    if (!e) return { id: n, name: null, label: n == null ? 'unknown manufacturer' : 'manufacturer ' + n, url: '' };
+    return { id: n, name: e.name, label: e.description || e.name, url: typeof e.url === 'string' ? e.url : '' };
+  }
+  /**
+   * Write 0x02 back without changing byte 16 (OpenDisplay § 1.2 MUST 13): the body to write gets
+   * the firmware_flags byte of the body that was read. Bodies are byte arrays (packet data).
+   */
+  function preserveFirmwareFlags(writeBody, readBody) {
+    const out = Uint8Array.from(writeBody || []);
+    if (readBody && readBody.length > MANUFACTURER_FIRMWARE_FLAGS_OFFSET && out.length > MANUFACTURER_FIRMWARE_FLAGS_OFFSET) {
+      out[MANUFACTURER_FIRMWARE_FLAGS_OFFSET] = readBody[MANUFACTURER_FIRMWARE_FLAGS_OFFSET];
+    }
+    return out;
+  }
+  /**
+   * Whether this device's firmware honours 0x20 bytes 33-41 (OpenDisplay § 1.4): IDENT
+   * proto_minor >= 9, or fw_target 0x01-0x06 with 0x0043 >= 3.2.
+   */
+  function honoursFrameLayout(ident, version) {
+    if (ident && num(ident.protoMinor) >= 9) return true;
+    if (!ident || !isOpenDisplayTarget(ident.target)) return false;
+    let major = null, minor = null;
+    if (version && typeof version === 'object') { major = num(version.major); minor = num(version.minor); }
+    else if (typeof version === 'string') {
+      const m = version.trim().match(/^v?(\d+)\.(\d+)/i);
+      if (m) { major = parseInt(m[1], 10); minor = parseInt(m[2], 10); }
+    }
+    if (major == null || !Number.isFinite(major)) return false;
+    return major > 3 || (major === 3 && minor != null && minor >= 2);
+  }
+
   // ---- NACK bytes the 3.0 firmware adds (PROTOCOL_CHANGES_3.0 rows 3, 13, 14) ----------
   const NACK = Object.freeze({ NEEDS_MIGRATION: 0x08, PANEL_BUSY: 0x09, DRIVE_PANEL_BUSY: 0x08, CONFIG_WRITE_BUSY: 0x01 });
   /**
@@ -1535,6 +1630,7 @@
       if (code === NACK.DRIVE_PANEL_BUSY) { out.kind = 'panel_busy'; out.retry = true; }
     } else if (cmd === 0x41 || cmd === 0x42) {
       if (code === NACK.CONFIG_WRITE_BUSY) { out.kind = 'config_busy'; out.retry = true; }
+      else if (code === ERR_CONFIG_READ_ONLY) out.kind = 'config_read_only';
       else if (code === 0x10) out.kind = 'secrets_need_key';
       else if (code === 0x11) out.kind = 'key_mismatch';
     }
@@ -1626,7 +1722,9 @@
     identifyPreset, planMigration, applyMigration, describePlan,
     FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields, v2DisplayFields,
     crc16ccitt, outerCrc, walkConfig, compareConfigs, sameSec27, verifyDriveReadback,
-    parseReadIdent, NACK, explainNack, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
+    parseReadIdent, NACK, explainNack,
+    isOpenDisplayTarget, FW_FLAG, ERR_CONFIG_READ_ONLY, MANUFACTURER_FIRMWARE_FLAGS_OFFSET, firmwareFlagsOf, manufacturerIdOf,
+    firmwareKind, standardPermissions, manufacturerInfo, preserveFirmwareFlags, honoursFrameLayout, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
     makeBackup, parseBackup, backupFileName
   };
 });

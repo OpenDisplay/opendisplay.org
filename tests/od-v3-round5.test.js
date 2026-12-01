@@ -209,7 +209,7 @@ test('M7: frame packing follows the config while the firmware version is unknown
   const fs = require('node:fs'), path = require('node:path');
   for (const f of ['firmware/display/index.html', 'designer/index.html']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', f), 'utf8');
-    const fn = src.slice(src.indexOf('function deviceCodeMap4()'), src.indexOf('function deviceCodeMap4()') + 200);
+    const fn = src.slice(src.indexOf('function deviceCodeMap4('), src.indexOf('function deviceCodeMap4(') + 400);
     assert.match(fn, /deviceIsConfigDriven\(\w+, deviceDriveModes\)/, f);
   }
 });
