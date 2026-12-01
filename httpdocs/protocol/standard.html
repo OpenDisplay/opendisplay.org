@@ -91,12 +91,7 @@
       <li><strong>Old firmware</strong> (Firmware_Unified 3.0.0-3.3.x, Firmware_NRF 3.0.1) does not fully conform.
         Clients must still work with it. The one exception: retired colour scheme 8, which conforming clients refuse.</li>
       <li>Firmware 2.x is out of scope.</li>
-    </ul>
-    <div class="warning-box" style="margin-top: 16px;">
-      <strong>Not yet verified on hardware:</strong> the LAN (Wi-Fi) transport is part of the standard but has not been
-      tested on real devices yet. Treat the LAN rules as provisional until it has.
-    </div>
-  </div>
+    </ul>  </div>
 
   <div class="col panel">
     <h2 id="display">What a display must do</h2>
@@ -108,8 +103,7 @@
         write, write-without-response and notify. Reply only by notification, once the client enabled it. Support an
         ATT MTU of 247 and accept frames up to 244 bytes.</li>
       <li><strong>LAN:</strong> a display with Wi-Fi configured must also offer the same commands over TCP, found by
-        mDNS <code>_opendisplay._tcp</code> (default port 2446, one client at a time, 30 s idle timeout).
-        <em>Not hardware-verified yet.</em></li>
+        mDNS <code>_opendisplay._tcp</code> (default port 2446, one client at a time, 30 s idle timeout).</li>
     </ul>
     <h3>Say what it is</h3>
     <ul class="std-list">
