@@ -1291,13 +1291,24 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 // Listed but disabled rather than hidden: an uncalibrated panel
                 // should look uncalibrated, not look like it has fewer modes.
                 if (!m.uploadable) { opt.disabled = true; opt.textContent += ' (' + (m.needs || 'needs calibration') + ')'; }
+                else if (m.experimental) opt.textContent += ' (experimental)';
                 sel.appendChild(opt);
             }
             sel.disabled = false;
-            const first = deviceDriveModes.modes.find(m => m.uploadable);
+            const first = deviceDriveModes.modes.find(m => m.uploadable && !m.experimental)
+                || deviceDriveModes.modes.find(m => m.uploadable && m.modeIndex === 0);
             if (first) sel.value = String(first.modeIndex);
+            let confirmedValue = sel.value;
             updateDriveModeNote();
             sel.onchange = () => {
+                // Experimental modes (0xAE tail flag) are used only after a warning.
+                const m = selectedDriveMode();
+                if (m && m.experimental && sel.value !== confirmedValue
+                    && !window.confirm(OpenDisplayBLE.experimentalModeWarning(m))) {
+                    sel.value = confirmedValue;
+                    return;
+                }
+                confirmedValue = sel.value;
                 updateDriveModeNote();
                 // Auto's palette follows the mode (its own 0xB0), so re-pick and re-dither.
                 if (window.OpenDisplayDither) {
@@ -4062,6 +4073,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 }
                 effectiveScheme = 10;
                 driveExtra.driveModeIndex = driveMode.modeIndex;
+                // 3-bit codes (Spectra 6 colour modes): each pass is a frame of the display's scheme.
+                driveExtra.multipassFrameScheme = colorScheme;
                 driveExtra.multipassPalette = Object.assign({}, driveMode.palette,
                                                             { codeMap: deviceDriveModes.codeMap });
                 addLog(`Uploading in '${driveMode.name}': ${driveMode.colours} colours, `
