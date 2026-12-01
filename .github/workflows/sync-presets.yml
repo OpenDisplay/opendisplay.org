@@ -1,0 +1,117 @@
+name: Sync Presets
+
+# Device, display and power presets and the panel drive database come from
+# OpenDisplay/Firmware_Unified (presets/generated/, panels/generated/). New devices
+# are added there, never here. This vendors the latest published release (the same release the
+# firmware sync takes the binaries from, so presets and firmware match) and opens a PR when
+# anything changed.
+
+on:
+  schedule:
+    - cron: '45 4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Firmware_Unified release tag to vendor (default: latest published)'
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    if: github.repository == 'OpenDisplay/opendisplay.org'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find the Firmware_Unified release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Through env, not interpolated into the script.
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo OpenDisplay/Firmware_Unified --json tagName --jq .tagName)
+          fi
+          case "$TAG" in *[!A-Za-z0-9._-]*|'') echo "bad tag: $TAG" >&2; exit 1;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Firmware_Unified
+        uses: actions/checkout@v4
+        with:
+          repository: OpenDisplay/Firmware_Unified
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          path: .fu
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Vendor presets and drive data
+        id: sync
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/sync-simple-config-presets.py .fu
+          python3 .github/scripts/sync-drive-presets.py .fu
+          python3 .github/scripts/sync-drive-presets.py \
+            --src .fu/panels/generated/drive_presets_nrf52811.json \
+            --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json
+          echo "commit=$(git -C .fu rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- httpdocs/firmware/toolbox; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate and test
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          OPENDISPLAY_FW_DIR: ${{ github.workspace }}/.fu
+        run: |
+          python3 .github/scripts/validate-simple-config-presets.py --repo-root "$GITHUB_WORKSPACE"
+          node --test tests/*.test.js
+
+      - name: Remove the Firmware_Unified checkout
+        if: steps.sync.outputs.changed == 'true'
+        run: rm -rf .fu
+
+      - name: Close superseded automated PRs
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for pr_number in $(gh pr list --repo "${{ github.repository }}" --head "automated/presets-sync" --state open --json number --jq '.[].number'); do
+            gh pr close "$pr_number" --repo "${{ github.repository }}" --comment "Superseded by a newer preset sync."
+          done
+
+      - name: Create Pull Request
+        if: steps.sync.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          add-paths: |
+            httpdocs/firmware/toolbox/simple_config_presets.json
+            httpdocs/firmware/toolbox/simple-config-id-registry.json
+            httpdocs/firmware/toolbox/drive-presets.json
+            httpdocs/firmware/toolbox/drive-presets-nrf52811.json
+          commit-message: 'fix: sync presets from OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
+          title: 'fix: sync presets from OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
+          body: |
+            Presets and drive data changed in [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) release ${{ steps.release.outputs.tag }}.
+
+            - Release: **${{ steps.release.outputs.tag }}** (commit ${{ steps.sync.outputs.commit }})
+            - Updated: `simple_config_presets.json`, `simple-config-id-registry.json`, `drive-presets.json`, `drive-presets-nrf52811.json`
+
+            Merge this PR, then publish a GitHub Release on opendisplay.org to deploy to production.
+
+            ---
+            *Automated by the sync-presets workflow*
+          branch: automated/presets-sync
+          delete-branch: true
+          labels: automated

@@ -1,0 +1,217 @@
+// Acknowledgement delivery in ble-common.js (EN04 / Nordic first hardware run): a reply can be
+// delivered before the write that caused it resolves, notifications are handled one at a time
+// in arrival order, and a 0x0085 START that carries data gets a pass-aware budget. Host-tested.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout, crypto: globalThis.crypto };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'ble-common.js'), 'utf8') + ';this.OD = OpenDisplayBLE;', ctx);
+
+function ble() {
+  const b = new ctx.OD({});
+  b.log = () => {};
+  b.setStatus = () => {};
+  b.isConnected = true;
+  return b;
+}
+const ev = (bytes, pad = 0) => {
+  // A DataView into a larger buffer: handlers must honour byteOffset / byteLength.
+  const buf = new Uint8Array(pad + bytes.length + 3).fill(0xee);
+  buf.set(bytes, pad);
+  return { target: { value: new DataView(buf.buffer, pad, bytes.length) } };
+};
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+test('notifications reach the handler chain in arrival order even when opening one is slow', async () => {
+  const b = ble();
+  const seen = [];
+  b.onNotification = bytes => seen.push(bytes[1]);
+  // The first frame takes longer to open than the second (as an async record open can).
+  b.sec2Link = {
+    async incoming(bytes) {
+      if (bytes[1] === 0x01) await new Promise(r => setTimeout(r, 20));
+      return bytes;
+    }
+  };
+  b._onNotification(ev([0x00, 0x01]));
+  b._onNotification(ev([0x00, 0x02]));
+  b._onNotification(ev([0x00, 0x03]));
+  await b._rxChain;
+  assert.deepEqual(seen, [0x01, 0x02, 0x03]);
+});
+
+test('a notification view with an offset is read as its own bytes, copied at once', async () => {
+  const b = ble();
+  const seen = [];
+  b.onNotification = bytes => seen.push(Array.from(bytes));
+  const e = ev([0x00, 0x30, 0x01], 5);
+  b._onNotification(e);
+  new Uint8Array(e.target.value.buffer).fill(0);  // the stack reuses the buffer for the next one
+  await b._rxChain;
+  assert.deepEqual(seen, [[0x00, 0x30, 0x01]]);
+});
+
+test('a v1 auth challenge delivered before the write resolves is not lost', async () => {
+  const b = ble();
+  b.encryptionSession.masterKey = new Uint8Array(16);
+  // The device answers inside the write: the reply event fires before sendCommand resolves.
+  b.sendCommand = async cmd => {
+    if (cmd[1] === 0x50) await b.handleNotification(ev([0x00, 0x50, 0x05]));
+  };
+  const t0 = Date.now();
+  await assert.rejects(() => b.authenticate(), err => {
+    assert.match(String(err && err.message), /status 0x5/);
+    return true;
+  });
+  assert.ok(Date.now() - t0 < 1000, 'no 5 s timeout: the reply was taken');
+});
+
+test('identical config-write chunk ACKs, each delivered inside its write, are all taken', async () => {
+  const b = ble();
+  b.sendCommand = async cmd => {
+    if (cmd[1] === 0x41 || cmd[1] === 0x42) await b.handleNotification(ev([0x00, cmd[1], 0x00, 0x00]));
+  };
+  const blob = new Uint8Array(900).fill(7);
+  await b.writeConfig(blob);
+  await tick();
+  assert.equal(b.configWriteState.active, false);
+});
+
+test('a drive START carrying data waits for the pass refreshes it may run first; bounded', () => {
+  const f = ctx.driveStartAckTimeoutMs;
+  assert.equal(f(1), 15000 + 90000);
+  assert.equal(f(3), 15000 + 90000);   // max(90 s, 2 x 45 s)
+  assert.equal(f(8), 15000 + 7 * 45000);
+  assert.ok(f(3) > 23000 && Number.isFinite(f(8)));
+});
+
+test('the drive START timer uses the pass-aware budget only when the START carries data', () => {
+  for (const [carries, label, ms] of [[true, 'drive start', 105000], [false, 'start', undefined]]) {
+    const b = ble();
+    const armed = [];
+    b._armDirectWriteAckTimer = (l, t) => armed.push([l, t]);
+    b.sendHexCommand = async () => {};
+    b._activateFullDirectWrite({ chunks: [], startCommandHex: '0085', passes: 3, startCarriesData: carries });
+    assert.deepEqual(armed, [[label, ms]]);
+  }
+});
+
+test('a sealed frame opened twice concurrently is delivered once (counter re-checked after the await)', async () => {
+  const S = require('../httpdocs/js/od-sec2.js');
+  const kD2h = new Uint8Array(16).fill(3);
+  const rl = new S.ClientRecordLayer({ kH2d: new Uint8Array(16).fill(1), kD2h });
+  const f5 = await S.sealD2h(kD2h, 5, Uint8Array.of(0x00, 0x42));
+  const f6 = await S.sealD2h(kD2h, 6, Uint8Array.of(0x00, 0x42));
+  const [a, b] = await Promise.all([rl.open(f5), rl.open(f5)]);
+  assert.equal([a, b].filter(r => r.ok).length, 1);
+  assert.equal((await rl.open(f6)).ok, true);   // a new counter is never a duplicate
+  assert.equal(rl.rxLast, 6);
+});
+
+test('M2: a 0x0085 NACK [FF][85][err][mode] with a non-zero mode ends the upload at once', () => {
+  for (const mode of [0, 1, 3]) {
+    const b = ble();
+    let done = null;
+    b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    // 0x06 TEMP_RANGE: no readable reason of its own (L4 covers 0x08), so the message names the opcode.
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x06, mode), 'ff8506'), true, 'mode ' + mode);
+    assert.equal(done && done.ok, false, 'mode ' + mode);
+    assert.match(String(done.err && done.err.message), /0x85/);
+  }
+  // Other opcodes still need the trailing 0, so an unrelated frame is not taken for a NACK.
+  const b = ble();
+  b.directWriteState = { active: true, onComplete: () => { throw new Error('not a NACK'); } };
+  b._clearDirectWriteAckTimer = () => {};
+  b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x70, 0x08, 0x05), 'ff700805');
+});
+
+test('L3: a config write answered [FF][41][FE] (oversize) is a failure, not "authentication required"', async () => {
+  const run = bytes => new Promise(resolve => {
+    const b = ble();
+    b.configWriteState.ackResolve = () => resolve({ ok: true });
+    b.configWriteState.ackReject = e => resolve({ ok: false, e });
+    b.handleConfigWriteNotification(Uint8Array.from(bytes));
+  });
+  const over = await run([0xff, 0x41, 0xfe]);
+  assert.equal(over.ok, false);
+  assert.doesNotMatch(over.e.message, /Authentication/);
+  assert.match(over.e.message, /too long/);
+  const auth = await run([0x00, 0x42, 0xfe]);
+  assert.match(auth.e.message, /Authentication required/);
+  assert.equal((await run([0x00, 0x41, 0x00, 0x00])).ok, true);
+});
+
+test('L4: upload NACKs 0x08 (needs migration) and 0x09 (panel busy) end the upload with the reason', () => {
+  const direct = (bytes, partial = false) => {
+    const b = ble();
+    let done = null, fellBack = false;
+    b.directWriteState = { active: true, awaitingPartialStart: partial, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    b._fallbackToFullDirectWrite = () => { fellBack = true; };
+    b.handleDirectWriteNotification(Uint8Array.from(bytes), '');
+    return { done, fellBack };
+  };
+  const mig = direct([0xff, 0x70, 0x08, 0x00]);
+  assert.equal(mig.done.ok, false);
+  assert.match(mig.done.err.message, /no drive data/);
+  const busy = direct([0xff, 0x76, 0x09, 0x00], true);
+  assert.equal(busy.fellBack, false, 'a partial START refused as busy does not fall back to a full upload');
+  assert.match(busy.done.err.message, /busy/);
+  // Another partial-START refusal still falls back.
+  assert.equal(direct([0xff, 0x76, 0x01, 0x00], true).fellBack, true);
+  // PIPE: needs migration aborts instead of falling back to the legacy path.
+  const b = ble();
+  let done = null, legacy = false;
+  b.pipeWriteState = { active: true, phase: 'start', onComplete: (ok, err) => { done = { ok, err }; } };
+  b._clearPipeTimer = () => {};
+  b._fallbackToLegacyFromPipe = () => { legacy = true; };
+  b.handlePipeWriteNotification(Uint8Array.of(0xff, 0x80, 0x08, 0x00), '');
+  assert.equal(legacy, false);
+  assert.match(done.err.message, /no drive data/);
+});
+
+test('M4: firmware 3.x short upload NACKs [FF][cmd] and [FF][cmd][00] end the upload at once', () => {
+  for (const bytes of [[0xff, 0x70], [0xff, 0x71], [0xff, 0x72], [0xff, 0x71, 0x00], [0xff, 0x85, 0x00]]) {
+    const b = ble();
+    let done = null;
+    b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.from(bytes), ''), true, bytes.join(','));
+    assert.equal(done && done.ok, false, bytes.join(','));
+    assert.match(String(done.err.message), new RegExp('0x' + bytes[1].toString(16)));
+  }
+  // A short refusal of a partial START still falls back to a full upload.
+  const b = ble();
+  let fellBack = false;
+  b.directWriteState = { active: true, awaitingPartialStart: true, onComplete: () => {} };
+  b._clearDirectWriteAckTimer = () => {};
+  b._fallbackToFullDirectWrite = () => { fellBack = true; };
+  assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x76), ''), true);
+  assert.equal(fellBack, true);
+});
+
+test('M6: a temperature substitution to a single-pass mode stops the multi-pass upload with the reason', () => {
+  const run = (ack) => {
+    const b = ble();
+    let done = null, sent = 0;
+    b.directWriteState = { active: true, passes: 3, requestedDriveMode: 2, onComplete: (ok, err) => { done = { ok, err }; } };
+    b._clearDirectWriteAckTimer = () => {};
+    b.sendNextDirectWriteChunk = () => { sent++; };
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.from(ack), ''), true);
+    return { done, sent };
+  };
+  const sub = run([0x00, 0x85, 0x00, 0x01, 0x7f]);
+  assert.equal(sub.sent, 0, 'no multi-pass frames after the substitution');
+  assert.equal(sub.done.ok, false);
+  assert.equal(sub.done.err.code, 'drive_temp_substituted');
+  assert.match(sub.done.err.message, /temperature range/);
+  const same = run([0x00, 0x85, 0x02, 0x03, 0x14]);
+  assert.equal(same.sent, 1, 'the requested mode: frames go out');
+  assert.equal(same.done, null);
+});

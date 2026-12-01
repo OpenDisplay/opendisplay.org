@@ -1,37 +1,38 @@
 ble_proto:
   meta:
-    description: 'BLE protocol specification. An outer packet contains one or more single packets. Each single packet has
-      a type id that defines its payload layout as described in packet_types below.
+    description: 'BLE protocol specification. An outer packet contains one or more single packets. Each
+      single packet has a type id that defines its payload layout as described in packet_types below.
 
       '
     endianess: little
     encoding: binary
     alignment: packed
-    bitfield_convention: 'Bits are numbered from least significant bit (bit 0). Unused bits MUST be set to 0.
+    bitfield_convention: 'Bits are numbered from least significant bit (bit 0). Unused bits MUST be set
+      to 0.
 
       '
-    reserved_policy: 'Reserved fields MUST be set to 0 unless otherwise specified. Reserved byte blocks are provided for forward
-      compatibility and should be ignored by older parsers.
+    reserved_policy: 'Reserved fields MUST be set to 0 unless otherwise specified. Reserved byte blocks
+      are provided for forward compatibility and should be ignored by older parsers.
 
       '
     versioning:
-      description: 'Major version changes break backward compatibility. Minor version increments add fields or packet types
-        in a backward-compatible manner.
+      description: 'Major version changes break backward compatibility. Minor version increments add fields
+        or packet types in a backward-compatible manner.
 
         '
   version: 1
-  minor_version: 5
+  minor_version: 6
   packet_structure:
-    description: 'outer_packet wraps the overall transfer and contains a sequence of single_packet entries. single_packet
-      defines the structure of each entry contained in the packets field of outer_packet.
+    description: 'outer_packet wraps the overall transfer and contains a sequence of single_packet entries.
+      single_packet defines the structure of each entry contained in the packets field of outer_packet.
 
       '
     outer_packet:
       fields:
       - name: length
         size: 2
-        description: Total length of outer packet including CRC. Receiver should allocate an adequate buffer (e.g. 4kB recommended)
-          for incoming packet data.
+        description: Total length of outer packet including CRC. Receiver should allocate an adequate
+          buffer (e.g. 4kB recommended) for incoming packet data.
       - name: version
         size: 1
         description: Major protocol version (matches ble_proto.version)
@@ -40,7 +41,8 @@ ble_proto:
         description: Sequence of single_packet entries
       - name: crc
         size: 2
-        description: CRC16-CCITT (poly 0x1021, init 0xFFFF) over length+version+packets as if the 2-byte length field were 0x0000 (toolbox computes CRC before patching length); CRC field excluded
+        description: CRC16-CCITT (poly 0x1021, init 0xFFFF) over length+version+packets as if the 2-byte
+          length field were 0x0000 (toolbox computes CRC before patching length); CRC field excluded
     single_packet:
       fields:
       - name: number
@@ -127,17 +129,24 @@ ble_proto:
             description: Use this to lower the power consumption of the Waveshare photo PhotoPainter
           3:
             name: pwr_latch
-            description: Self-holding MOSFET latch on pwr_pin_2; optional long-press shutdown button on pwr_pin_3
+            description: Self-holding MOSFET latch on pwr_pin_2; optional long-press shutdown button on
+              pwr_pin_3
           4:
             name: pwr_latch_dff
-            description: 74AHC1G79 D-FF power latch; pwr_pin_2=D (hold data), pwr_pin_3=CP (clock). No power-button poll; command 0x0052 releases latch
+            description: 74AHC1G79 D-FF power latch; pwr_pin_2=D (hold data), pwr_pin_3=CP (clock). No
+              power-button poll; command 0x0052 releases latch
           5:
-            name: channel_sounding
-            description: BLE Channel Sounding (RAS reflector) enabled when firmware supports it (nRF54)
+            name: nm420_init
+            description: 'RockBase NM-EPD-420 low-power init on ESP32 (structs 2.6): peripheral and ADC
+              enable pins LOW, held LOW in deep sleep.'
           6:
-            name: reserved_6
+            name: pwr_pin_active_low
+            description: 'Provisional (3.0): pwr_pin switches the panel rail on when LOW (P-MOSFET high-side
+              switch). Honoured by the Telink TLSR825x target only'
           7:
-            name: reserved_7
+            name: channel_sounding
+            description: 'BLE Channel Sounding reflector (nRF54L): advertise RAS 0x185B and answer ranging
+              on connect (structs 2.7; was bit 5 before firmware 3.2)'
       - name: pwr_pin
         size: 1
         description: Power pin number (if present); 0xFF if not present
@@ -146,10 +155,12 @@ ble_proto:
         description: Reserved bytes for future use
       - name: pwr_pin_2
         size: 1
-        description: Aux enable, battery-latch hold, or pwr_latch_dff D input (e.g. reTerminal Sticky PWR_HOLD GPIO45); 0 or 0xFF = firmware default
+        description: Aux enable, battery-latch hold, or pwr_latch_dff D input (e.g. reTerminal Sticky
+          PWR_HOLD GPIO45); 0 or 0xFF = firmware default
       - name: pwr_pin_3
         size: 1
-        description: Aux enable, battery-latch shutdown button, or pwr_latch_dff CP clock (e.g. PWR_LOCK GPIO46); 0 or 0xFF = none/default
+        description: Aux enable, battery-latch shutdown button, or pwr_latch_dff CP clock (e.g. PWR_LOCK
+          GPIO46); 0 or 0xFF = none/default
     2:
       name: manufacturer_data
       required: true
@@ -419,7 +430,8 @@ ble_proto:
         description: BQ25616 charge-state input (0 or 0xFF = unused; Sticky CHARGE_STATE = GPIO40)
       - name: charger_flags
         size: 1
-        description: Bit 0 = charge enable active low (/CE); bit 1 = charge-state active low (BQ25616 STAT, charging when LOW)
+        description: Bit 0 = charge enable active low (/CE); bit 1 = charge-state active low (BQ25616
+          STAT, charging when LOW)
         bits:
           0:
             name: charge_enable_active_low
@@ -442,7 +454,8 @@ ble_proto:
         description: Min awake window after first boot or button wake; 0 = default 120 s
       - name: screen_timeout_seconds
         size: 1
-        description: EPD keep-alive; seconds the panel stays powered after a refresh before shutdown (0-30, values above 30 clamped; 0 = power off immediately; forced 0 when an AXP2101 PMIC is present)
+        description: EPD keep-alive; seconds the panel stays powered after a refresh before shutdown (0-30,
+          values above 30 clamped; 0 = power off immediately; forced 0 when an AXP2101 PMIC is present)
       - name: reserved
         size: 4
         description: Reserved bytes for future use
@@ -450,7 +463,8 @@ ble_proto:
       name: display
       required: false
       repeatable: true
-      description: Display / panel information (optional). Can appear multiple times for devices with several displays.
+      description: Display / panel information (optional). Can appear multiple times for devices with
+        several displays.
       fields:
       - name: instance_number
         size: 1
@@ -670,8 +684,6 @@ ble_proto:
           64:
             name: EP75YR_800x480
             description: EP75YR_800x480
-
-          # 65 is reserved in the firmware (OD_PANEL_IC_*).
           66:
             name: ep133a_spectra_1200x1600
             description: T133A01 Spectra 6 13.3" dual-controller (Seeed reTerminal E1004)
@@ -708,6 +720,9 @@ ble_proto:
           77:
             name: ep42r3_400x300
             description: DEPG0420 / GDEY042Z98 4.2" B/W/R (SSD1683)
+          78:
+            name: ep579yr_792x272
+            description: GDEY0579F52 5.79" BWRY (two IST7158; frame_split halves, row_order fold; firmware 3.2)
           1000:
             name: uc8176_420_bw
             description: UC8176 4.2" B/W
@@ -815,7 +830,8 @@ ble_proto:
             description: Soldered Inkplate 10 (ED097TC2, 1200x825; FastEPD native parallel path)
           3004:
             name: m5papers3_960x540
-            description: M5Stack PaperS3 (ED047TC1-class, 960x540, 16-gray capable; FastEPD native parallel path)
+            description: M5Stack PaperS3 (ED047TC1-class, 960x540, 16-gray capable; FastEPD native parallel
+              path)
           3005:
             name: m5paper_960x540
             description: Original M5Stack M5Paper (ED047TC1 960x540 + IT8951 over SPI, 16-gray capable; FastEPD IT8951 path)
@@ -908,7 +924,20 @@ ble_proto:
             description: 7color
           8:
             name: bwgbry_split
-            description: Spectra 6 same nibbles as bwgbry, packed left-half plane then right-half plane (dual-CS panels, no device framebuffer)
+            description: 'Retired (firmware 3.2 refuses uploads to a device that stores it). Firmware 2.x:
+              Spectra 6 same nibbles as bwgbry, packed left-half plane then right-half plane (dual-CS
+              panels). Firmware 3.x: write bwgbry (4) with frame_split halves; the bytes are the same.'
+          10:
+            name: bwry16
+            description: 'BWRY driven multi-pass for 16 colours. Pixel packing is IDENTICAL to bwry
+              (2bpp, one plane) -- the extra colours come from sending one frame PER PASS, and the pass
+              count is a property of the drive mode (display_mode 0x2E), not of this value. A pixel''s
+              colour is set by its code in every pass. Exists so a host image pipeline can select the
+              16-entry palette; the device needs only the mode. Measured on a 2.9in GDEY029F51H, 16
+              entries are separable at dE00 >= 1 (13 at >= 3), but only 10 exceed chroma 5 and every
+              chromatic entry lies between red and yellow, because BWRY has no green or blue pigment. Value 10,
+              not 9: epaper-dithering (the designated mirror of this enum) already uses 9 for a
+              library-local Grayscale8 that is deliberately not a wire value.'
           100:
             name: RGB565
             description: RGB565
@@ -971,9 +1000,98 @@ ble_proto:
       - name: full_update_mC
         size: 2
         description: Energy consumed for a full update in mC
+      - name: frame_split
+        size: 1
+        description: 'Frame layout (structs 2.5, firmware 3.2): how the frame is cut into parts, one
+          per controller. All seven layout fields 0 = the plain linear frame. The device forwards
+          uploaded bytes unchanged, so the host packs the frame in this layout; firmware 3.2 refuses
+          undefined values.'
+        enum:
+          0:
+            name: none
+            description: one part, the whole frame
+          1:
+            name: halves
+            description: left part, then right part (one IMAGE_SLICE each)
+      - name: frame_scan
+        size: 1
+        description: Frame layout order within each part (bitfield; bits 4-7 must be 0)
+        bits:
+          0:
+            name: column_major
+            description: packed bytes are sent column by column
+          1:
+            name: mirror_x
+            description: columns of each part reversed
+          2:
+            name: mirror_y
+            description: rows of each part reversed
+          3:
+            name: lsb_first
+            description: first pixel in the least significant bits of a byte
+          4:
+            name: reserved_4
+          5:
+            name: reserved_5
+          6:
+            name: reserved_6
+          7:
+            name: reserved_7
+      - name: part_width
+        size: 2
+        description: Columns each part carries on the wire; 0 = width / parts. Must be 0 without frame_split
+      - name: part_stride
+        size: 2
+        description: Panel column where the next part starts, relative to this one; 0 = part_width. Must
+          be 0 without frame_split
+      - name: plane_invert
+        size: 1
+        description: Invert the bits of a plane on the wire (bitfield; bits 2-7 must be 0)
+        bits:
+          0:
+            name: plane_0
+            description: invert plane 0
+          1:
+            name: plane_1
+            description: invert plane 1 (two-plane schemes only)
+          2:
+            name: reserved_2
+          3:
+            name: reserved_3
+          4:
+            name: reserved_4
+          5:
+            name: reserved_5
+          6:
+            name: reserved_6
+          7:
+            name: reserved_7
+      - name: pixel_pack
+        size: 1
+        description: Byte packing of the frame
+        enum:
+          0:
+            name: scheme
+            description: as color_scheme packs
+          1:
+            name: nibble
+            description: one pixel per nibble, the 2-bit code in the low bits
+      - name: row_order
+        size: 1
+        description: Order the rows of each part are sent in
+        enum:
+          0:
+            name: linear
+            description: top to bottom
+          1:
+            name: fold
+            description: h-1, 0, h-2, 1, ... (an odd height ends on the middle row)
+          2:
+            name: interleave
+            description: rows y and y+1 as one stream; per column (x, y+1) then (x, y)
       - name: reserved
-        size: 13
-        description: Reserved bytes for future use
+        size: 4
+        description: Reserved bytes, must be 0 (firmware 3.2 refuses a config that sets them)
     33:
       name: led
       required: false
@@ -1059,13 +1177,19 @@ ble_proto:
             description: AXP2101 Power Management IC
           4:
             name: sht40
-            description: Sensirion SHT40 (I2C). Writes 3 bytes LE into MSD dynamicreturndata (21 bits, 0.1°C and 0.1% RH)
+            description: Sensirion SHT40 (I2C). Writes 3 bytes LE into MSD dynamicreturndata (21 bits,
+              0.1°C and 0.1% RH)
           5:
             name: bq27220
-            description: TI BQ27220 fuel gauge (I2C 0x55). Voltage in MSD bytes 14–15; one packed dynamic byte at msd_data_start_byte (bits 0–6 = SOC %, bit 7 = charging; 0xFF index = skip)
+            description: TI BQ27220 fuel gauge (I2C 0x55). Voltage in MSD bytes 14–15; one packed dynamic
+              byte at msd_data_start_byte (bits 0–6 = SOC %, bit 7 = charging; 0xFF index = skip)
           6:
             name: npm1300
-            description: Nordic nPM1300 PMIC. Bit-bang I2C via data_bus (bus_id); default addr 0x6B. Voltage in MSD 14–15; packed SOC/charging byte like BQ27220 (SOC estimated from VBAT)
+            description: Nordic nPM1300 PMIC. Bit-bang I2C via data_bus (bus_id); default addr 0x6B. Voltage
+              in MSD 14–15; packed SOC/charging byte like BQ27220 (SOC estimated from VBAT)
+          7:
+            name: aht20
+            description: AHT20 (I2C 0x38). Wake-time sample in the SHT40 3-byte MSD format
           8:
             name: pcf8563_rtc
             description: NXP PCF8563 / BM8563 RTC (I2C 0x51) as a power-off wake source. With pwr_latch, deep sleep releases the latch and the RTC INT powers the board back on (M5Paper). Publishes no MSD data (msd_data_start_byte 0xFF)
@@ -1074,10 +1198,12 @@ ble_proto:
         description: Instance id of the bus to use for this sensor
       - name: i2c_addr_7bit
         size: 1
-        description: I2C 7-bit address; 0 or 0xFF = default for sensor (SHT40 0x44, BQ27220 0x55, NPM1300 0x6B)
+        description: I2C 7-bit address; 0 or 0xFF = default for sensor (SHT40 0x44, BQ27220 0x55, NPM1300
+          0x6B)
       - name: msd_data_start_byte
         size: 1
-        description: First dynamicreturndata index. SHT40 uses 3 bytes (0 or 0xFF = default 7). BQ27220/NPM1300 uses 1 packed byte (0xFF = do not publish)
+        description: First dynamicreturndata index. SHT40 uses 3 bytes (0 or 0xFF = default 7). BQ27220/NPM1300
+          uses 1 packed byte (0xFF = do not publish)
       - name: reserved
         size: 24
         description: Reserved bytes for future use
@@ -1394,7 +1520,8 @@ ble_proto:
         description: WiFi SSID (network name), fixed 32 bytes (null-terminated, padded with zeros)
       - name: password
         size: 32
-        description: WiFi password, fixed 32 bytes (null-terminated, padded with zeros, empty for open networks)
+        description: WiFi password, fixed 32 bytes (null-terminated, padded with zeros, empty for open
+          networks)
       - name: encryption_type
         size: 1
         description: WiFi encryption type enum
@@ -1435,7 +1562,8 @@ ble_proto:
             description: Encryption enabled, authentication required for sensitive commands
       - name: encryption_key
         size: 16
-        description: AES-128 master encryption key (16 bytes). If all zeros, encryption is disabled regardless of encryption_enabled flag
+        description: AES-128 master encryption key (16 bytes). If all zeros, encryption is disabled regardless
+          of encryption_enabled flag
       - name: session_timeout_seconds
         size: 2
         description: Session timeout in seconds (0 = no timeout, session persists until disconnect)
@@ -1448,7 +1576,8 @@ ble_proto:
             description: Allow unauthenticated config writes when encryption is enabled
           1:
             name: show_key_on_screen
-            description: Show encryption key on screen (future feature)
+            description: 'Firmware 3.0: on a claimed device the normal boot screen shows the key (and its QR
+              carries it). Anyone who can see the display, or a photo of it, has the key. Off by default'
           2:
             name: reset_pin_enabled
             description: Reset pin enabled (must be set for reset pin to work)
@@ -1461,6 +1590,10 @@ ble_proto:
           5:
             name: reset_pin_pulldown
             description: Enable pulldown on reset pin
+          6:
+            name: no_reset_pattern
+            description: 'Firmware 3.0: switch off the five-power-cycle factory reset on this device. With no
+              reset pin either, a claimed device whose key is lost cannot be recovered'
       - name: reset_pin
         size: 1
         description: Reset pin number. When enabled and triggered, securely erases config and reboots
@@ -1471,7 +1604,9 @@ ble_proto:
       name: touch_controller
       required: false
       repeatable: true
-      description: Capacitive touch controller on I2C (e.g. GT911). Publishes the first contact into dynamicreturndata (5 bytes), same BLE manufacturer data path as buttons. Byte0 low nibble 1–5 = finger down count; 6 = released (last x/y retained in bytes 1–4); 0 with zeros = never touched.
+      description: Capacitive touch controller on I2C (e.g. GT911). Publishes the first contact into dynamicreturndata
+        (5 bytes), same BLE manufacturer data path as buttons. Byte0 low nibble 1–5 = finger down count;
+        6 = released (last x/y retained in bytes 1–4); 0 with zeros = never touched.
       fields:
       - name: instance_number
         size: 1
@@ -1488,7 +1623,8 @@ ble_proto:
             description: Goodix GT911 (I2C)
       - name: bus_id
         size: 1
-        description: data_bus instance for I2C (0–3). Use 0xFF to mean bus 0. On boards with separate sensor/touch buses (e.g. reTerminal Sticky MISC=0, TP=1), point touch at the TP bus index.
+        description: data_bus instance for I2C (0–3). Use 0xFF to mean bus 0. On boards with separate
+          sensor/touch buses (e.g. reTerminal Sticky MISC=0, TP=1), point touch at the TP bus index.
       - name: i2c_addr_7bit
         size: 1
         description: I2C 7-bit address (GT911 0x5D or 0x14). 0 or 0xFF = auto-detect after reset
@@ -1529,7 +1665,8 @@ ble_proto:
         description: Minimum time between polls (0 = default 25 ms)
       - name: touch_data_start_byte
         size: 1
-        description: Start index in dynamicreturndata for 5-byte touch block (0–6; avoid overlap with binary_inputs). Encoding see touch_controller description (nibble 6 = release).
+        description: Start index in dynamicreturndata for 5-byte touch block (0–6; avoid overlap with
+          binary_inputs). Encoding see touch_controller description (nibble 6 = release).
       - name: enable_pin
         size: 1
         description: Optional touch panel power enable GPIO (active high); 0 or 0xFF = unused
@@ -1540,7 +1677,9 @@ ble_proto:
       name: passive_buzzer
       required: false
       repeatable: true
-      description: Passive piezo buzzer (PWM). Frequency in activate command is 8-bit index; 0 = silence/rest, 1–255 = low..high tone range. Command 0x0075 payload after instance byte is outer_repeats, pattern_count, then per pattern n_steps and n_steps × (freq_u8, duration_u8). Duration units are fixed by firmware.
+      description: Passive piezo buzzer (PWM). Frequency in activate command is 8-bit index; 0 = silence/rest,
+        1–255 = low..high tone range. Command 0x0075 payload after instance byte is outer_repeats, pattern_count,
+        then per pattern n_steps and n_steps × (freq_u8, duration_u8). Duration units are fixed by firmware.
       fields:
       - name: instance_number
         size: 1
@@ -1583,7 +1722,8 @@ ble_proto:
       name: nfc_config
       required: false
       repeatable: true
-      description: NFC config. Explicitly enables NFC init, selects NFC IC and data_bus, optional field-detect GPIO mapping into dynamicreturndata for BLE advertising button-like state.
+      description: NFC config. Explicitly enables NFC init, selects NFC IC and data_bus, optional field-detect
+        GPIO mapping into dynamicreturndata for BLE advertising button-like state.
       fields:
       - name: instance_number
         size: 1
@@ -1690,7 +1830,8 @@ ble_proto:
       name: flash_config
       required: false
       repeatable: true
-      description: External flash config. Enables flash deep-sleep pin sequencing using configured SPI-like pins; ignored when disabled.
+      description: External flash config. Enables flash deep-sleep pin sequencing using configured SPI-like
+        pins; ignored when disabled.
       fields:
       - name: instance_number
         size: 1
@@ -1766,7 +1907,8 @@ ble_proto:
       name: data_extended
       required: false
       repeatable: false
-      description: Extended device identity strings. Each field is a fixed 32-byte null-terminated UTF-8 string, zero-padded. Default value for all fields is empty string.
+      description: Extended device identity strings. Each field is a fixed 32-byte null-terminated UTF-8
+        string, zero-padded. Default value for all fields is empty string.
       fields:
       - name: manufacturer_name
         size: 32
@@ -1808,13 +1950,13 @@ ble_proto:
       name: findmy_config
       required: false
       repeatable: false
-      description: >
-        Network G (FMDN) and network A (legacy offline-finding) provisioning. Prefer secp160r1
-        with advertisement_key = generate_eid(eik, 0) (static, no device clock).
-        secp256r1 rotates on-device from eik + time_base_unix.
-        Network A uses net_a_enable plus net_a_adv_key = 28-byte
-        advertisement public key X from your A-side provisioning tool.
-        net_a_time_base is unused (static mode). Unused bytes must be zero.
+      description: 'Network G (FMDN) and network A (legacy offline-finding) provisioning. Prefer secp160r1
+        with advertisement_key = generate_eid(eik, 0) (static, no device clock). secp256r1 rotates on-device
+        from eik + time_base_unix. Network A uses net_a_enable plus net_a_adv_key = 28-byte advertisement
+        public key X from your A-side provisioning tool. net_a_time_base is unused (static mode). Unused
+        bytes must be zero.
+
+        '
       fields:
       - name: flags
         size: 1
@@ -1861,9 +2003,10 @@ ble_proto:
       - name: net_a_adv_key
         size: 28
         type: bytes
-        description: >
-          Network A 28-byte advertisement public key X (56 hex chars).
-          From your A-side keys export (advertisement key, not private key).
+        description: 'Network A 28-byte advertisement public key X (56 hex chars). From your A-side keys
+          export (advertisement key, not private key).
+
+          '
       - name: time_base_unix
         size: 4
         type: uint32
@@ -1875,11 +2018,82 @@ ble_proto:
       - name: advertisement_key
         size: 20
         type: bytes
-        description: >
-          Static 20-byte SECP160 advertisement EID for network G
-          (generate_eid(eik, 0)). Required when fmdn_curve=secp160r1.
+        description: 'Static 20-byte SECP160 advertisement EID for network G (generate_eid(eik, 0)). Required
+          when fmdn_curve=secp160r1.
+
+          '
       - name: reserved1
         size: 32
         type: bytes
         description: Reserved bytes for future extensions; must be zero
-
+  # Ids 46-49 (0x2E-0x31) are BURNED: pre-release lab drafts of the drive packets used them with
+  # fixed sizes 157/541/116/36. They must never be reused; readers step over them by those sizes
+  # (Firmware_Unified shared/core/od_config_tlv.h) and the Toolbox keeps them verbatim on 2.x
+  # devices and removes them when migrating a config to 3.x.
+  burned_packet_ids:
+    46: 157
+    47: 541
+    48: 116
+    49: 36
+  # Length-prefixed packets (ids 0x80-0xFF, config minor 6): framed [number][id][length:2 LE][body],
+  # always written AFTER every legacy packet. `length` counts body bytes. A reader that does not
+  # know an id steps over it by its length. Bodies are generated from the panel database
+  # (Firmware_Unified panels/generated/drive_presets.json), never hand-edited, so the editor shows
+  # them read-only. `head` is the fixed part of the body; `tail` is the variable part after it.
+  # Source of truth: Firmware_Unified shared/protocol/opendisplay_structs.h (1.6).
+  length_prefixed_types:
+    174:
+      name: display_mode
+      description: One drive mode of a display (0xAE). Firmware 3.x drives the panel from these; mode 0 is the default.
+      max_instances: 32
+      head:
+      - {name: instance_number, size: 1, description: Display instance this mode belongs to}
+      - {name: mode_index, size: 1, description: Mode number; the host selects it in CMD 0x0085 DRIVE_WRITE_START}
+      - {name: mode_name, size: 12, type: text, description: 'ASCII, NUL-padded, at most 11 characters'}
+      - {name: color_scheme, size: 1, description: 'Colour scheme of this mode; 0xFF = inherit display.color_scheme; 10 = bwry16 (valid ONLY here, never in packet 32)'}
+      - {name: passes, size: 1, description: Number of refresh passes (1-8)}
+      - {name: temp_min_c, size: 1, description: Lowest panel temperature for this mode, signed degrees C}
+      - {name: temp_max_c, size: 1, description: Highest panel temperature for this mode, signed degrees C}
+      - {name: temp_policy, size: 1, description: 'Outside the window: 0 advisory, 1 substitute mode, 2 reject'}
+      - {name: lut_slot, size: 8, description: 'Waveform slot (packet 175) per pass; 0xFF = none. On a built-in controller display (packet 179): [0] the controller waveform (IT8951 0 INIT, 1 DU, 2 GC16, 3 GL16, 4 GLR16, 5 GLD16, 6 A2, 7 DU4; 0xFE load state), [1] a waveform drawn first or 0xFF'}
+      - {name: vsn1, size: 8, description: Per-pass sequence variant bytes}
+      - {name: seq_len, size: 2, description: 'Bits 14-0: stored byte length of the drive sequence that follows (0 on a built-in controller). Bit 15: the sequence is raw DEFLATE (structs 2.8)'}
+      tail: {name: seq, description: 'Drive-sequence bytecode (END/BUSY/SUBST/IMAGE/LUT/DELAY/SET_PIN/IMAGE_SLICE/CS_SELECT/READ_SCRATCH/WRITE_SCRATCH/LUT_SLICE), then an optional v1 tail: ext_version 1, mode_flags (bit 0 experimental, bit 1 AREA, bit 2 FAST), budget_cost, scrub_before, hold_mask, held_k_code, rect_align (0 = 8)'}
+    175:
+      name: display_lut
+      description: One waveform slot (0xAF) at its real length.
+      max_instances: 8
+      head:
+      - {name: instance_number, size: 1, description: Display instance}
+      - {name: lut_slot, size: 1, description: 'Bits 3-0: slot id, global on the device. Bit 7: the waveform is raw DEFLATE'}
+      - {name: crc16, size: 2, description: CRC16-CCITT of the waveform bytes}
+      tail: {name: data, description: Waveform bytes (535 typical)}
+    176:
+      name: display_calibration
+      description: 'Measured palette of one mode (0xB0). Host-only: the device stores it and the host dithers against it.'
+      max_instances: 32
+      head:
+      - {name: instance_number, size: 1, description: Display instance}
+      - {name: mode_index, size: 1, description: Mode the palette belongs to}
+      - {name: cal_flags, size: 1, description: 'Bit 0: measured on this unit'}
+      - {name: entry_count, size: 1, description: Number of entries (1-32)}
+      tail: {name: entries, description: 'entry_count x 8 bytes: codes:u16 (per-pass panel codes, 2 bits per pass, already past code_map), L*, a*, b* (x100, int16)'}
+    177:
+      name: display_panel
+      description: 'Per-panel drive properties (0xB1). Its presence is what makes a display drivable on firmware 3.x.'
+      max_instances: 4
+      head:
+      - {name: instance_number, size: 1, description: Display instance}
+      - {name: panel_flags, size: 1, description: 'Bit 0: BUSY line usable (else busy_fixed_delay_ms); bit 1: panel honours custom waveforms'}
+      - {name: busy_idle_level, size: 1, description: Pin level meaning not busy}
+      - {name: busy_timeout_ms, size: 2, description: Poll ceiling when BUSY is usable}
+      - {name: busy_fixed_delay_ms, size: 2, description: Blind wait when it is not}
+      - {name: code_map, size: 4, description: 'Logical colour index -> panel 2-bit code for the 4-colour path. Applied by the HOST when encoding (3.x). Never applied to packet 176 codes.'}
+      - {name: mode_count, size: 1, description: Number of display_mode packets for this display}
+      - {name: sleep_seq_len, size: 1, description: Byte length of the sleep sequence that follows}
+      tail: {name: sleep_seq, description: Sleep sequence bytecode}
+    178:
+      name: action_table
+      description: 'Trigger -> effects table run by the device (0xB2, singleton). BG22 3.x; other targets step over it.'
+      max_instances: 1
+      tail: {name: entries, description: 'per entry: entry_len, trigger, trigger_arg:u16, flags, step_count (<=8), then step_count x 4 bytes (effect, arg0, arg1, delay_cs)'}

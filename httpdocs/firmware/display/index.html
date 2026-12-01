@@ -744,6 +744,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 </div>
             </div>
             <div id="canvasOptions">
+                <div class="field-row" style="margin-top: 12px;">
+                    <label for="driveModeSelect" style="margin: 0; min-width: 120px;">Drive Mode:</label>
+                    <select id="driveModeSelect" style="flex: 1;" disabled>
+                        <option value="">Default (connect to list modes)</option>
+                    </select>
+                </div>
+                <div class="field-row" style="margin-top: 4px;">
+                    <small id="driveModeNote" style="opacity:.75"></small>
+                </div>
                 <div class="field-row" style="margin-top: 12px;display:none">
                     <label for="colorSchemeSelect" style="margin: 0; min-width: 120px;">Color Scheme:</label>
                     <select id="colorSchemeSelect" onchange="getPixelData()" style="flex: 1;">
@@ -819,19 +828,24 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                                     <label for="paletteSelect">Palette</label>
                                     <select id="paletteSelect"></select>
                                 </div>
+                                <div class="bt-field">
+                                    <label>Diagnostics</label>
+                                    <button type="button" onclick="uploadTestSwatches()">Upload test swatches</button>
+                                </div>
                                 <div class="slider-row">
                                     <label for="tuneTone">Tone</label>
-                                    <input type="range" id="tuneTone" min="-0.05" max="1" step="0.05" value="-0.05" data-default="-0.05" />
-                                    <output for="tuneTone" id="tuneToneOut">auto</output>
+                                    <input type="range" id="tuneTone" min="0" max="1" step="0.05" value="0" data-default="0" />
+                                    <output for="tuneTone" id="tuneToneOut">off</output>
                                 </div>
                                 <div class="slider-row">
                                     <label for="tuneGamut">Gamut</label>
-                                    <input type="range" id="tuneGamut" min="-0.05" max="1" step="0.05" value="-0.05" data-default="-0.05" />
-                                    <output for="tuneGamut" id="tuneGamutOut">auto</output>
+                                    <input type="range" id="tuneGamut" min="0" max="1" step="0.05" value="0" data-default="0" />
+                                    <output for="tuneGamut" id="tuneGamutOut">off</output>
                                 </div>
                                 <p class="bt-hint bt-hint--flush">Tone and gamut need a measured palette.</p>
                                 <div class="checkbox-group">
                                     <label for="tuneSerpentine"><input type="checkbox" id="tuneSerpentine" checked /> Serpentine scan</label>
+                                    <label for="tuneDbs"><input type="checkbox" id="tuneDbs" /> Refine with DBS (finer detail, about 1&ndash;2 s per render)</label>
                                 </div>
                                 <div id="usePartialUploadRow" class="checkbox-group" style="display: none; margin-top: 0;">
                                     <label for="usePartialUpload">
@@ -1080,6 +1094,16 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="devicePowerOff();" title="Cut power via D-FF latch (ESP32 boards with power latch only)">Power latch off</button>
                             <button data-device-cmd type="button" class="bt-btn bt-btn--danger" onclick="deviceRebootBootloader();">Bootloader</button>
                         </div>
+                        <div id="sleepCycleWrap" hidden>
+                            <h3 class="bt-sub">Sleep cycle</h3>
+                            <div class="bt-presets" id="sleepCycleControls">
+                                <label for="sleepFirstMin">First wake in (min) <input type="number" id="sleepFirstMin" min="1" max="10080" step="1" value="" placeholder="cycle" style="width: 80px;" /></label>
+                                <label for="sleepFirstAt">or at <input type="time" id="sleepFirstAt" style="width: 110px;" /></label>
+                                <label for="sleepCycleMin">then every (min) <input type="number" id="sleepCycleMin" min="1" max="10080" step="1" value="60" style="width: 80px;" /></label>
+                                <label for="sleepCycleSave"><input type="checkbox" id="sleepCycleSave" /> Save as default</label>
+                                <button data-device-cmd type="button" class="bt-btn bt-btn--outline" onclick="deviceSleepCycle();">Sleep with cycle</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </details>
@@ -1089,7 +1113,23 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
       <script src="/js/js-yaml.min.js"></script>
       <script src="/l/qrcode.js"></script>
       <script src="/js/ble-common.js"></script>
-      <script type="module" src="/js/dither.js"></script>
+      <script src="/js/od-sec2.js"></script>
+      <script src="/js/od-sec2-policy.js"></script>
+      <script src="/js/od-keystore.js"></script>
+      <script src="/js/od-sec2-session.js"></script>
+      <script src="/js/ble-sec2.js"></script>
+      <script src="/js/od-texts.js"></script>
+      <script src="/js/sec2-page.js"></script>
+      <script src="/js/od-v3.js"></script>
+      <script src="/js/od-calibration.js"></script>
+      <script src="/js/od-frame-layout.js"></script>
+      <!-- ?v= is a cache buster, and it is load-bearing. Browsers cache ES
+           modules by URL, so a plain reload keeps serving the previous
+           dither.js. This page now depends on dither.js knowing colour scheme
+           10; pairing new HTML with a stale module made every 16-colour upload
+           fail on `getPalette(10).colors` being undefined. BUMP THIS whenever
+           dither.js gains something this page relies on. -->
+      <script type="module" src="/js/dither.js?v=2"></script>
       <script src="/js/opendisplay-msd.js"></script>
       <script src="/js/opendisplay-battery.js"></script>
     <script>
@@ -1105,6 +1145,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         let canvasRotation = 0; // extra rotation chosen by the user via the rotate button
         let transmissionModes = null;
         let displayPanelIcType = null; // needed for EP426/EP368 4-gray LUT v2
+        let displayFrameLayout = null; // 0x20 frame layout fields (firmware 3.2); used on 3.x only
         let displayPartialUpdateSupport = 0;
         const partialDemo = {
             running: false,
@@ -1120,6 +1161,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         };
         let originalImageData = null;
         let firmwareVersionPreview = '';
+        let sleepCycleSent = false;          // an extended 0x0053 is awaiting its ACK
+        let deviceChipTarget = 'unknown';    // from the config's 0x01 ic_type (sleep cycle: ESP32 only)
         let drawColor = '#000000';
         let textColor = '#000000';
         let qrColor = '#000000';
@@ -1201,8 +1244,104 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             7: 'B/W + Green + Blue + Red + Yellow + Orange (7-color)',
             8: '6-color split (left half-plane then right; dual-CS)'
         };
+
+        // Drive modes read off the CONNECTED device (packets 0xAE/0xB0/0xB1).
+        // Not a static list: which modes exist, their pass counts and their
+        // colours are per-device, and a multi-pass palette is per-UNIT.
+        let deviceDriveModes = { modes: [], codeMap: null };
+        /**
+         * 4-colour panel codes for the connected device: on firmware 3.x the 0xB1 code_map
+         * (identity when the device carries none -- it cannot drive without 0xB1 anyway); on
+         * 2.x / unknown null, so the 2.x per-panel-id mapping stays exactly as it was.
+         */
+        /**
+         * Firmware 3.x: the device's 0x20 frame layout (all zero = the linear frame). The device
+         * forwards uploaded bytes unchanged, so the encoder packs the frame in this order. 2.x /
+         * unknown: null (2.x ignores those bytes and packs scheme 8 itself).
+         */
+        function deviceFrameLayout() {
+            if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
+            return displayFrameLayout || OpenDisplayFrameLayout.IDENTITY;
+        }
+        function deviceCodeMap4() {
+            if (!OpenDisplayV3.deviceIsConfigDriven(firmwareVersionPreview, deviceDriveModes)) return null;
+            return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
+        }
+
+        function populateDriveModes(parsedConfig) {
+            const sel = document.getElementById('driveModeSelect');
+            const note = document.getElementById('driveModeNote');
+            if (!sel) return;
+            deviceDriveModes = (bleLib && bleLib.extractDriveModes)
+                ? bleLib.extractDriveModes(parsedConfig)
+                : { modes: [], codeMap: null };
+            sel.innerHTML = '';
+            if (!deviceDriveModes.modes.length) {
+                sel.innerHTML = '<option value="">Default (device declares no modes)</option>';
+                sel.disabled = true;
+                if (note) note.textContent = 'This device carries no drive-mode packets, '
+                    + 'so the legacy full-refresh path is used.';
+                return;
+            }
+            for (const m of deviceDriveModes.modes) {
+                const opt = document.createElement('option');
+                opt.value = String(m.modeIndex);
+                opt.textContent = `${m.name} — ${m.colours === null ? '?' : m.colours} colours, `
+                    + `${m.passes} pass${m.passes === 1 ? '' : 'es'}`;
+                // Listed but disabled rather than hidden: an uncalibrated panel
+                // should look uncalibrated, not look like it has fewer modes.
+                if (!m.uploadable) { opt.disabled = true; opt.textContent += ' (' + (m.needs || 'needs calibration') + ')'; }
+                sel.appendChild(opt);
+            }
+            sel.disabled = false;
+            const first = deviceDriveModes.modes.find(m => m.uploadable);
+            if (first) sel.value = String(first.modeIndex);
+            updateDriveModeNote();
+            sel.onchange = () => {
+                updateDriveModeNote();
+                // Auto's palette follows the mode (its own 0xB0), so re-pick and re-dither.
+                if (window.OpenDisplayDither) {
+                    populatePaletteSelect(window.OpenDisplayDither);
+                    getPixelData();
+                }
+            };
+            addLog(`Drive modes: ` + deviceDriveModes.modes
+                .map(m => `${m.name}(${m.colours ?? '?'}c/${m.passes}p)`).join(', '), 'success');
+        }
+
+        function selectedDriveMode() {
+            const sel = document.getElementById('driveModeSelect');
+            if (!sel || sel.disabled || sel.value === '') return null;
+            const i = parseInt(sel.value, 10);
+            return deviceDriveModes.modes.find(m => m.modeIndex === i) || null;
+        }
+
+        function updateDriveModeNote() {
+            const note = document.getElementById('driveModeNote');
+            const m = selectedDriveMode();
+            if (!note) return;
+            if (!m) { note.textContent = ''; return; }
+            const parts = [];
+            if (m.passes > 1) parts.push(`sends ${m.passes} frames (${m.passes}x data and refresh time)`);
+            const unit = unitPaletteInfo();
+            if (unit && unit.ok) parts.push('colours measured on this unit');
+            else if (unit) parts.push('stored palette not used (see log)');
+            else if (m.palette) parts.push(m.palette.measured ? 'measured palette' : 'nominal palette');
+            if (m.tempMinC !== m.tempMaxC) parts.push(`advised ${m.tempMinC}–${m.tempMaxC} °C`);
+            note.textContent = parts.join(' · ');
+            // The drawing palette follows the mode, so it must be rebuilt here.
+            if (typeof updateDrawPalette === 'function') updateDrawPalette();
+            if (typeof updateTextColorSwatches === 'function') updateTextColorSwatches();
+        }
+
         function clampScheme(cs) {
-            const n = parseInt(cs, 10);
+            // bwry16 (10) is a drive MODE, not a pixel format -- the panel is
+            // still BWRY. Map it BEFORE the clamp below, which would otherwise
+            // floor 10 to 6 and render a BWRY panel as 16-level greyscale.
+            const base = (typeof bleLib !== 'undefined' && bleLib && bleLib.baseColorScheme)
+                ? bleLib.baseColorScheme(cs)
+                : (parseInt(cs, 10) === 10 ? 3 : cs);
+            const n = parseInt(base, 10);
             if (n === 7 || n === 8) return n;
             if (Number.isNaN(n)) return 0;
             return Math.min(Math.max(n, 0), 6);
@@ -1241,6 +1380,9 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 lastDeviceParsedConfigForMsd = null;
                 deviceCapacityEstimator = null;
                 deviceHasNfcConfig = false;
+                deviceChipTarget = 'unknown';
+                sleepCycleSent = false;
+                updateSleepCycleUI();
                 setLedUI(false);
                 setBuzzerUI(false);
                 setPartialDemoUI(false);
@@ -2281,6 +2423,46 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 addLog('Clear config error: ' + error.message, 'error');
             }
         }
+        // CMD_DEEP_SLEEP extended form (OpenDisplayV3.encodeDeepSleepCycle): first wake, then a
+        // cycle, optionally saved. Offered for ESP32 on firmware 3.x only: BG22 refuses it (EM4 has no
+        // timer wake) and Nordic refuses 0x0053.
+        function updateSleepCycleUI() {
+            const wrap = document.getElementById('sleepCycleWrap');
+            if (!wrap) return;
+            const v3 = OpenDisplayV3.isConfigDriven(OpenDisplayV3.firmwareGeneration(firmwareVersionPreview));
+            wrap.hidden = !(bleLib && bleLib.isConnected && v3 && deviceChipTarget === 'esp32');
+        }
+        function deviceSleepCycle() {
+            if (!bleLib || !bleLib.isConnected) {
+                addLog('Not connected', 'error');
+                return;
+            }
+            const cycleMin = parseInt(document.getElementById('sleepCycleMin').value, 10);
+            const firstMinRaw = document.getElementById('sleepFirstMin').value;
+            const firstAt = document.getElementById('sleepFirstAt').value;
+            const persist = document.getElementById('sleepCycleSave').checked;
+            let first = 0;
+            if (firstAt) {
+                const [hh, mm] = firstAt.split(':').map(Number);
+                const now = new Date();
+                const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+                if (at <= now) at.setDate(at.getDate() + 1);
+                first = Math.round((at - now) / 1000);
+            } else if (firstMinRaw !== '') {
+                first = parseInt(firstMinRaw, 10) * 60;
+            }
+            const enc = OpenDisplayV3.encodeDeepSleepCycle({ first, cycle: Number.isFinite(cycleMin) ? cycleMin * 60 : NaN, persist });
+            if (enc.error) {
+                addLog(enc.error, 'error');
+                return;
+            }
+            const firstText = first ? Math.round(first / 60) + ' min' : 'one cycle';
+            if (!confirm('Sleep now, first wake in ' + firstText + ', then every ' + cycleMin + ' min' +
+                         (persist ? ' (saved as the default)' : '') + '?')) return;
+            sleepCycleSent = true;
+            addLog('Sleep cycle (0x0053 extended): ' + enc.hex, 'info');
+            bleLib.sendHexCommand(enc.hex).catch(function(e) { sleepCycleSent = false; addLog('Sleep cycle error: ' + e.message, 'error'); });
+        }
         function deviceDeepSleep() {
             if (!bleLib || !bleLib.isConnected) return;
             bleLib.sendHexCommand('0053').catch(function(e) { addLog('Deep sleep error: ' + e.message, 'error'); });
@@ -2337,10 +2519,141 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function getScheme() {
             return clampScheme(document.getElementById('colorSchemeSelect')?.value || '0');
         }
+
+        /** CIELAB (D65) -> '#rrggbb'. Inverse of the encoder's sRGB->Lab. */
+
+        /**
+         * Upload a grid of the selected mode's palette entries, RAW.
+         *
+         * Deliberately bypasses dithering, palette remapping and colour
+         * correction: it writes each entry's per-pass CODES straight into the
+         * frames. That makes it the one upload whose expected result is known
+         * exactly -- every cell must come back as the measured colour for that
+         * entry. If dithering were left in the path, a wrong colour could be the
+         * dither, the palette mapping, the encoder or the panel, and the test
+         * would prove nothing.
+         *
+         * Needs a multi-pass mode with a measured palette, because a raw code
+         * grid is only meaningful against known entries.
+         */
+        async function uploadTestSwatches() {
+            if (!bleLib || !bleLib.isConnected) { addLog('Not connected.', 'error'); return; }
+            const m = selectedDriveMode();
+            const w = widthInput, h = heightInput;
+
+            // Works for EVERY mode, not just multi-pass. A single-pass mode has
+            // no measured palette and no per-pass codes, so its swatches are the
+            // colour scheme's own ink codes (0..n-1) written directly -- still
+            // raw, still no dithering, still a known expected result.
+            const multi = !!(m && m.passes > 1 && m.palette);
+            let entries, passes, codesFor;
+            if (multi) {
+                entries = m.palette.codes.length;
+                passes = m.passes;
+                codesFor = (e, p) => m.palette.codes[e][p] & 3;
+            } else {
+                const scheme = getScheme();
+                entries = (PALETTE[scheme] || ['#000','#fff']).length;
+                passes = 1;
+                codesFor = (e) => e & 3;
+                if (m && m.passes > 1 && !m.palette) {
+                    addLog(`Mode '${m.name}' is multi-pass but has no measured palette; `
+                        + `falling back to the ${entries} scheme inks.`, 'warning');
+                }
+            }
+            const cols = Math.ceil(Math.sqrt(entries));
+            const rows = Math.ceil(entries / cols);
+            const cw = Math.max(1, Math.floor(w / cols)), ch = Math.max(1, Math.floor(h / rows));
+
+            const idx = new Uint8Array(w * h);
+            for (let y = 0; y < h; y++) {
+                const r = Math.min(Math.floor(y / ch), rows - 1);
+                for (let x = 0; x < w; x++) {
+                    const c = Math.min(Math.floor(x / cw), cols - 1);
+                    const e = r * cols + c;
+                    idx[y * w + x] = e < entries ? e : 0;
+                }
+            }
+            const parts = [];
+            for (let p = 0; p < passes; p++) {
+                const codes = new Uint8Array(w * h);
+                for (let i = 0; i < w * h; i++) {
+                    // Multi-pass palette codes are ALREADY panel codes -- no
+                    // code map. Single-pass swatches are logical inks, so those
+                    // DO go through it.
+                    let v = codesFor(idx[i], p) & 3;
+                    if (!multi && deviceDriveModes.codeMap) v = deviceDriveModes.codeMap[v] & 3;
+                    codes[i] = v;
+                }
+                parts.push(bleLib.packWireCodes2bpp(codes, w, h, displayRotation));
+            }
+            let total = 0; parts.forEach(f => total += f.length);
+            const payload = new Uint8Array(total);
+            let o = 0; parts.forEach(f => { payload.set(f, o); o += f.length; });
+            addLog(`Test swatches: ${entries} entries in ${cols}x${rows}, ${passes} frame(s), `
+                + `${payload.length} B raw (no dithering)`, 'info');
+
+            const done = (ok, err) => addLog(ok ? 'Test swatches uploaded.'
+                : `Test swatch upload failed: ${err && err.message}`, ok ? 'success' : 'error');
+            try {
+                if (multi) {
+                    await bleLib.sendRawMultipass(payload, m.modeIndex,
+                        { passes, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
+                } else {
+                    // Single pass: still name the mode when the device declares
+                    // one, so a device with several 1-pass modes picks the right
+                    // waveform rather than defaulting to mode 0.
+                    await bleLib.sendRawMultipass(payload, m ? m.modeIndex : 0,
+                        { passes: 1, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
+                }
+            } catch (e) {
+                addLog(`Test swatch upload failed: ${e.message}`, 'error');
+            }
+        }
+
+        function labToHex(L, a, b) {
+            const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+            const inv = (t) => (t > 6 / 29 ? t * t * t : 3 * (6 / 29) * (6 / 29) * (t - 4 / 29));
+            const X = 0.95047 * inv(fx), Y = 1.0 * inv(fy), Z = 1.08883 * inv(fz);
+            const lin = [
+                3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z,
+                -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z,
+                0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z
+            ];
+            const enc = (v) => {
+                v = Math.min(1, Math.max(0, v));
+                const c = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+                return Math.round(Math.min(1, Math.max(0, c)) * 255);
+            };
+            return '#' + lin.map(enc).map(n => n.toString(16).padStart(2, '0')).join('');
+        }
+
+        /**
+         * Swatches for the SELECTED DRIVE MODE, or null to fall back to the
+         * scheme's fixed table.
+         *
+         * A multi-pass mode's colours are measured per unit and live in the
+         * device's config, so the drawing palette has to follow the mode rather
+         * than the colour scheme -- picking colour16 and still being offered 4
+         * swatches makes the extra colours undrawable even though the upload
+         * path supports them.
+         */
+        /** The selected multi-pass mode's measured Lab (D65, media-relative), or null. */
+        function driveModePaletteLab() {
+            const m = (typeof selectedDriveMode === 'function') ? selectedDriveMode() : null;
+            if (!m || !m.palette || !m.palette.lab || m.palette.lab.length < 2) return null;
+            if (m.passes <= 1) return null;   // single-pass uses the scheme table
+            return m.palette.lab;
+        }
+        function driveModePaletteHex() {
+            const lab = driveModePaletteLab();
+            return lab ? lab.map(([L, a, b]) => labToHex(L, a, b)) : null;
+        }
+
         function fillColorSwatches(container, currentColor, onSelect) {
             if (!container) return;
             const scheme = getScheme();
-            const colors = PALETTE[scheme];
+            const colors = driveModePaletteHex() || PALETTE[scheme];
             const cur = currentColor || '#000000';
             container.innerHTML = '';
             colors.forEach((hex) => {
@@ -2544,7 +2857,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             // (a measured palette's "white" would otherwise sprinkle colored specks over it).
             const plain = !sourceImage || !baseImageData;
             const result = lib.dither(getBaseImageData(width, height), plain
-                ? { ...options, scheme, mode: 'none', paletteId: 'ideal' }
+                ? { ...options, scheme, mode: 'none', paletteId: 'ideal', dbs: false }
                 : { ...options, scheme, mode });
             if (compositeInkOntoIndices(result.indices, width, height, result.preview)) recountDitherCounts(result);
             result.scheme = scheme;
@@ -2950,11 +3263,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         // more interaction than before; the tuning panel stays collapsed.
         const TUNE_IDS = ['Exposure', 'Saturation', 'Shadows', 'Highlights', 'Tone', 'Gamut'];
         const PRESETS = {
-            auto: { mode: 'auto', Exposure: 1, Saturation: 1, Shadows: 0, Highlights: 0, Tone: -0.05, Gamut: -0.05, serpentine: true },
-            photo: { mode: 'burkes', Exposure: 1, Saturation: 1.1, Shadows: 0.25, Highlights: 0.2, Tone: -0.05, Gamut: -0.05, serpentine: true },
+            auto: { mode: 'auto', Exposure: 1, Saturation: 1, Shadows: 0, Highlights: 0, Tone: 0, Gamut: 0, serpentine: true },
+            photo: { mode: 'burkes', Exposure: 1, Saturation: 1.1, Shadows: 0.25, Highlights: 0.2, Tone: 0, Gamut: 0, serpentine: true },
             graphics: { mode: 'ordered', Exposure: 1, Saturation: 1, Shadows: 0, Highlights: 0, Tone: 0, Gamut: 0, serpentine: false },
             logo: { mode: 'none', Exposure: 1, Saturation: 1, Shadows: 0, Highlights: 0, Tone: 0, Gamut: 0, serpentine: false },
-            poster: { mode: 'atkinson', Exposure: 1.05, Saturation: 1.35, Shadows: 0.15, Highlights: 0.35, Tone: -0.05, Gamut: -0.05, serpentine: true }
+            poster: { mode: 'atkinson', Exposure: 1.05, Saturation: 1.35, Shadows: 0.15, Highlights: 0.35, Tone: 0, Gamut: 0, serpentine: true }
         };
         const TUNING_STORE_KEY = 'od.display.tuning';
         let lastDither = null;
@@ -2967,11 +3280,65 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function currentColorScheme() {
             return parseInt(document.getElementById('colorSchemeSelect').value) || 0;
         }
-        /** Slider value to library option: negative means 'auto', zero means 'off'. */
-        function toneValue(v) {
-            if (v < 0) return 'auto';
-            if (v === 0) return 'off';
-            return v;
+        /**
+         * The selected multi-pass mode's measured palette as {r,g,b}, or null.
+         *
+         * Read off the DEVICE (config packet 0x30) and converted from the CIELAB
+         * it was measured in. These colours are per-unit, so there is no static
+         * table that could stand in for them.
+         */
+        /**
+         * The selected SINGLE-PASS mode's own palette (config packet 0xB0), through
+         * od-calibration.js: null when the mode carries none, {ok:false, reason} when it carries
+         * one that cannot be used (not marked measured, wrong entry count), else the palette in
+         * this scheme's colour order with each entry's stored panel code.
+         * Multi-pass modes keep their own path (driveModePaletteLab).
+         */
+        function unitPaletteInfo() {
+            if (typeof OpenDisplayCalibration === 'undefined') return null;
+            const m = (typeof selectedDriveMode === 'function') ? selectedDriveMode() : null;
+            if (!m || m.passes !== 1) return null;
+            return OpenDisplayCalibration.unitPalette(m, currentColorScheme());
+        }
+        function unitPaletteInUse() {
+            const u = unitPaletteInfo();
+            return u && u.ok ? u : null;
+        }
+        let lastUnitPaletteReason = null;
+        /**
+         * Scheme the PREVIEW should quantise against.
+         *
+         * The colour-scheme <select> only ever holds the panel's pixel format,
+         * so it cannot express "16 colours via three passes". When a multi-pass
+         * drive mode is selected the preview has to follow it, or the canvas
+         * snaps every stroke to the 4 base inks and the extra colours vanish as
+         * you draw them.
+         */
+        /**
+         * True when the loaded dither.js understands colour scheme 10.
+         *
+         * Guards against a stale cached module: this page passes scheme 10 plus
+         * a devicePalette, and a dither.js predating that support dies on
+         * `getPalette(10).colors` being undefined. Degrading to the 4-colour
+         * path with a message beats an opaque failure mid-upload.
+         */
+        function ditherKnowsMultipass() {
+            const lib = window.OpenDisplayDither;
+            return !!(lib && lib.BWRY16 === 10 && typeof lib.devicePaletteToPalette === 'function');
+        }
+        let warnedStaleDither = false;
+        function previewColorScheme() {
+            if (!driveModePaletteLab()) return currentColorScheme();
+            if (!ditherKnowsMultipass()) {
+                if (!warnedStaleDither) {
+                    warnedStaleDither = true;
+                    addLog('Loaded dither.js predates colour scheme 10, so this upload will '
+                        + 'use the 4 base colours. Hard-reload (Ctrl+Shift+R) to pick up the '
+                        + 'current module.', 'warning');
+                }
+                return currentColorScheme();
+            }
+            return 10;
         }
         function tuningValues() {
             const read = (id) => parseFloat(document.getElementById('tune' + id).value);
@@ -2980,12 +3347,20 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 saturation: read('Saturation'),
                 shadows: read('Shadows'),
                 highlights: read('Highlights'),
-                tone: toneValue(read('Tone')),
-                gamut: toneValue(read('Gamut')),
+                tone: read('Tone'),
+                gamut: read('Gamut'),
                 serpentine: document.getElementById('tuneSerpentine').checked,
+                dbs: document.getElementById('tuneDbs').checked,
                 realistic: document.getElementById('tuneRealistic').checked,
                 paletteId: document.getElementById('paletteSelect').value || 'auto',
-                panelIcType: displayPanelIcType
+                panelIcType: displayPanelIcType,
+                // Present only for a multi-pass mode. dither.js treats a device
+                // palette as outranking both the idealised scheme tables and the
+                // built-in measured ones, because it is a measurement of THIS unit.
+                devicePalette: driveModePaletteLab(),
+                // Single-pass: the selected mode's measured 0xB0 palette. 'Auto' prefers it
+                // over the library palette for the panel type, which beats the ideal colours.
+                unitPalette: unitPaletteInUse()
             };
         }
         function syncTuneOutputs() {
@@ -2994,8 +3369,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 const out = document.getElementById('tune' + id + 'Out');
                 if (!input || !out) continue;
                 const v = parseFloat(input.value);
-                if (id === 'Tone' || id === 'Gamut') out.textContent = v < 0 ? 'auto' : (v === 0 ? 'off' : v.toFixed(2));
-                else if (id === 'Exposure' || id === 'Saturation') out.textContent = v.toFixed(2) + 'x';
+                if (id === 'Exposure' || id === 'Saturation') out.textContent = v.toFixed(2) + 'x';
                 else out.textContent = v === 0 ? 'off' : v.toFixed(2);
             }
         }
@@ -3015,9 +3389,17 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function populatePaletteSelect(lib) {
             const sel = document.getElementById('paletteSelect');
             if (!sel) return;
-            const scheme = currentColorScheme();
+            const scheme = previewColorScheme();
             const previous = sel.value;
             const auto = lib.paletteForPanel(displayPanelIcType, scheme);
+            const unitInfo = scheme === 10 ? null : unitPaletteInfo();
+            const unit = unitInfo && unitInfo.ok && typeof lib.unitMeasured === 'function' ? unitInfo : null;
+            const fallbackLabel = auto ? `${auto.label} (measured on another unit)` : 'ideal colors';
+            const reason = unitInfo && !unitInfo.ok ? unitInfo.reason : null;
+            if (reason && reason !== lastUnitPaletteReason) {
+                addLog(`${reason} Auto uses ${fallbackLabel} instead.`, 'warning');
+            }
+            lastUnitPaletteReason = reason;
             sel.innerHTML = '';
             const add = (value, label) => {
                 const opt = document.createElement('option');
@@ -3025,7 +3407,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 opt.textContent = label;
                 sel.appendChild(opt);
             };
-            add('auto', auto ? `Auto — ${auto.label} (measured)` : 'Auto — ideal colors');
+            add('auto', unit ? 'Auto — measured on this unit'
+                : (auto ? `Auto — ${auto.label} (measured)` : 'Auto — ideal colors'));
             add('ideal', 'Ideal colors');
             const canonical = lib.canonicalScheme(scheme);
             for (const m of lib.MEASURED) {
@@ -3067,10 +3450,16 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     populateDitherSelect(lib);
                     const options = tuningValues();
                     const mode = document.getElementById('ditheringSelect').value || 'auto';
-                    const scheme = currentColorScheme();
+                    const scheme = previewColorScheme();
                     if (coarsePreview) {
                         renderCoarsePreview(lib, ctx, canvas, scheme, mode, options);
                     } else {
+                        if (options.dbs && sourceImage) {
+                            // DBS blocks the thread for a second or two: let the note paint first.
+                            const summary = document.getElementById('tuningSummary');
+                            if (summary) summary.textContent = 'Refining with DBS…';
+                            await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+                        }
                         // Use the library directly: the preview runs before any BLE connection.
                         const result = ditherBaseAndCompositeInk(lib, ctx, canvas.width, canvas.height, scheme, mode, options);
                         lastDither = result;
@@ -3103,7 +3492,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             base.height = canvas.height;
             base.getContext('2d').putImageData(getBaseImageData(canvas.width, canvas.height), 0, 0);
             sctx.drawImage(base, 0, 0, w, h);
-            const result = lib.dither(sctx.getImageData(0, 0, w, h), { ...options, scheme, mode });
+            // DBS is too slow to follow a slider; the full render after the drag applies it.
+            const result = lib.dither(sctx.getImageData(0, 0, w, h), { ...options, scheme, mode, dbs: false });
             lib.paint(sctx, w, h, result.indices, result.preview);
             ctx.imageSmoothingEnabled = false;
             ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
@@ -3115,19 +3505,32 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const summary = document.getElementById('tuningSummary');
             if (summary) {
                 const label = (lib.MODES.find(m => m.value === result.modeValue) || {}).label || result.modeValue;
-                const palette = result.measuredId
-                    ? (lib.MEASURED.find(m => m.id === result.measuredId) || {}).label
-                    : 'ideal colors';
+                const palette = result.measuredLabel
+                    || (result.measuredId ? (lib.MEASURED.find(m => m.id === result.measuredId) || {}).label : null)
+                    || 'ideal colors';
+                const dbs = result.dbs ? ' · DBS' : '';
                 // Without a photo nothing is dithered; don't make it look like the chosen setting was ignored.
                 summary.textContent = sourceImage
-                    ? `${label} · ${palette} · ${result.ms.toFixed(0)} ms`
+                    ? `${label} · ${palette}${dbs} · ${result.ms.toFixed(0)} ms`
                     : 'Applies to photos';
             }
             const bar = document.getElementById('inkBar');
             const legend = document.getElementById('inkLegend');
             if (!bar || !legend) return;
             const total = result.indices.length || 1;
-            const swatches = lib.idealPalette(scheme);
+            // Scheme 10 (bwry16) has no static palette -- its 16 colours are
+            // per-unit and must come from the device, so idealPalette() THROWS
+            // when it is not passed one. This ink readout is decorative, and an
+            // unguarded call here aborted the whole render (and with it the
+            // preview) for every bwry16 image.
+            let swatches;
+            try {
+                swatches = lib.idealPalette(scheme, driveModePaletteLab());
+            } catch (err) {
+                bar.innerHTML = '';
+                legend.innerHTML = '';
+                return;
+            }
             bar.innerHTML = '';
             legend.innerHTML = '';
             result.counts.forEach((count, i) => {
@@ -3171,6 +3574,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function resetTuning() {
             document.getElementById('paletteSelect').value = 'auto';
             document.getElementById('tuneRealistic').checked = false;
+            document.getElementById('tuneDbs').checked = false;
             document.getElementById('fitMode').value = 'cover';
             sourceRotation = 0;
             applyPreset('auto');
@@ -3180,6 +3584,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const state = { mode: document.getElementById('ditheringSelect').value };
             for (const id of TUNE_IDS) state[id] = document.getElementById('tune' + id).value;
             state.serpentine = document.getElementById('tuneSerpentine').checked;
+            state.dbs = document.getElementById('tuneDbs').checked;
             state.realistic = document.getElementById('tuneRealistic').checked;
             state.palette = document.getElementById('paletteSelect').value;
             state.fit = document.getElementById('fitMode').value;
@@ -3202,6 +3607,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (state) {
                 for (const id of TUNE_IDS) if (state[id] != null) document.getElementById('tune' + id).value = state[id];
                 if (state.serpentine != null) document.getElementById('tuneSerpentine').checked = state.serpentine;
+                if (state.dbs != null) document.getElementById('tuneDbs').checked = state.dbs;
                 if (state.realistic != null) document.getElementById('tuneRealistic').checked = state.realistic;
                 if (state.fit) document.getElementById('fitMode').value = state.fit;
             }
@@ -3391,7 +3797,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const overlay = document.getElementById('originalOverlay');
             if (!overlay || !overlay.width) return;
             const lib = await OpenDisplayBLE.ditherReady();
-            const scheme = currentColorScheme();
+            const scheme = previewColorScheme();
             const options = tuningValues();
             const current = document.getElementById('ditheringSelect').value;
             const w = Math.min(240, overlay.width);
@@ -3410,7 +3816,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 cv.width = w;
                 cv.height = h;
                 const cctx = cv.getContext('2d');
-                const result = lib.dither(source, { ...options, scheme, mode: m.value });
+                const result = lib.dither(source, { ...options, scheme, mode: m.value, dbs: false });
                 lib.paint(cctx, w, h, result.indices, result.preview);
                 const label = document.createElement('span');
                 label.textContent = `${m.label} · ${result.ms.toFixed(0)} ms`;
@@ -3445,12 +3851,22 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const canvas = document.getElementById('myCanvas');
             if (!canvas) return;
             if (!bleLib) { addLog("Connect to a display first so the encoder knows the panel format.", 'error'); return; }
+            // A multi-pass mode is one frame PER PASS, not one wire image, so a
+            // single-frame dump cannot represent it. Refuse rather than quietly
+            // emitting the first pass -- or worse, re-quantising the 16-colour
+            // canvas down to the 4 base inks and calling that the wire bytes.
+            if (previewColorScheme() === 10) {
+                addLog("Wire-byte download is single-frame; the selected drive mode sends "
+                    + "one frame per pass. Pick a single-pass mode first.", 'error');
+                return;
+            }
             const scheme = currentColorScheme();
             const usable = lastDither && lastDither.scheme === scheme ? lastDither : null;
             const bytes = bleLib.encodeCanvasToByteData(
                 canvas, scheme, displayRotation, widthInput, heightInput, displayPanelIcType,
                 usable ? usable.indices : null,
-                usable ? usable.wireMap : null
+                usable ? usable.wireMap : null,
+                deviceCodeMap4(), null, deviceFrameLayout()
             );
             downloadBlob(new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }), `opendisplay-${canvas.width}x${canvas.height}-scheme${scheme}.bin`);
             addLog(`Exported ${bytes.length} bytes for color scheme ${scheme}.`, 'info');
@@ -3480,7 +3896,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     getPixelData();
                 });
             }
-            for (const id of ['tuneSerpentine', 'tuneRealistic', 'paletteSelect']) {
+            for (const id of ['tuneSerpentine', 'tuneDbs', 'tuneRealistic', 'paletteSelect']) {
                 document.getElementById(id).addEventListener('change', () => {
                     markPresetCustom();
                     saveTuning();
@@ -3606,17 +4022,52 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }
             const manualUpload = !(extraOptions.onComplete || extraOptions.onProgress || extraOptions.onStatusChange);
             if (manualUpload) setUploadButtonProgress(0);
+            // Dither against the mode the upload will actually use. With a
+            // multi-pass mode selected this is 10, not the panel's pixel format:
+            // quantising to the 4 base inks here and then multi-pass encoding
+            // the painted canvas threw away 12 of the 16 colours before the
+            // encoder ever saw them.
+            const ditherScheme = previewColorScheme();
             const dither = ditherBaseAndCompositeInk(
-                await OpenDisplayBLE.ditherReady(), ctx, canvas.width, canvas.height, colorScheme, ditheringType, tuningValues()
+                await OpenDisplayBLE.ditherReady(), ctx, canvas.width, canvas.height, ditherScheme, ditheringType, tuningValues()
             );
             lastDither = dither;
-            lastDither.scheme = colorScheme;
+            lastDither.scheme = ditherScheme;
             const useDemoCallbacks = !!(extraOptions.onComplete || extraOptions.onProgress || extraOptions.onStatusChange);
             // Demo always uses the device capability; manual uploads honor the checkbox.
             const partialSupport = (extraOptions.forcePartial || wantsPartialUpload())
                 ? displayPartialUpdateSupport
                 : 0;
-            bleLib.sendCanvasToDisplay(canvas, colorScheme, {
+            // A multi-pass mode encodes against the DEVICE's measured palette and
+            // tells the device which mode to drive; colour scheme 10 selects that
+            // path. Everything else keeps the existing behaviour untouched.
+            const driveMode = selectedDriveMode();
+            let effectiveScheme = colorScheme;
+            const driveExtra = {};
+            if (driveMode && driveMode.passes > 1) {
+                if (!driveMode.palette) {
+                    addLog(`Mode '${driveMode.name}' has no measured palette on this device, `
+                        + `so its colours are unknown. Calibrate it first.`, 'error');
+                    return;
+                }
+                effectiveScheme = 10;
+                driveExtra.driveModeIndex = driveMode.modeIndex;
+                driveExtra.multipassPalette = Object.assign({}, driveMode.palette,
+                                                            { codeMap: deviceDriveModes.codeMap });
+                addLog(`Uploading in '${driveMode.name}': ${driveMode.colours} colours, `
+                    + `${driveMode.passes} passes`, 'info');
+            } else if (driveMode) {
+                driveExtra.driveModeIndex = driveMode.modeIndex;
+                // The unit's own palette (0xB0): every entry goes on the wire as its stored
+                // panel code, not through code_map (0xB1) or the 2.x yellow/red swap.
+                if (ditherScheme !== 10 && dither.unitCodesUsed) {
+                    driveExtra.unitCodes = dither.wireMap.slice();
+                    addLog(`Colours: ${dither.measuredLabel || 'ideal colors'}; panel codes as `
+                        + `stored on this unit for mode '${driveMode.name}'`, 'info');
+                }
+            }
+            bleLib.sendCanvasToDisplay(canvas, effectiveScheme, {
+                ...driveExtra,
                 rotation: displayRotation,
                 originalWidth: widthInput,
                 originalHeight: heightInput,
@@ -3625,6 +4076,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 panelIcType: displayPanelIcType,
                 ditherIndices: dither.indices,
                 ditherWireMap: dither.wireMap,
+                codeMap4: deviceCodeMap4(),
+                frameLayout: deviceFrameLayout(),
                 onProgress: extraOptions.onProgress || ((current, total) => {
                     const progress = Math.floor((current / total) * 100);
                     setProgressBar(true, progress);
@@ -3680,12 +4133,23 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF45") {
                     addLog("Clear config failed (device NACK)", 'error');
                 } else if (continuousHex.length >= 4 && cmdHex === "0053") {
-                    addLog("Deep sleep ACK (device will go offline)", 'info');
+                    const r = OpenDisplayV3.parseDeepSleepResponse(continuousHex);
+                    if (r && r.kind === 'cycle') {
+                        const what = r.status === 1 ? 'saved as the default' : r.status === 2 ? 'already the default' : 'held until reset or config write';
+                        addLog("Sleep cycle accepted: every " + Math.round(r.cycle / 60) + " min (" + r.cycle + " s), " + what + ". Device is going to sleep.", 'success');
+                    } else if (sleepCycleSent) {
+                        addLog("Device acknowledged deep sleep but ignored the cycle (firmware without it). It sleeps once only.", 'warning');
+                    } else {
+                        addLog("Deep sleep ACK (device will go offline)", 'info');
+                    }
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && cmdHex === "0052") {
                     addLog("Power latch off ACK (device will go offline)", 'info');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF53") {
                     const err = continuousHex.length >= 6 ? continuousHex.substring(4, 6) : "??";
-                    addLog("Deep sleep rejected (0x" + err + ")", 'error');
+                    const r = OpenDisplayV3.parseDeepSleepResponse(continuousHex);
+                    addLog("Deep sleep rejected (0x" + err + ": " + (r ? r.reason : 'unknown error') + "); the device is still awake", 'error');
+                    sleepCycleSent = false;
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF52") {
                     addLog("Power-off unsupported on this device (use Deep sleep / 0x0053)", 'warning');
                 } else if (continuousHex.length >= 4 && continuousHex.substring(0, 4) === "FF73") {
@@ -3914,6 +4378,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             deviceHasNfcConfig = (parsedConfig && Array.isArray(parsedConfig.packets))
                 ? parsedConfig.packets.some(function(p) { return p.id === 0x2A; })
                 : false;
+            const sysPkt = parsedConfig && Array.isArray(parsedConfig.packets)
+                ? parsedConfig.packets.find(function(p) { return p.id === 0x01 && p.data && p.data.length >= 2; }) : null;
+            deviceChipTarget = sysPkt ? OpenDisplayV3.targetFromIcType(sysPkt.data[0] | (sysPkt.data[1] << 8)) : 'unknown';
+            updateSleepCycleUI();
             setConnectedUI(!!(bleLib && bleLib.isConnected));
             setTimeout(function() { readAdvertisingData(true); }, 150);
             try {
@@ -3947,6 +4415,18 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     displayRotation = (deviceRotation + canvasRotation) % 4;
                     transmissionModes = tm;
                     displayPanelIcType = displayCfg.panelIcType != null ? Number(displayCfg.panelIcType) : null;
+                    displayFrameLayout = displayCfg.frameLayout || null;
+                    if (displayFrameLayout && !OpenDisplayFrameLayout.isDefault(displayFrameLayout)) {
+                        const l = displayFrameLayout;
+                        addLog(`Frame layout: split ${l.frame_split}, scan 0x${l.frame_scan.toString(16)}, `
+                            + `part ${l.part_width}/${l.part_stride}, row order ${l.row_order}, `
+                            + `invert ${l.plane_invert}, pack ${l.pixel_pack} (firmware 3.2)`, 'info');
+                    }
+                    if (Number(colorScheme) === 8 && deviceFrameLayout()) {
+                        addLog('This device stores colour scheme 8, which firmware 3.2 no longer accepts: '
+                            + 'it refuses uploads until the configuration is written again with colour scheme 4 '
+                            + 'and frame split "halves". Open the Toolbox (Edit configuration), which offers that rewrite.', 'warning');
+                    }
                     displayPartialUpdateSupport = Number(displayCfg.partialUpdateSupport) || 0;
                     setPartialDemoUI(displayPartialUpdateSupport > 0);
                     if (displayPartialUpdateSupport === 2) {
@@ -3963,6 +4443,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     updatePreviewLine(validScheme);
                     updateDrawPalette();
                     updateTextColorSwatches();
+                    populateDriveModes(parsedConfig);
                     updateQRColorSwatches();
                     // Measured palettes depend on both the panel and the scheme.
                     OpenDisplayBLE.ditherReady().then(populatePaletteSelect);
@@ -4034,6 +4515,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     : `${major}.${minor}`;
                 addLog(`Firmware Version: ${firmwareVersionPreview}${sha ? ' SHA: ' + sha.substring(0, 8) + '...' : ''}`, 'success');
                 updatePreviewLine();
+                updateSleepCycleUI();
             });
         }
         function doAll() {

@@ -1,0 +1,1413 @@
+{
+  "schema": "opendisplay-toolbox-v3/1",
+  "repository": "OpenDisplay/Firmware_Unified",
+  "version": "3.3.0",
+  "tag": "3.3.0",
+  "generation": "v3",
+  "boards": {
+    "bg22": {
+      "board": "bg22",
+      "target": "efr32bg22-slc",
+      "chip": "efr32bg22",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-bg22-bootloader.s37",
+            "opendisplay-bg22-app.s37"
+          ],
+          "types": [
+            "bootloader-s37",
+            "s37"
+          ],
+          "erasesConfig": true,
+          "requires": "none (virgin part)",
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-bg22-ota.gbl"
+          ],
+          "types": [
+            "gbl"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "silabs-apploader",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-bg22-ota.gbl"
+          ],
+          "types": [
+            "gbl"
+          ],
+          "erasesConfig": false,
+          "requires": "MANDATORY config migration (0xAE-0xB1 drive packets) written right after the OTA; without it the panel stays blank",
+          "protocol": "silabs-apploader",
+          "hosted": false
+        }
+      }
+    },
+    "silabs_bg22": {
+      "board": "bg22",
+      "target": "efr32bg22-slc",
+      "chip": "efr32bg22",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-bg22-bootloader.s37",
+            "opendisplay-bg22-app.s37"
+          ],
+          "types": [
+            "bootloader-s37",
+            "s37"
+          ],
+          "erasesConfig": true,
+          "requires": "none (virgin part)",
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-bg22-ota.gbl"
+          ],
+          "types": [
+            "gbl"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "silabs-apploader",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-bg22-ota.gbl"
+          ],
+          "types": [
+            "gbl"
+          ],
+          "erasesConfig": false,
+          "requires": "MANDATORY config migration (0xAE-0xB1 drive packets) written right after the OTA; without it the panel stays blank",
+          "protocol": "silabs-apploader",
+          "hosted": false
+        }
+      }
+    },
+    "c3-n16": {
+      "board": "c3-n16",
+      "target": "esp32-idf",
+      "chip": "esp32c3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c3-n16-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c3-n16-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c3-n16-bootloader.bin",
+            "opendisplay-c3-n16-partition-table.bin",
+            "opendisplay-c3-n16-ota-data.bin",
+            "opendisplay-c3-n16-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c3-n16-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c3-n16-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-c3-N16": {
+      "board": "c3-n16",
+      "target": "esp32-idf",
+      "chip": "esp32c3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c3-n16-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c3-n16-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c3-n16-bootloader.bin",
+            "opendisplay-c3-n16-partition-table.bin",
+            "opendisplay-c3-n16-ota-data.bin",
+            "opendisplay-c3-n16-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c3-n16-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c3-n16-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "c3-n4": {
+      "board": "c3-n4",
+      "target": "esp32-idf",
+      "chip": "esp32c3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c3-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c3-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c3-n4-bootloader.bin",
+            "opendisplay-c3-n4-partition-table.bin",
+            "opendisplay-c3-n4-ota-data.bin",
+            "opendisplay-c3-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c3-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c3-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-c3-N4": {
+      "board": "c3-n4",
+      "target": "esp32-idf",
+      "chip": "esp32c3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c3-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c3-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c3-n4-bootloader.bin",
+            "opendisplay-c3-n4-partition-table.bin",
+            "opendisplay-c3-n4-ota-data.bin",
+            "opendisplay-c3-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c3-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c3-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "c6-n4": {
+      "board": "c6-n4",
+      "target": "esp32-idf",
+      "chip": "esp32c6",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c6-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c6-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c6-n4-bootloader.bin",
+            "opendisplay-c6-n4-partition-table.bin",
+            "opendisplay-c6-n4-ota-data.bin",
+            "opendisplay-c6-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c6-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c6-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-c6-N4": {
+      "board": "c6-n4",
+      "target": "esp32-idf",
+      "chip": "esp32c6",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-c6-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-c6-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-c6-n4-bootloader.bin",
+            "opendisplay-c6-n4-partition-table.bin",
+            "opendisplay-c6-n4-ota-data.bin",
+            "opendisplay-c6-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-c6-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-c6-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-n4": {
+      "board": "esp32-n4",
+      "target": "esp32-idf",
+      "chip": "esp32",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-esp32-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-esp32-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-esp32-n4-bootloader.bin",
+            "opendisplay-esp32-n4-partition-table.bin",
+            "opendisplay-esp32-n4-ota-data.bin",
+            "opendisplay-esp32-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-esp32-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-esp32-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-N4": {
+      "board": "esp32-n4",
+      "target": "esp32-idf",
+      "chip": "esp32",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-esp32-n4-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-esp32-n4-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-esp32-n4-bootloader.bin",
+            "opendisplay-esp32-n4-partition-table.bin",
+            "opendisplay-esp32-n4-ota-data.bin",
+            "opendisplay-esp32-n4-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-esp32-n4-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-esp32-n4-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-wrover-e-n4r8": {
+      "board": "esp32-wrover-e-n4r8",
+      "target": "esp32-idf",
+      "chip": "esp32",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-esp32-wrover-e-n4r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-bootloader.bin",
+            "opendisplay-esp32-wrover-e-n4r8-partition-table.bin",
+            "opendisplay-esp32-wrover-e-n4r8-ota-data.bin",
+            "opendisplay-esp32-wrover-e-n4r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-esp32-wrover-e-n4r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-wrover-e-N4R8": {
+      "board": "esp32-wrover-e-n4r8",
+      "target": "esp32-idf",
+      "chip": "esp32",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-esp32-wrover-e-n4r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-bootloader.bin",
+            "opendisplay-esp32-wrover-e-n4r8-partition-table.bin",
+            "opendisplay-esp32-wrover-e-n4r8-ota-data.bin",
+            "opendisplay-esp32-wrover-e-n4r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-esp32-wrover-e-n4r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-esp32-wrover-e-n4r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n16r8-extuart": {
+      "board": "s3-n16r8-extuart",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n16r8-extuart-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-bootloader.bin",
+            "opendisplay-s3-n16r8-extuart-partition-table.bin",
+            "opendisplay-s3-n16r8-extuart-ota-data.bin",
+            "opendisplay-s3-n16r8-extuart-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n16r8-extuart-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N16R8-extuart": {
+      "board": "s3-n16r8-extuart",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n16r8-extuart-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-bootloader.bin",
+            "opendisplay-s3-n16r8-extuart-partition-table.bin",
+            "opendisplay-s3-n16r8-extuart-ota-data.bin",
+            "opendisplay-s3-n16r8-extuart-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n16r8-extuart-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n16r8-extuart-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n16r8": {
+      "board": "s3-n16r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n16r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n16r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n16r8-bootloader.bin",
+            "opendisplay-s3-n16r8-partition-table.bin",
+            "opendisplay-s3-n16r8-ota-data.bin",
+            "opendisplay-s3-n16r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n16r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n16r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N16R8": {
+      "board": "s3-n16r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n16r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n16r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n16r8-bootloader.bin",
+            "opendisplay-s3-n16r8-partition-table.bin",
+            "opendisplay-s3-n16r8-ota-data.bin",
+            "opendisplay-s3-n16r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n16r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n16r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n32r8-extuart": {
+      "board": "s3-n32r8-extuart",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n32r8-extuart-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-bootloader.bin",
+            "opendisplay-s3-n32r8-extuart-partition-table.bin",
+            "opendisplay-s3-n32r8-extuart-ota-data.bin",
+            "opendisplay-s3-n32r8-extuart-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n32r8-extuart-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N32R8-extuart": {
+      "board": "s3-n32r8-extuart",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n32r8-extuart-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-bootloader.bin",
+            "opendisplay-s3-n32r8-extuart-partition-table.bin",
+            "opendisplay-s3-n32r8-extuart-ota-data.bin",
+            "opendisplay-s3-n32r8-extuart-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n32r8-extuart-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n32r8-extuart-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n32r8": {
+      "board": "s3-n32r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n32r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n32r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n32r8-bootloader.bin",
+            "opendisplay-s3-n32r8-partition-table.bin",
+            "opendisplay-s3-n32r8-ota-data.bin",
+            "opendisplay-s3-n32r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n32r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n32r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N32R8": {
+      "board": "s3-n32r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n32r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n32r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n32r8-bootloader.bin",
+            "opendisplay-s3-n32r8-partition-table.bin",
+            "opendisplay-s3-n32r8-ota-data.bin",
+            "opendisplay-s3-n32r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n32r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n32r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n4r2": {
+      "board": "s3-n4r2",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n4r2-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n4r2-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n4r2-bootloader.bin",
+            "opendisplay-s3-n4r2-partition-table.bin",
+            "opendisplay-s3-n4r2-ota-data.bin",
+            "opendisplay-s3-n4r2-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n4r2-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n4r2-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N4R2": {
+      "board": "s3-n4r2",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n4r2-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n4r2-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n4r2-bootloader.bin",
+            "opendisplay-s3-n4r2-partition-table.bin",
+            "opendisplay-s3-n4r2-ota-data.bin",
+            "opendisplay-s3-n4r2-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n4r2-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n4r2-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n8r8": {
+      "board": "s3-n8r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n8r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n8r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n8r8-bootloader.bin",
+            "opendisplay-s3-n8r8-partition-table.bin",
+            "opendisplay-s3-n8r8-ota-data.bin",
+            "opendisplay-s3-n8r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n8r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n8r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "esp32-s3-N8R8": {
+      "board": "s3-n8r8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n8r8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n8r8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n8r8-bootloader.bin",
+            "opendisplay-s3-n8r8-partition-table.bin",
+            "opendisplay-s3-n8r8-ota-data.bin",
+            "opendisplay-s3-n8r8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n8r8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n8r8-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "xiao_nrf52840": {
+      "board": "xiao_nrf52840",
+      "target": "nordic-zephyr",
+      "chip": "nrf52840",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf52840-usb-1-sd-erase.zip",
+            "opendisplay-xiao_nrf52840-usb-2-install.zip"
+          ],
+          "types": [
+            "nrfutil-dfu-zip",
+            "nrfutil-dfu-zip"
+          ],
+          "erasesConfig": true,
+          "requires": "Adafruit nRF52 bootloader with serial DFU; step 1 only while the s140 SoftDevice is present",
+          "protocol": "adafruit-serial-dfu",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-xiao_nrf52840-usb-2-install.zip"
+          ],
+          "types": [
+            "nrfutil-dfu-zip"
+          ],
+          "erasesConfig": true,
+          "requires": "device already on the 3.x layout (SoftDevice erased); config survival UNTESTED",
+          "protocol": "adafruit-serial-dfu",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf52840-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "nrf52840": {
+      "board": "xiao_nrf52840",
+      "target": "nordic-zephyr",
+      "chip": "nrf52840",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf52840-usb-1-sd-erase.zip",
+            "opendisplay-xiao_nrf52840-usb-2-install.zip"
+          ],
+          "types": [
+            "nrfutil-dfu-zip",
+            "nrfutil-dfu-zip"
+          ],
+          "erasesConfig": true,
+          "requires": "Adafruit nRF52 bootloader with serial DFU; step 1 only while the s140 SoftDevice is present",
+          "protocol": "adafruit-serial-dfu",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-xiao_nrf52840-usb-2-install.zip"
+          ],
+          "types": [
+            "nrfutil-dfu-zip"
+          ],
+          "erasesConfig": true,
+          "requires": "device already on the 3.x layout (SoftDevice erased); config survival UNTESTED",
+          "protocol": "adafruit-serial-dfu",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf52840-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "xiao_nrf54l15": {
+      "board": "xiao_nrf54l15",
+      "target": "nordic-zephyr",
+      "chip": "nrf54l15",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-merged.hex"
+          ],
+          "types": [
+            "merged-hex"
+          ],
+          "erasesConfig": true,
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "Firmware_NRF54 1.1.x (same partition map and MCUboot key); UNTESTED on hardware",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "nrf54l15": {
+      "board": "xiao_nrf54l15",
+      "target": "nordic-zephyr",
+      "chip": "nrf54l15",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-merged.hex"
+          ],
+          "types": [
+            "merged-hex"
+          ],
+          "erasesConfig": true,
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-xiao_nrf54l15-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "Firmware_NRF54 1.1.x (same partition map and MCUboot key); UNTESTED on hardware",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "xiao_nrf54lm20a": {
+      "board": "xiao_nrf54lm20a",
+      "target": "nordic-zephyr",
+      "chip": "nrf54lm20a",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-merged.hex"
+          ],
+          "types": [
+            "merged-hex"
+          ],
+          "erasesConfig": true,
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "Firmware_NRF54 1.1.x (same partition map and MCUboot key); UNTESTED on hardware",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "nrf54lm20": {
+      "board": "xiao_nrf54lm20a",
+      "target": "nordic-zephyr",
+      "chip": "nrf54lm20a",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-merged.hex"
+          ],
+          "types": [
+            "merged-hex"
+          ],
+          "erasesConfig": true,
+          "protocol": "swd",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs the 3.x MCUboot layout",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        },
+        "ble-ota-from-2x": {
+          "files": [
+            "opendisplay-xiao_nrf54lm20a-ota.bin"
+          ],
+          "types": [
+            "ota"
+          ],
+          "erasesConfig": false,
+          "requires": "Firmware_NRF54 1.1.x (same partition map and MCUboot key); UNTESTED on hardware",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Validate simple-config presets and enforce stable id ↔ index mappings.
 
+Reads the vendored Firmware_Unified file httpdocs/firmware/toolbox/simple_config_presets.json
+(the only presets the website has; new devices are added in Firmware_Unified
+presets/simple_config/) and checks it against simple-config-id-registry.json.
+
 String ids are used in toolbox share URLs (?driver=&display=&power=).
 Numeric indexes are written into device manufacturer data as
 simple_config_{driver,display,power}_index (1-based; 0 = unset).
@@ -67,6 +71,34 @@ def resolve_toolbox_asset(toolbox_dir: Path, ref: str) -> Path | None:
     if ref.startswith(("http://", "https://")):
         return None
     return toolbox_dir / ref
+
+
+def from_vendored(doc: dict[str, Any]) -> dict[str, Any]:
+    """simple_config_presets.json -> the sections and field names checked below."""
+    if doc.get("schema") != "opendisplay.simple_config_presets":
+        raise SystemExit(f"error: unexpected presets schema {doc.get('schema')!r}")
+    def fields(x: dict[str, Any], key: str) -> Any:
+        return (x.get("fields") or {}).get(key)
+    out: dict[str, Any] = {"driverBoards": [], "displays": [], "powerOptions": []}
+    for b in doc.get("boards", []):
+        out["driverBoards"].append({
+            "id": b.get("id"), "name": b.get("name"), "index": b.get("index"),
+            "connectorPins": b.get("connector_pins"),
+            "systemConfig": fields(b, "system_config"), "manufacturerData": fields(b, "manufacturer_data"),
+            "installConfig": b.get("install"),
+        })
+    for d in doc.get("displays", []):
+        out["displays"].append({
+            "id": d.get("id"), "name": d.get("name"), "index": d.get("index"),
+            "connectorPins": d.get("connector_pins"), "panelIcType": d.get("panel_ic_type_2x"),
+            "config": fields(d, "display") or {},
+        })
+    for p in doc.get("power", []):
+        out["powerOptions"].append({
+            "id": p.get("id"), "name": p.get("name"), "index": p.get("index"),
+            "powerOption": fields(p, "power_option") or {},
+        })
+    return out
 
 
 def load_json(path: Path) -> Any:
@@ -331,7 +363,7 @@ def main() -> int:
     script_path = Path(__file__).resolve()
     repo_root = args.repo_root or script_path.parents[2]
     toolbox = repo_root / "httpdocs" / "firmware" / "toolbox"
-    presets_path = toolbox / "simple-config-presets.json"
+    presets_path = toolbox / "simple_config_presets.json"
     registry_path = toolbox / "simple-config-id-registry.json"
 
     errors: list[str] = []
@@ -345,7 +377,7 @@ def main() -> int:
         return 2
 
     try:
-        presets = load_json(presets_path)
+        presets = from_vendored(load_json(presets_path))
         registry = load_json(registry_path)
     except json.JSONDecodeError as e:
         print(f"error: invalid JSON: {e}", file=sys.stderr)

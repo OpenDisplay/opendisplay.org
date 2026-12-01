@@ -201,9 +201,11 @@
           <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></span><h2>Settings</h2><p>Display, power, buttons and more.</p></div>
           <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbHomeEditBtn">Change settings</button>
           <button type="button" class="tb-link tb-card-link" id="tbHomeResetupBtn">Set it up again for different hardware</button>
+          <button type="button" class="tb-link tb-card-link" id="tbHomeBackupBtn">Save the settings to a file</button>
+          <button type="button" class="tb-link tb-card-link" id="tbHomeRestoreBtn">Restore settings from a file</button>
         </div>
         <div class="panel bt-card">
-          <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2>Firmware</h2><p id="tbHomeFwText">Updating keeps the settings.</p></div>
+          <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2>Firmware</h2><p id="tbHomeFwText">Save the settings before updating.</p></div>
           <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbHomeUpdateBtn">Update the firmware</button>
         </div>
       </section>
@@ -241,6 +243,13 @@
         <div id="toolboxStep2Body">
           <p class="tb-screen__text" id="toolboxStep2Hint">Connect it to this computer with a USB cable.</p>
           <p class="tb-screen__text" id="tbNoUsbInstallNote" hidden></p>
+          <div class="bt-notice tb-inline-notice" id="tbUpdateBackup" hidden>
+            <p id="tbUpdateBackupText"></p>
+            <p><button type="button" class="bt-btn bt-btn--outline" id="tbUpdateBackupBtn">Connect and save the settings</button></p>
+            <p class="small" id="tbUpdateBackupStatus" role="status"></p>
+            <p class="small">The file contains the display&rsquo;s encryption key. Keep it private.</p>
+            <p class="small"><label><input type="checkbox" id="tbUpdateSkipBackup" /> Install without saving (the settings may be lost)</label></p>
+          </div>
           <div id="installButtonContainer" style="display: none;">
             <esp-web-install-button id="firmwareInstallButton" style="display: none; width: 100%;">
               <button slot="activate" id="installFirmwareBtn" class="bt-btn bt-btn--primary bt-btn--block">Install firmware</button>
@@ -273,11 +282,11 @@
         <button type="button" class="tb-link tb-skip" id="tbFindUsbNameBtn" hidden>Many displays nearby? Find its name over USB</button>
         <div id="simpleConfigStatus" class="toolbox-status toolbox-status--pending" role="status"></div>
         <details class="tb-fold" id="configOptionsFold">
-          <summary>More options <span class="tb-fold__hint" id="configOptionsSummary">Encrypted</span></summary>
+          <summary>More options <span class="tb-fold__hint" id="configOptionsSummary">No encryption</span></summary>
           <div class="tb-fold__body">
       <div class="encryption-option tb-option" id="encryptionOptionGroup">
         <label class="tb-switch">
-          <input type="checkbox" role="switch" id="initRandomEncryptionSlider" checked />
+          <input type="checkbox" role="switch" id="initRandomEncryptionSlider" />
           <span class="tb-switch__text"><span class="tb-switch__title">Protect with an encryption key</span><span class="tb-switch__hint" id="encryptionHint"></span></span>
         </label>
       </div>
@@ -309,9 +318,9 @@
       <div class="esp-deep-sleep-option" id="espDeepSleepGroup" style="display: none;">
         <label for="espDeepSleepSlider">Deep sleep between updates</label>
         <div class="esp-deep-sleep-row">
-          <input type="range" id="espDeepSleepSlider" min="0" max="43200" step="60" value="0" />
+          <input type="range" id="espDeepSleepSlider" min="0" max="65520" step="60" value="0" />
           <button type="button" class="esp-deep-sleep-value" id="espDeepSleepValue" title="Click to enter minutes">Off</button>
-          <input type="number" id="espDeepSleepMinutesInput" class="esp-deep-sleep-minutes" min="0" max="720" step="1" value="0" style="display: none;" aria-label="Deep sleep in minutes" />
+          <input type="number" id="espDeepSleepMinutesInput" class="esp-deep-sleep-minutes" min="0" max="1092" step="1" value="0" style="display: none;" aria-label="Deep sleep in minutes" />
         </div>
       </div>
       <div class="button-feedback-option" id="buttonFeedbackOptionGroup" style="display: none;">
@@ -350,6 +359,7 @@
         </div>
         <div class="tb-actions">
           <a class="bt-btn bt-btn--primary" id="tbDoneTesterLink" href="../display/index.html">Send an image</a>
+          <button type="button" class="bt-btn bt-btn--primary" id="tbDoneRestoreBtn" hidden>Connect and restore the settings</button>
           <button type="button" class="bt-btn bt-btn--outline" id="tbDoneAgainBtn">Set up another device</button>
         </div>
       </section>
@@ -382,6 +392,8 @@
           </label>
           <button type="button" class="bt-btn bt-btn--quiet" id="importJsonBtn">Import JSON</button>
           <button type="button" class="bt-btn bt-btn--quiet" id="exportJsonBtn">Export JSON</button>
+          <button type="button" class="bt-btn bt-btn--quiet" id="editorBackupBtn" title="Reads the device's configuration and saves it (including its encryption key) to a file">Save backup</button>
+          <button type="button" class="bt-btn bt-btn--quiet" id="editorRestoreBtn" title="Writes a saved configuration back; on firmware 3.x it adds the panel drive data">Restore backup</button>
           <button type="button" class="bt-btn bt-btn--quiet" id="shareConfigBtn">Copy link</button>
         </div>
       </div>
@@ -442,7 +454,12 @@
     </details>
 <script src="/js/pako.js"></script>
 <script src="/js/ble-common.js"></script>
-<script type="module" src="/js/dither.js"></script>
+<!-- ?v= must match the other pages: ES modules are cached by URL, so an
+     unversioned tag here would keep a stale dither.js alive in the same
+     browser session. See the note in firmware/display/index.html. -->
+<script type="module" src="/js/dither.js?v=2"></script>
+<script src="/js/od-v3.js"></script>
+<script src="/js/od-simple-presets.js"></script>
 <script>
 let bleLib = null;
 // Live resolve/reject for the current connectToBleDevice() attempt. The persistent
@@ -608,6 +625,9 @@ function tbFlash(message, kind) {
   el._t = setTimeout(function() { el.classList.remove('is-visible'); }, 5000);
 }
 let lastAutoInstallRedirectKeyHex = null;
+// Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
+// screen; never put in a link (the BLE Tester reads it from this browser's key store).
+let tbClaimedKeyHex = null;
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -734,6 +754,12 @@ function ensureToolboxBleLib(namePrefix) {
       addLog("BLE Connection established successfully!", 'success');
       setStatus("Connected", true);
       await ensureAuthenticatedOnConnect();
+      // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
+      tbFirmwareVersion = await tbReadFirmwareVersion();
+      if (tbFirmwareVersion) addLog('Firmware ' + tbFirmwareVersion + ' (' + OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) + ')', 'info');
+      // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
+      if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
+      if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
       updateEditorDeviceBar();
       if (tbMode === 'edit' && !bleConnectResolve) {
         // Don't overwrite a configuration the user prepared before connecting.
@@ -749,6 +775,7 @@ function ensureToolboxBleLib(namePrefix) {
     },
     onDisconnect: () => {
       addLog('Device disconnected.');
+      tbFirmwareVersion = '';
       setStatus("Disconnected");
       updateEditorDeviceBar();
       // The device's page only makes sense while connected.
@@ -878,6 +905,7 @@ async function editorReadConfig() {
   tbDeviceBusy(false);
   tbClearBusy(readBtn, result === 'ok' ? { ok: true, label: 'Read' } : { ok: false, label: 'Failed' });
   if (notConfigured) notConfigured.hidden = result !== 'empty';
+  if (result === 'ok' && typeof tbMigrateIfNeeded === 'function') void tbMigrateIfNeeded();
   if (status) {
     status.textContent = {
       ok: 'Configuration read from the device.',
@@ -894,8 +922,13 @@ async function writeConfig() {
     addLog("Cannot write config: Not connected.", 'error');
     return false;
   }
+  if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
   const packetBytes = collectPacketBytes();
   if (!packetBytes) return false;
+  // Size, drive fit and secrets: the same checks as writeConfigToDevice (M7: the secrets check was missing).
+  try { tbAssertConfigFits(packetBytes); } catch (e) {
+    addLog(e.message, 'error'); tbFlash(e.message); return false;
+  }
   addLog("Writing config to device...", 'info');
   try {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
@@ -1122,7 +1155,8 @@ function updateTotalBytesDisplay() {
   const totalBytes = collectPacketBytes();
   if (!totalBytes) return;
   const totalLength = totalBytes.length;
-  const maxLength = 4096;
+  const sizeCheck = tbCheckConfigSize(totalLength);
+  const maxLength = sizeCheck.limit;
   const percentage = (totalLength / maxLength) * 100;
   const bytesView = document.getElementById('bytesView');
   const existingCounter = document.getElementById('bytesCounter');
@@ -1135,7 +1169,7 @@ function updateTotalBytesDisplay() {
   if (percentage > 100) {
     barClass = 'over-limit';
     textClass = 'usage-over-limit';
-    warningMessage = `<div class="warning-message">⚠️ PACKET EXCEEDS 4kB LIMIT! Current: ${totalLength} bytes (${percentage.toFixed(1)}%)</div>`;
+    warningMessage = `<div class="warning-message">⚠️ ${sizeCheck.message}</div>`;
   } else if (percentage > 90) {
     barClass = 'danger';
     textClass = 'usage-danger-text';
@@ -1155,7 +1189,7 @@ function updateTotalBytesDisplay() {
       <div class="usage-bar ${barClass}" style="width: ${Math.min(percentage, 100)}%"></div>
     </div>
     <div class="usage-text ${textClass}">
-      ${percentage.toFixed(1)}% of 4kB limit
+      ${percentage.toFixed(1)}% of the ${maxLength}-byte limit for ${sizeCheck.who}
     </div>
     ${warningMessage}
   `;
@@ -1219,22 +1253,34 @@ let initialModeChosen = false;
 let tbMode = 'setup';
 const TOOLBOX_CONFIGURE_BTN_LABEL = 'Connect and set up';
 
-// Simple config presets database - loaded from JSON file
+// Simple config presets: Firmware_Unified's presets/generated/simple_config_presets.json,
+// vendored by .github/scripts/sync-simple-config-presets.py. od-simple-presets.js turns it into
+// the shape below ({driverBoards, displays, powerOptions}) once the schema (config.yaml) is
+// loaded, because the board and power packets are decoded with it.
+// These are firmware 3.x presets only: a display on firmware 2.x is updated to 3.x before it is
+// set up again (OpenDisplayV3.configWriteBlock).
 let simpleConfigPresets = null;
+let simpleConfigPresetsDoc = null;
 
-// Load simple config presets from JSON file
 async function loadSimpleConfigPresets() {
   try {
-    const response = await fetch('simple-config-presets.json');
+    const response = await fetch('simple_config_presets.json');
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
     }
-    simpleConfigPresets = await response.json();
-    return simpleConfigPresets;
+    simpleConfigPresetsDoc = await response.json();
+    if (schema) adaptSimpleConfigPresets();
+    return simpleConfigPresetsDoc;
   } catch (error) {
     console.error('Error loading simple config presets:', error);
     throw error;
   }
+}
+function adaptSimpleConfigPresets() {
+  if (!simpleConfigPresetsDoc || !schema) return simpleConfigPresets;
+  simpleConfigPresets = OpenDisplaySimplePresets.toToolboxPresets(simpleConfigPresetsDoc, schema);
+  if (typeof tbLoadDriveDb === 'function') void tbLoadDriveDb();
+  return simpleConfigPresets;
 }
 
 function clearBuilder(){
@@ -1286,6 +1332,8 @@ const EDITOR_FIELD_LABELS = {
   min_wake_time_seconds: 'Stay awake at least (s)', screen_timeout_seconds: 'Screen timeout (s)',
   display_technology: 'Technology', panel_ic_type: 'Panel', rotation: 'Rotation', partial_update_support: 'Partial refresh', color_scheme: 'Colors',
   transmission_modes: 'Transfer modes', full_update_mC: 'Charge per full refresh (mC)',
+  frame_split: 'Frame split', frame_scan: 'Frame scan', part_width: 'Part width', part_stride: 'Part stride',
+  plane_invert: 'Invert planes', pixel_pack: 'Pixel packing', row_order: 'Row order',
   reset_pin: 'Reset', busy_pin: 'Busy', dc_pin: 'DC', cs_pin: 'CS', cs_pin_2: 'CS 2', data_pin: 'Data', clk_pin: 'Clock',
   led_type: 'LED type', led_1_r: 'Red', led_2_g: 'Green', led_3_b: 'Blue', led_4: 'LED 4', led_flags: 'Options',
   sensor_type: 'Sensor', bus_id: 'Bus', i2c_addr_7bit: 'I\u00b2C address', msd_data_start_byte: 'Advertising data byte',
@@ -1595,7 +1643,28 @@ function renderEditor() {
     add.appendChild(sel);
     container.appendChild(add);
   }
+  renderOpaquePacketsCard(container);
   updateEditorChanges();
+}
+// Packets the editor has no fields for (panel drive data 0xAE-0xB1, actions 0xB2, burned or
+// unknown ids): listed read-only so the user sees they are there and are written back as they are.
+function renderOpaquePacketsCard(container) {
+  const opaque = instances.packets.filter(p => p.raw != null || p.rawLegacy != null || p.rawTail != null);
+  if (!opaque.length) return;
+  const card = document.createElement('section');
+  card.className = 'panel bt-card tb-packet';
+  card.innerHTML = '<div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24">'
+    + EDITOR_GROUP_ICONS.Display + '</svg></span><h2 class="tb-packet__name">Panel drive data and other packets</h2>'
+    + '<p class="tb-packet__summary">Kept exactly as they are when you write. Choosing a different display replaces the drive data.</p></div><ul class="tb-opaque-list"></ul>';
+  const ul = card.querySelector('ul');
+  opaque.slice().sort(comparePacketInstancesById).forEach(p => {
+    const li = document.createElement('li');
+    if (p.raw != null) li.textContent = OpenDisplayV3.decodeDrivePacket(p.pid, p.raw).text;
+    else if (p.rawLegacy != null) li.textContent = 'Obsolete lab packet 0x' + Number(p.pid).toString(16).toUpperCase() + ' (' + (p.rawLegacy.length / 2) + ' bytes; ignored by firmware 3.x)';
+    else li.textContent = 'Unknown packet 0x' + Number(p.pid).toString(16).toUpperCase() + ' and everything after it (' + (p.rawTail.length / 2) + ' bytes), kept verbatim';
+    ul.appendChild(li);
+  });
+  container.appendChild(card);
 }
 function renderPacketCard(inst, group) {
   const def = schema.packet_types[inst.pid];
@@ -1885,6 +1954,8 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
   return row;
 }
 function comparePacketInstancesById(a, b) {
+  // A verbatim tail holds the original blob from an unknown id onwards: it stays last.
+  if ((a.rawTail != null) !== (b.rawTail != null)) return a.rawTail != null ? 1 : -1;
   const pidA = parseInt(a.pid, 10) || 0;
   const pidB = parseInt(b.pid, 10) || 0;
   if (pidA !== pidB) return pidA - pidB;
@@ -1899,7 +1970,34 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
   const pktBytes = [];
   const sortedPackets = instances.packets.slice().sort(comparePacketInstancesById);
   let seq=0;
-  for(const inst of sortedPackets){ const def = schema.packet_types[inst.pid]; const packet=[];
+  for(const inst of sortedPackets){
+    // LENGTH-PREFIXED packets (ids 0x80+, structs 2.2) are carried as opaque
+    // body blobs (inst.raw, hex): [seq][id][length:2 LE][body]. The schema is
+    // not consulted -- their bodies are variable and generated elsewhere
+    // (panels.yaml -> gen_simple_config_drive.py), never hand-edited.
+    if (inst.rawLegacy != null) {          // burned fixed-size id, verbatim
+      pktBytes.push(seq & 0xFF, parseInt(inst.pid) & 0xFF);
+      for (const bt of parseValueToBytes(inst.rawLegacy)) pktBytes.push(bt);
+      seq++;
+      continue;
+    }
+    if (inst.rawTail != null) {            // unknown id + the rest of the original blob, verbatim
+      pktBytes.push(seq & 0xFF);
+      for (const bt of parseValueToBytes(inst.rawTail)) pktBytes.push(bt);
+      seq++;
+      continue;
+    }
+    if (inst.raw != null) {
+      const body = parseValueToBytes(inst.raw);
+      pktBytes.push(seq & 0xFF);
+      pktBytes.push(parseInt(inst.pid) & 0xFF);
+      pktBytes.push(body.length & 0xFF);
+      pktBytes.push((body.length >> 8) & 0xFF);
+      for (const bt of body) pktBytes.push(bt);
+      seq++;
+      continue;
+    }
+    const def = schema.packet_types[inst.pid]; const packet=[];
     packet.push(seq & 0xFF);
     const pidNum = parseInt(inst.pid);
     packet.push(pidNum & 0xFF);
@@ -2201,9 +2299,38 @@ function parseRawBytes(bytes){
   const result = {length:len,version:version,crcGiven:hexPad(crcGiven,4),crcCheck:hexPad(crcCheck,4),packets:[]};
   let offset = 3;
   let pktIndex = 0;
-  while(offset < view.length-2){ if(offset+2>view.length-2) break; const num = view[offset]; const id = view[offset+1]; offset +=2; const pdef = schema.packet_types['0x'+Number(id).toString(16).padStart(2,'0')] || schema.packet_types[id] || schema.packet_types[id.toString()]; const pkt={number:num,id:hexPad(id),fields:[]};
+  while(offset < view.length-2){ if(offset+2>view.length-2) break; const num = view[offset]; const id = view[offset+1]; offset +=2;
+      // LENGTH-PREFIXED range (0x80+): [length:2 LE][body], skippable without
+      // a schema entry. Kept as an opaque raw body so a read-modify-write
+      // cannot eat the drive packets (0xAE-0xB1) or any future 0x80+ type.
+      if (id >= 0x80) {
+        if (offset + 2 > view.length-2) break;
+        const exLen = view[offset] | (view[offset+1] << 8);
+        offset += 2;
+        if (offset + exLen > view.length-2) break;
+        result.packets.push({number:num, id:hexPad(id), lengthPrefixed:true,
+                             rawBody: bytesToHex(view.slice(offset, offset+exLen)).replace(/ /g,''),
+                             fields:[]});
+        offset += exLen;
+        pktIndex++;
+        continue;
+      }
+      // Burned lab-draft ids 0x2E-0x31: fixed sizes, kept byte-for-byte (a 2.x device keeps
+      // them; a 3.x migration removes them, see OpenDisplayV3.syncDrivePackets).
+      if (OpenDisplayV3.isBurnedPid(id)) {
+        const size = OpenDisplayV3.BURNED_SIZES[id];
+        if (offset + size > view.length-2) break;
+        result.packets.push({number:num, id:hexPad(id), rawLegacy: bytesToHex(view.slice(offset, offset+size)).replace(/ /g,''), fields:[]});
+        offset += size;
+        pktIndex++;
+        continue;
+      }
+      const pdef = schema.packet_types['0x'+Number(id).toString(16).padStart(2,'0')] || schema.packet_types[id] || schema.packet_types[id.toString()]; const pkt={number:num,id:hexPad(id),fields:[]};
       if(!pdef){
-         pkt.fields.push({name:'raw',value: bytesToHex(view.slice(offset, view.length-2))}); offset = view.length-2; result.packets.push(pkt); break;
+         // An id this schema doesn't know has no known size: keep it AND everything after it
+         // verbatim (id byte included), so a write-back never strips what a newer firmware wrote.
+         result.packets.push({number:num, id:hexPad(id), rawTail: bytesToHex(view.slice(offset-1, view.length-2)).replace(/ /g,''), fields:[]});
+         offset = view.length-2; break;
       }
       let fixedLen = 0; let variableFields = [];
       for(const f of pdef.fields){ const s = parseSizeToken(f.size); if(s) fixedLen += s; else variableFields.push(f); }
@@ -2241,6 +2368,21 @@ function parseRawBytes(bytes){
   console.log('Parsed packets:', result.packets);
   for(const p of result.packets){ 
     const idNum = parseInt(p.id,16); 
+    if (p.rawLegacy != null || p.rawTail != null) {
+      const inst = { uid: Date.now().toString(36)+Math.random().toString(36).slice(2,6), pid: String(idNum), fields: {} };
+      if (p.rawLegacy != null) inst.rawLegacy = p.rawLegacy; else inst.rawTail = p.rawTail;
+      instances.packets.push(inst);
+      continue;
+    }
+    if (p.lengthPrefixed) {
+      instances.packets.push({
+        uid: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+        pid: String(idNum),
+        raw: p.rawBody,
+        fields: {}
+      });
+      continue;
+    }
     const pidKey = '0x' + idNum.toString(16).padStart(2,'0').toUpperCase(); 
     console.log(`Processing packet ${p.id} -> ${pidKey}`);
     console.log('Available schema keys:', Object.keys(schema.packet_types));
@@ -2545,10 +2687,12 @@ async function writeConfigToDevice() {
   if (!bleLib || !bleLib.isConnected) {
     throw new Error('Not connected to device');
   }
+  if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
   const packetBytes = collectPacketBytes();
   if (!packetBytes) {
     throw new Error('No packet built');
   }
+  tbAssertConfigFits(packetBytes);
   addLog("Writing config to device...", 'info');
   try {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
@@ -2570,6 +2714,10 @@ function loadYamlFromText(yamlText) {
       return;
     }
     schema = doc.ble_proto;
+    try { adaptSimpleConfigPresets(); } catch (e) {
+      console.error('Error reading the simple config presets:', e);
+      tbFlash('The device presets could not be read: ' + e.message);
+    }
     const versionInfo = document.getElementById('versionInfo');
     const version = schema.version || 1;
     const minorVersion = schema.minor_version || 0;
@@ -2665,16 +2813,46 @@ function initializeSimpleConfigMode() {
   loadSimpleConfigFromUrl();
 }
 
+/**
+ * Can this board's firmware store an encryption key? A preset says so with
+ * "supportsEncryption": false; the chip rule (od-v3.js targetSupportsEncryption) covers boards
+ * without the field. nRF52811 (Firmware_NRF) has no security module and refuses a config
+ * that carries a key.
+ */
+function boardSupportsEncryption(board) {
+  if (!board) return true;
+  if (board.supportsEncryption === false) return false;
+  const type = board.installConfig && board.installConfig.type;
+  return !(type && typeof OpenDisplayV3 !== 'undefined' &&
+    !OpenDisplayV3.targetSupportsEncryption(OpenDisplayV3.targetFromInstallType(type)));
+}
+function updateEncryptionSupport(board) {
+  const encSlider = document.getElementById('initRandomEncryptionSlider');
+  const encGroup = document.getElementById('encryptionOptionGroup');
+  if (!encSlider) return;
+  const supported = boardSupportsEncryption(board);
+  if (encGroup) encGroup.classList.toggle('is-unsupported', !supported);
+  if (!supported) {
+    encSlider.checked = false;
+    encSlider.disabled = true;
+  } else {
+    // Back from a board without encryption: the default (off) stays; the user turns it on.
+    if (!isWifiEnabledInUi()) encSlider.disabled = false;
+  }
+  syncEncryptionOptionUi();
+}
 function syncEncryptionOptionUi() {
   const encSlider = document.getElementById('initRandomEncryptionSlider');
   const encHint = document.getElementById('encryptionHint');
   if (!encSlider) return;
   if (encHint) {
-    encHint.textContent = isWifiEnabledInUi()
+    encHint.textContent = !boardSupportsEncryption(simpleConfigSelections && simpleConfigSelections.driverBoard)
+      ? 'Not supported on this board: its firmware has no encryption, so anyone nearby can connect to the device and change it.'
+      : isWifiEnabledInUi()
       ? 'Required for Wi-Fi. You get the key when setup finishes.'
       : encSlider.checked
         ? 'Only someone with the key can connect. You get the key when setup finishes.'
-        : 'Anyone nearby can connect to the device and change it.';
+        : 'Anyone nearby can connect to the device and change it. You can protect it with a key later (Security).';
   }
   updateOptionsSummary();
 }
@@ -2682,7 +2860,8 @@ function updateOptionsSummary() {
   const el = document.getElementById('configOptionsSummary');
   const encSlider = document.getElementById('initRandomEncryptionSlider');
   if (!el) return;
-  const parts = [encSlider && encSlider.checked ? 'Encrypted' : 'No encryption'];
+  const parts = [!boardSupportsEncryption(simpleConfigSelections && simpleConfigSelections.driverBoard)
+    ? 'No encryption (not supported)' : encSlider && encSlider.checked ? 'Encrypted' : 'No encryption'];
   if (isWifiEnabledInUi()) parts.push('Wi-Fi');
   el.textContent = parts.join(', ');
 }
@@ -2693,7 +2872,8 @@ function tbSyncSliderFill(el) {
   const min = +el.min || 0, max = +el.max || 100;
   el.style.setProperty('--fill', ((+el.value - min) / Math.max(max - min, 1) * 100) + '%');
 }
-const ESP_DEEP_SLEEP_MAX_SECONDS = 12 * 60 * 60;
+// deep_sleep_time_seconds is a uint16: 65535 s; the slider moves in whole minutes (65520 s).
+const ESP_DEEP_SLEEP_MAX_SECONDS = 65520;
 const ESP_DEEP_SLEEP_MAX_MINUTES = ESP_DEEP_SLEEP_MAX_SECONDS / 60;
 
 function isEsp32DriverBoard(board) {
@@ -2720,9 +2900,15 @@ function forceEncryptionForWifi(enabled) {
   }
   if (!encSlider) return;
   if (enabled) {
+    // WiFi needs a key: force the switch on, and remember the user's own choice for when WiFi is off again.
+    if (encSlider.dataset.beforeWifi === undefined) encSlider.dataset.beforeWifi = encSlider.checked ? '1' : '0';
     encSlider.checked = true;
     encSlider.disabled = true;
   } else {
+    if (encSlider.dataset.beforeWifi !== undefined) {
+      encSlider.checked = encSlider.dataset.beforeWifi === '1';
+      delete encSlider.dataset.beforeWifi;
+    }
     encSlider.disabled = false;
   }
   syncEncryptionOptionUi();
@@ -2763,6 +2949,7 @@ function updateWifiVisibility(board) {
   } else {
     updateWifiCredentialsVisibility();
   }
+  updateEncryptionSupport(board);
 }
 
 const OD_LED_FLAG_BUTTON_PRESS = 1 << 4;
@@ -3100,18 +3287,14 @@ function handleDriverBoardChange() {
   if (selectedBoard.installConfig && toolboxCanShowUsbInstall(selectedBoard.installConfig.type)) {
     const installType = selectedBoard.installConfig.type;
     const installNrf54Btn = document.getElementById('installNrf54Btn');
-    if (installType === 'esp32' || installType === 'nrf52840' || installType === 'nrf54l15' || installType === 'nrf54lm20') {
-      installButtonContainer.style.display = 'block';
-    } else {
-      installButtonContainer.style.display = 'none';
-    }
+    // Shown by tbApplyFirmwareChoice once the board's firmware 3 image is known (none: hidden).
+    installButtonContainer.style.display = 'none';
     if (selectedBoard.installConfig.type === 'esp32') {
       firmwareInstallButton.style.display = 'block';
       installNrfBtn.style.display = 'none';
       if (installNrf54Btn) installNrf54Btn.style.display = 'none';
-      // Set once the version is known (tbApplyFirmwareChoice); an update must never get the erasing manifest.
-      if (tbKeepsSettings()) firmwareInstallButton.removeAttribute('manifest');
-      else firmwareInstallButton.setAttribute('manifest', tbSameOriginUrl(selectedBoard.installConfig.manifest));
+      // Set once the firmware 3 image is known (tbApplyFirmwareChoice); the preset's own manifest is 2.x.
+      firmwareInstallButton.removeAttribute('manifest');
     } else if (selectedBoard.installConfig.type === 'nrf52840') {
       firmwareInstallButton.style.display = 'none';
       installNrfBtn.style.display = 'block';
@@ -3124,7 +3307,8 @@ function handleDriverBoardChange() {
         // remove an addEventListener handler.
         if (!nrfInstaller) {
           // firmware path is relative to toolbox page
-          nrfInstaller = new NrfWebTools(installNrfBtn, 'firmware/NRF52840.zip');
+          // No package until tbApplyFirmwareChoice sets one (the bundled NRF52840.zip is 2.x).
+          nrfInstaller = new NrfWebTools(installNrfBtn, null);
         }
       } else {
         installNrfBtn.onclick = () => tbFlash('The installer didn\u2019t load. Reload the page to try again.');
@@ -3135,15 +3319,12 @@ function handleDriverBoardChange() {
       if (installNrf54Btn) {
         installNrf54Btn.style.display = 'block';
         const mappedTarget = installType === 'nrf54lm20' ? 'nrf54lm20a' : 'nrf54l15';
-        const hexPath = installType === 'nrf54lm20'
-          ? 'firmware/nrf54lm20a.hex'
-          : 'firmware/nrf54l15.hex';
         if (typeof Nrf54WebTools !== 'undefined') {
           if (!nrf54Installer) {
             nrf54Installer = new Nrf54WebTools(null, null, { target: mappedTarget });
           }
           nrf54Installer.setTarget(mappedTarget);
-          nrf54Installer.setHex(hexPath);
+          // The firmware 3 hex is set by tbApplyFirmwareChoice (the bundled firmware/*.hex are 2.x).
           nrf54Installer.deviceName = selectedBoard.name;
           installNrf54Btn.onclick = () => nrf54Installer.open();
         } else {
@@ -3164,9 +3345,9 @@ function handleDriverBoardChange() {
   
   // Filter displays by connector compatibility
   displaySelect.innerHTML = '<option value="">-- Select display --</option>';
-  const compatibleDisplays = simpleConfigPresets.displays.filter(display => {
-    return selectedBoard.connectorPins.some(pin => display.connectorPins.includes(pin));
-  });
+  // The board's displays_3x. tbAnnotateDisplayOptions() disables them all when the target runs
+  // firmware 2.x (it is updated to 3.x first).
+  const compatibleDisplays = OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, selectedBoard);
   
   compatibleDisplays.forEach(display => {
     const option = document.createElement('option');
@@ -3176,12 +3357,14 @@ function handleDriverBoardChange() {
   });
   
   displaySelect.disabled = false;
+  tbAnnotateDisplayOptions();
   
   // Apply default display if not already selected and default is defined
   if (selectedBoard.defaultDisplay && !displaySelect.value) {
     // Check if the default display is compatible and available
     const defaultDisplayExists = compatibleDisplays.some(d => d.id === selectedBoard.defaultDisplay);
-    if (defaultDisplayExists) {
+    const defaultOpt = Array.from(displaySelect.options).find(o => o.value === selectedBoard.defaultDisplay);
+    if (defaultDisplayExists && !(defaultOpt && defaultOpt.disabled)) {
       displaySelect.value = selectedBoard.defaultDisplay;
       handleDisplayChange();
     }
@@ -3557,7 +3740,11 @@ function updateInstallStepForBoard(board) {
   const browserCant = !!board && !noInstaller && !toolboxCanShowUsbInstall(type);
   const update = tbMode === 'update';
   note.hidden = !(noInstaller || browserCant);
-  if (noInstaller) {
+  if (noInstaller && type === 'telink_tlsr') {
+    // Provisional target: no release asset and no web installer yet. The tag must already run 3.x.
+    note.textContent = 'Firmware 3.x for these Telink TLSR825x tags can\u2019t be installed from this page yet.'
+      + (update ? '' : ' If the tag already runs it, continue.');
+  } else if (noInstaller) {
     note.innerHTML = 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
   } else if (browserCant) {
     note.textContent = 'This browser can\u2019t install firmware. Use Chrome or Edge on a computer.' + (update ? '' : ' If the firmware is already on the device, continue.');
@@ -3566,7 +3753,31 @@ function updateInstallStepForBoard(board) {
   const cont = document.getElementById('tbNoUsbContinueBtn');
   if (cont) cont.hidden = !(noInstaller || browserCant) || update;
   if (skip) skip.hidden = !board || noInstaller || browserCant || update;
+  if (note.dataset.noV3 && !noInstaller && !browserCant) tbShowNoFirmware3(board, true);
   updateStepStates();
+}
+// A USB board whose firmware 3 this page can't install (nRF52840 today): no install button, the
+// upgrade guide instead. Firmware 2.x is not offered: the Toolbox can't set it up.
+function tbShowNoFirmware3(board, on) {
+  const note = document.getElementById('tbNoUsbInstallNote');
+  const hint = document.getElementById('toolboxStep2Hint');
+  const skip = document.getElementById('tbSkipInstallBtn');
+  const cont = document.getElementById('tbNoUsbContinueBtn');
+  if (!note) return;
+  if (!on) {
+    if (note.dataset.noV3) { delete note.dataset.noV3; updateInstallStepForBoard(board); }
+    return;
+  }
+  const type = board && board.installConfig && board.installConfig.type;
+  const update = tbMode === 'update';
+  note.dataset.noV3 = '1';
+  note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
+    + 'See <a href="../upgrade-3.html' + (type ? '#' + type : '') + '">the upgrade guide</a> for how to install it'
+    + (update ? '.' : '; if the board already runs firmware 3, continue.');
+  note.hidden = false;
+  if (hint) hint.hidden = true;
+  if (skip) skip.hidden = true;
+  if (cont) cont.hidden = update;
 }
 function updateStepStates() {
   const hasHardware = !!(simpleConfigSelections.driverBoard && simpleConfigSelections.display && simpleConfigSelections.power);
@@ -3651,13 +3862,33 @@ async function startSimpleAutoInstall() {
     await connectToBleDevice();
     tbConnectTarget = null;
     step(30, 'Connected to ' + (toolboxDeviceName() || 'the device') + '\u2026');
+    if (!tbSharedConfig) {
+      // Now the firmware version is known: rebuild so a 3.x device gets drive packets and a 2.x one doesn't.
+      const avail = tbDisplayAvailability(simpleConfigSelections.display);
+      if (!avail.selectable) { const e = new Error(avail.reason); e.tbFriendly = true; throw e; }
+      if (OpenDisplayV3.isConfigDriven(tbDeviceGeneration()) && avail.needsDrive &&
+          !(await tbConfirmUntested(avail.entry, simpleConfigSelections.display.name))) {
+        const e = new Error('Setup cancelled: nothing was written.'); e.tbFriendly = true; throw e;
+      }
+      mergeSimpleConfigToFull();
+    } else if (OpenDisplayV3.isConfigDriven(tbDeviceGeneration())) {
+      // A shared config written to a 3.x device must carry drive data for its panel too.
+      const plan = OpenDisplayV3.planMigration({ packets: instances.packets, gen: tbDeviceGeneration(), db: tbDriveDb,
+        targetClass: tbTargetClass(), ...(typeof tbMigrationFacts === 'function' ? tbMigrationFacts() : {}) });
+      if (plan.needed && plan.blocked) { const e = new Error(plan.reason); e.tbFriendly = true; throw e; }
+      if (plan.needed && !(await tbConfirmUntested(plan.entry, plan.entry && plan.entry.name))) {
+        const e = new Error('Setup cancelled: nothing was written.'); e.tbFriendly = true; throw e;
+      }
+      if (plan.needed) instances.packets = OpenDisplayV3.applyMigration(instances.packets, plan);
+    }
     await bleLib.delay(3000);
     step(55, 'Writing the settings\u2026');
     await writeConfigToDevice();
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
-    await reboot();
+    // A new display set up without a key leaves setup mode (EXIT restarts it); else a plain restart.
+    if (!(await tbLeaveSetupModeWithoutKey())) await reboot();
     await bleLib.delay(3500);
     updateProgressBar(100);
     toolboxDeviceConfigured = true;
@@ -3691,8 +3922,43 @@ async function startSimpleAutoInstall() {
     updateStepStates();
   }
 }
+/** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
+/** toolbox-sec2.js leaveSetupModeWithoutKey, when loaded: true when the display was told to leave setup mode. */
+async function tbLeaveSetupModeWithoutKey() {
+  return typeof TbSec2 !== 'undefined' && TbSec2.leaveSetupModeWithoutKey ? TbSec2.leaveSetupModeWithoutKey() : false;
+}
+function tbDeviceSec2() {
+  return !!(bleLib && bleLib.sec2Link && bleLib.sec2Link.mode === 'sec2');
+}
+/**
+ * Should a display in claim mode be claimed (protected by a key)? The "Protect with an
+ * encryption key" switch says so, and WiFi needs a key. Read by toolbox-sec2.js.
+ */
+function tbWantsKey() {
+  if (isWifiEnabledInUi()) return true;
+  const encSlider = document.getElementById('initRandomEncryptionSlider');
+  const board = simpleConfigSelections && simpleConfigSelections.driverBoard;
+  return !!(encSlider && encSlider.checked) && boardSupportsEncryption(board);
+}
+/** toolbox-sec2.js: the display was claimed with `keyHex` (already in the key store). */
+function tbOnClaimed(name, keyHex) {
+  tbClaimedKeyHex = keyHex || null;
+  lastAutoInstallRedirectKeyHex = null;
+  tbRenderDoneKey();
+}
+/** The key box of the done screen: the claimed key on firmware 3, else the 0x27 key. */
+function tbRenderDoneKey() {
+  const keyBox = document.getElementById('tbDoneKey');
+  if (!keyBox) return;
+  const key = tbClaimedKeyHex || lastAutoInstallRedirectKeyHex;
+  keyBox.hidden = !key;
+  document.getElementById('tbDoneKeyValue').textContent = (key || '').toUpperCase();
+  const tester = document.getElementById('tbDoneTesterLink');
+  if (tester && tester.textContent === 'Send an image') tester.href = displayTesterUrlForDevice();
+}
 // One key per setup run: generated when configuring starts, reused by every rebuild.
 function newSetupKey() {
+  tbClaimedKeyHex = null;
   const encSlider = document.getElementById('initRandomEncryptionSlider');
   const locked = (encSlider && encSlider.checked) || isWifiEnabledInUi();
   if (!locked) { setupKeyHex = null; return; }
@@ -3715,11 +3981,18 @@ function showDone(kind) {
     tester.className = 'bt-btn bt-btn--outline';
     tester.href = '../display/index.html';
     again.textContent = 'Update another device';
+    if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
-    text.textContent = 'It restarts in a moment.';
-    keyBox.hidden = !lastAutoInstallRedirectKeyHex;
-    document.getElementById('tbDoneKeyValue').textContent = (lastAutoInstallRedirectKeyHex || '').toUpperCase();
+    // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
+    // replaces this text's promise once it is made.
+    text.textContent = !tbDeviceSec2() || tbClaimedKeyHex
+      ? 'It restarts in a moment.'
+      : tbWantsKey()
+      ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
+      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.';
+    tbRenderDoneKey();
+    document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';
     tester.className = 'bt-btn bt-btn--primary';
     tester.href = displayTesterUrlForDevice();
@@ -3729,6 +4002,10 @@ function showDone(kind) {
 }
 function resetSetupFlow() {
   document.getElementById('tbAlmostDone').hidden = true;
+  // A backup belongs to the display it was read from: the next device starts without one (M2).
+  if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
+  const skipBackup = document.getElementById('tbUpdateSkipBackup');
+  if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
   tbPickAnyDisplay = false;
   resetInstallState();
@@ -3860,7 +4137,8 @@ function enumEntryLabel(entry) {
   return '';
 }
 
-function mergeSimpleConfigToFull() {
+function mergeSimpleConfigToFull(opts) {
+  opts = opts || {};
   if (!schema) {
     tbFlash('The configuration schema is still loading.');
     return;
@@ -4152,6 +4430,16 @@ function mergeSimpleConfigToFull() {
     });
   }
 
+  // Panel DRIVE data (0xAE-0xB1) for the selected display, by firmware generation
+  // (OpenDisplayV3.syncDrivePackets): every drive packet of the previously configured panel is
+  // removed; a 3.x target gets the selected panel's packets from the drive database
+  // (drive-presets.json, vendored from Firmware_Unified); a 2.x target gets nothing new.
+  tbSyncDrivePackets();
+
+  // The Toolbox's "Start from a known board" in the editor applies hardware only: the user's
+  // Wi-Fi, encryption key and Find My provisioning are not the preset's to replace.
+  if (opts.hardwareOnly) return;
+
   instances.packets = instances.packets.filter(function (p) {
     return !(p.pid === '38' && p._autoToolboxWifi);
   });
@@ -4182,7 +4470,9 @@ function mergeSimpleConfigToFull() {
     encSlider.checked = true;
     encSlider.disabled = true;
   }
-  if (encSlider && encSlider.checked) {
+  // Firmware 3 (SEC2) makes its key in the claim (toolbox-sec2.js); a 2.x-style 0x27 key would be
+  // refused on the unclaimed device and is not the key it ends up with, so none is written.
+  if (encSlider && encSlider.checked && boardSupportsEncryption(simpleConfigSelections.driverBoard) && !tbDeviceSec2()) {
     if (!setupKeyHex) newSetupKey();
     const keyHex = setupKeyHex;
     lastAutoInstallRedirectKeyHex = keyHex;
@@ -4282,10 +4572,14 @@ function createDisplayConfig(display, driverBoardId) {
       ? `${config.rotation}`
       : '0');
 
-  return {
+  const fields = {
     instance_number: '0x0',
     display_technology: '1',
-    panel_ic_type: display.panelIcType,
+    // 2.x id or the 3.0 drive preset id (v3PanelIcType), by the firmware the config is for.
+    panel_ic_type: (typeof OpenDisplayV3 !== 'undefined' && typeof tbTargetGeneration === 'function')
+      ? String(OpenDisplayV3.displayPanelIcType(display, tbTargetGeneration(),
+          typeof tbTargetClass === 'function' ? tbTargetClass() : null) ?? display.panelIcType)
+      : display.panelIcType,
     pixel_width: config.pixel_width,
     pixel_height: config.pixel_height,
     active_width_mm: config.active_width_mm,
@@ -4309,8 +4603,22 @@ function createDisplayConfig(display, driverBoardId) {
     reserved_pin_7: '0xFF',
     reserved_pin_8: '0xFF',
     full_update_mC: config.full_update_mC,
+    // Firmware 3.2 frame layout (0x20 offsets 33-41). A 3.x-only preset names it in its config;
+    // for the others tbSyncDrivePackets() takes it from the drive database on a 3.x target.
+    frame_split: config.frame_split || '0x0',
+    frame_scan: config.frame_scan || '0x0',
+    part_width: config.part_width || '0x0',
+    part_stride: config.part_stride || '0x0',
+    plane_invert: config.plane_invert || '0x0',
+    pixel_pack: config.pixel_pack || '0x0',
+    row_order: config.row_order || '0x0',
     reserved: '0x0'
   };
+  // A scheme 4 + HALVES preset (0x0042) goes to firmware 2.x as scheme 8, its old form.
+  if (typeof OpenDisplayV3 !== 'undefined' && typeof tbTargetGeneration === 'function') {
+    Object.assign(fields, OpenDisplayV3.v2DisplayFields(fields, tbTargetGeneration()) || {});
+  }
+  return fields;
 }
 
 
@@ -4327,7 +4635,7 @@ function initialToolboxMode() {
 }
 const TB_MODE_TEXT = {
   setup: { title: 'Set up your display', lead: 'Install and set up your display.', device: 'Which device do you have?', firmware: 'Install the firmware' },
-  update: { title: 'Update the firmware', lead: 'Install the latest firmware. Settings are kept.', device: 'Which device are you updating?', firmware: 'Install the latest firmware' },
+  update: { title: 'Update the firmware', lead: 'Install the latest firmware. Save the settings first; the update asks you to.', device: 'Which device are you updating?', firmware: 'Install the latest firmware' },
   edit: { title: 'Edit configuration', lead: 'Change every setting a display stores.' }
 };
 function setMode(mode, opts) {
@@ -4562,6 +4870,7 @@ function updateFirmwareScreen() {
     const b = document.getElementById(id);
     if (b) b.textContent = setup ? 'Install and set up' : 'Install firmware';
   });
+  if (typeof tbRenderUpdateBackupStep === 'function') tbRenderUpdateBackupStep();
   const hint = document.getElementById('toolboxStep2Hint');
   if (hint) hint.textContent = setup
     ? 'Connect it with a USB cable. After the install, pick it in the Bluetooth list to finish.'
@@ -4636,6 +4945,11 @@ function tbConfigFacts() {
     : tbSavedKey(toolboxDeviceName()) ? 'On, key saved in this browser' : 'On']);
   const wifi = find('38');
   if (wifi && String(wifi.fields.ssid || '').trim()) facts.push(['Wi-Fi', String(wifi.fields.ssid).trim()]);
+  if (OpenDisplayV3.isConfigDriven(tbDeviceGeneration())) {
+    const modes = instances.packets.filter(p => String(p.pid) === '174' && p.raw != null)
+      .map(p => OpenDisplayV3.decodeDrivePacket(p.pid, p.raw).modeName);
+    facts.push(['Panel drive data', modes.length ? modes.join(', ') : 'Missing: the panel can\u2019t be driven']);
+  }
   return facts;
 }
 function renderFacts(dl, facts) {
@@ -4689,12 +5003,13 @@ async function tbConnectBluetooth() {
     return;
   }
   tbSetBusy(row, 'Reading its settings\u2026', 0);
-  tbFirmwareVersion = await tbReadFirmwareVersion();
   const result = await readDeviceConfig(p => tbSetBusy(row, 'Reading its settings\u2026', p));
   tbClearBusy(row);
   updateStartScreen();
   tbPath = 'ble';
   if (result === 'ok') {
+    // A 3.x device with a carried-over 2.x config: offer to add its panel drive data (asks first).
+    await tbMigrateIfNeeded();
     renderDeviceHome();
     showScreen('home');
   } else if (result === 'empty') {
@@ -4746,38 +5061,45 @@ function configEncryptionEnabled() {
 }
 // Whatever key the device now has is the one to remember; no key means nothing to remember.
 function tbSyncKeyAfterWrite() {
+  // Firmware 3 keeps its keys in the SEC2 key store (toolbox-sec2.js); a 0x27 key is never
+  // written to an unclaimed one, and a claimed one keeps the key it has.
+  if (tbDeviceSec2()) { lastAutoInstallRedirectKeyHex = null; return ''; }
   const name = toolboxDeviceName();
   const key = configKeyHex();
   if (key) tbRememberKey(name, key); else tbForgetKey(name);
   return key;
 }
 // ---- Keeping the settings on an ESP32 update ----
-// ESP Web Tools can't tell an update from a new install on OpenDisplay (no Improv), so with our manifests it
-// erases the whole flash first, settings and encryption key included. A new setup may start clean; an update
-// must not. Its manifest asks before erasing instead (see tbFirmwareSource), and the Toolbox answers "don't erase".
+// ESP Web Tools can't tell an update from a new install on OpenDisplay (no Improv). A manifest with
+// new_install_prompt_erase false makes it erase the whole flash first, settings and encryption key
+// included; the release's update manifests are published that way. So a usb-update is served from a
+// copy with the flag true (OpenDisplayV3.keepSettingsManifest, see tbApplyFirmwareChoice): the dialog
+// then asks before erasing, and the Toolbox answers "don't erase".
 function tbKeepsSettings() {
   return tbMode === 'update';
 }
-// Answers the dialog's "Erase device?" step. Without this the person sees it with "Erase device" unticked.
+let tbFwKeepSettingsManifest = false;   // the loaded ESP32 manifest is the settings-keeping copy
+let tbFwManifestBlob = null;
+// Answers the dialog's "Erase device?" step for that copy only. A new install's manifest is left alone.
 function tbKeepSettingsOnInstall(dialog) {
-  if (tbKeepsSettings() && dialog._state === 'ASK_ERASE' && typeof dialog._startInstall === 'function') dialog._startInstall(false);
+  if (tbFwKeepSettingsManifest && tbKeepsSettings() && dialog._state === 'ASK_ERASE' && typeof dialog._startInstall === 'function') dialog._startInstall(false);
+}
+/** The usb-update manifest, served with new_install_prompt_erase true from a blob: URL. */
+async function tbKeepSettingsManifestUrl(url) {
+  const abs = new URL(url, location.href).href;
+  const json = await tbFetchJson(abs, { cache: 'no-cache' });
+  if (!json) throw new Error('The update manifest could not be loaded.');
+  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
+  tbFwManifestBlob = URL.createObjectURL(new Blob([JSON.stringify(OpenDisplayV3.keepSettingsManifest(json, abs))], { type: 'application/json' }));
+  return tbFwManifestBlob;
 }
 // ---- Firmware versions ----
-// Versions come from GitHub releases (the API allows CORS). The release files don't, so a version this page doesn't
-// carry itself is fetched through ../fwproxy.php. The copies bundled with the page are used whenever they are the
-// chosen version, and whenever GitHub or the proxy can't be reached.
-const TB_FW_PROXY = '../fwproxy.php';
-const TB_RELEASES_TTL_MS = 60 * 60 * 1000;
-const TB_FW_VERSIONS_SHOWN = 10;
-const TB_BUNDLED_VERSION_FILE = 'bin/firmware-version.json';
-const TB_BUNDLED_NRF54_VERSION_FILE = 'firmware/firmware-nrf54-version.json';
-const tbBundledCache = {};
-const tbReleasesCache = {};
-let tbProxyCheck = null;
+// The Toolbox installs firmware 3 only (Firmware_Unified, bundled under v3/). Firmware 2.x is not
+// offered any more: the Toolbox can't set it up (OpenDisplayV3.configWriteBlock). A board whose
+// firmware 3 can't be installed from this page gets the upgrade guide instead of an install button.
 let tbFwBoardId = null;
 let tbFwChoice = null; // the tag picked on the install screen; null means the latest
 let tbFwGeneration = 0;
-let tbFwManifestBlob = null;
 function tbFetchJson(url, opts) {
   return fetch(url, opts).then(r => r.ok ? r.json() : null).catch(() => null);
 }
@@ -4786,118 +5108,78 @@ function tbFetchJson(url, opts) {
 function tbSameOriginUrl(url) {
   return String(url || '').replace(/^https:\/\/opendisplay\.org\/firmware\/toolbox\//, '');
 }
-function tbNrf54Target(cfg) {
-  return cfg.type === 'nrf54lm20' ? 'nrf54lm20a' : 'nrf54l15';
+// ---- Firmware 3.x (Firmware_Unified), bundled under v3/ by sync-firmware-unified-release.js ----
+// Kept apart from the 2.x files and names on purpose: a 2.x path never resolves to a 3.x image.
+const TB_V3_INDEX_FILE = 'v3/index.json';
+let tbV3IndexPromise = null;
+function tbV3Index() {
+  if (!tbV3IndexPromise) tbV3IndexPromise = tbFetchJson(TB_V3_INDEX_FILE, { cache: 'no-cache' });
+  return tbV3IndexPromise;
 }
-// What this page carries for the board: { version, url, manifest (ESP32) }.
-function tbBundledFirmware(cfg) {
-  const key = cfg.type + '|' + (cfg.manifest || '');
-  if (!tbBundledCache[key]) {
-    if (cfg.type === 'esp32') {
-      tbBundledCache[key] = tbFetchJson(tbSameOriginUrl(cfg.manifest), { cache: 'no-cache' })
-        .then(m => m && { version: m.version || null, url: tbSameOriginUrl(cfg.manifest), manifest: m });
-    } else if (cfg.type === 'nrf52840') {
-      tbBundledCache[key] = tbFetchJson(TB_BUNDLED_VERSION_FILE, { cache: 'no-cache' })
-        .then(j => ({ version: (j && j.tag) || null, url: 'firmware/NRF52840.zip' }));
-    } else {
-      tbBundledCache[key] = tbFetchJson(TB_BUNDLED_NRF54_VERSION_FILE, { cache: 'no-cache' })
-        .then(j => ({ version: (j && j.tag) || null, url: 'firmware/' + tbNrf54Target(cfg) + '.hex' }));
-    }
-  }
-  return tbBundledCache[key];
-}
-// The release file the board installs, by tag. ESP32 takes the file its bundled manifest names.
-function tbReleaseAssetName(cfg, bundled, tag) {
+// The keys v3/index.json may use for a board preset, in order: its release board tag
+// (install.board, e.g. s3-n16r8, xiao_nrf52840, bg22), then for an older presets file the ESP32
+// manifest stem or the install type.
+function tbV3BoardKeys(cfg) {
+  const keys = [];
+  if (cfg.board) keys.push(String(cfg.board));
   if (cfg.type === 'esp32') {
-    const part = bundled && bundled.manifest && bundled.manifest.builds && bundled.manifest.builds[0] && bundled.manifest.builds[0].parts[0];
-    return part ? String(part.path).split('/').pop() : null;
+    const m = /([^/]+)_full\.json$/.exec(cfg.manifest || '');
+    if (m) keys.push(m[1]);
+  } else if (cfg.type) keys.push(cfg.type);
+  return keys;
+}
+async function tbV3Firmware(cfg) {
+  const idx = await tbV3Index();
+  if (!idx || !idx.boards) return null;
+  for (const key of tbV3BoardKeys(cfg)) {
+    if (idx.boards[key]) return { version: idx.version, entry: idx.boards[key] };
   }
-  if (cfg.type === 'nrf52840') return 'NRF52840.zip';
-  return tbNrf54Target(cfg) + '-' + tag + '.hex';
+  return null;
 }
-function tbRepoName(cfg) {
-  const m = /github\.com\/OpenDisplay\/([^/?#]+)/.exec(cfg.githubRepo || '');
-  return m ? m[1] : null;
-}
-// Published releases, newest first: [{ tag, prerelease, assets }], or null when GitHub can't be reached.
-function tbReleases(repo) {
-  if (!tbReleasesCache[repo]) {
-    tbReleasesCache[repo] = (async () => {
-      const storeKey = 'opendisplay.releases.' + repo;
-      try {
-        const cached = JSON.parse(localStorage.getItem(storeKey) || 'null');
-        if (cached && Date.now() - cached.at < TB_RELEASES_TTL_MS) return cached.list;
-      } catch (e) { /* no storage */ }
-      const raw = await tbFetchJson('https://api.github.com/repos/OpenDisplay/' + repo + '/releases?per_page=30', { headers: { Accept: 'application/vnd.github+json' } });
-      if (!Array.isArray(raw)) return null;
-      const list = raw.filter(r => !r.draft).map(r => ({ tag: r.tag_name, prerelease: !!r.prerelease, assets: (r.assets || []).map(a => a.name) }));
-      try { localStorage.setItem(storeKey, JSON.stringify({ at: Date.now(), list })); } catch (e) { /* no storage */ }
-      return list;
-    })();
-  }
-  return tbReleasesCache[repo];
-}
-function tbProxyAvailable() {
-  if (!tbProxyCheck) {
-    tbProxyCheck = fetch(TB_FW_PROXY + '?selftest=1', { cache: 'no-store' })
-      .then(r => r.ok ? r.text() : '')
-      .then(t => /^php-ok/.test(t) && /curl ok/.test(t))
-      .catch(() => false);
-  }
-  return tbProxyCheck;
-}
-function tbProxyUrl(repo, tag, asset) {
-  const u = new URL(TB_FW_PROXY, location.href);
-  u.searchParams.set('repo', repo);
-  u.searchParams.set('tag', tag);
-  u.searchParams.set('asset', asset);
-  return u.href;
-}
-// Every version that can be installed on this board: { bundled, versions: [{ tag, prerelease, bundled }], latest }.
+// What can be installed on this board: { cfg, versions: [{ tag, generation: 'v3', v3 }], latest }.
+// Empty when this page has no firmware 3 install for the board.
 async function tbFirmwareOptions(board) {
   const cfg = board && board.installConfig;
   if (!cfg || !TOOLBOX_USB_INSTALL_TYPES.includes(cfg.type)) return null;
-  const repo = tbRepoName(cfg);
-  const [bundled, releases] = await Promise.all([tbBundledFirmware(cfg), repo ? tbReleases(repo) : null]);
-  const withFile = (releases || []).filter(r => r.assets.includes(tbReleaseAssetName(cfg, bundled, r.tag)));
-  const proxy = withFile.length ? await tbProxyAvailable() : false;
-  const versions = [];
-  if (proxy) withFile.forEach(r => versions.push({ tag: r.tag, prerelease: r.prerelease, bundled: !!bundled && r.tag === bundled.version }));
-  if (bundled && bundled.url && bundled.version && !versions.some(v => v.bundled)) versions.push({ tag: bundled.version, prerelease: false, bundled: true });
-  versions.sort((a, b) => tbCompareVersions(b.tag, a.tag));
-  const stable = versions.find(v => !v.prerelease);
-  const latest = stable ? stable.tag : null;
-  // Recent versions only (old ones may not read today's settings), and pre-releases only when newer than the latest.
-  const shown = versions.filter(v => v.prerelease ? !latest || tbCompareVersions(v.tag, latest) > 0 : true);
-  const cut = shown.filter(v => !v.prerelease).slice(0, TB_FW_VERSIONS_SHOWN).pop();
-  return { cfg, repo, bundled, latest, versions: shown.filter(v => !cut || tbCompareVersions(v.tag, cut.tag) >= 0) };
+  const v3 = await tbV3Firmware(cfg);
+  const versions = v3 && tbV3Installable(cfg, v3.entry)
+    ? [{ tag: v3.version, prerelease: false, bundled: true, generation: 'v3', v3: v3.entry }] : [];
+  return { cfg, versions, latest: versions.length ? versions[0].tag : null };
 }
-// ESP Web Tools reads a manifest: the bundled one, with this version's file (null: the bundled file). An update's
-// manifest asks before erasing, so the settings can be kept.
-function tbEspManifestUrl(options, version, fileUrl) {
-  const base = new URL(tbSameOriginUrl(options.cfg.manifest), location.href);
-  const manifest = JSON.parse(JSON.stringify(options.bundled.manifest));
-  manifest.version = version;
-  manifest.new_install_prompt_erase = tbKeepsSettings();
-  manifest.builds.forEach(build => build.parts.forEach(part => { part.path = fileUrl || new URL(part.path, base).href; }));
-  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
-  tbFwManifestBlob = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
-  return tbFwManifestBlob;
+// Can this page install the 3.x image for this board over USB? Driven by the release manifest's
+// flows (v3/index.json, from Firmware_Unified docs/RELEASE_ARTEFACTS.md). A flow that is not
+// there is not offered, and nothing falls back to another flow.
+//   ESP32:    usb-install through its esp-web-tools manifest (erases the config).
+//   nRF54:    usb-install with one merged .hex (web DAP, as for 2.x).
+//   nRF52840: NOT offered here. Its usb-install is two serial-DFU packages applied in order
+//             (SoftDevice erase, then MCUboot + app); NrfWebTools runs one package, and the
+//             two-step web flow is unbuilt and untested. upgrade-3.html#nrf52840 has the steps.
+//   BG22:     not a USB board here; 3.x arrives by BLE OTA plus a config migration (HA).
+function tbV3Installable(cfg, e) {
+  const inst = e && e.flows && e.flows['usb-install'];
+  if (!inst || !inst.hosted) return false;
+  if (cfg.type === 'esp32') return !!inst.webManifest;
+  if (cfg.type === 'nrf54l15' || cfg.type === 'nrf54lm20') return inst.files.length === 1 && inst.types[0] === 'merged-hex';
+  return false;
 }
-// Where the chosen version comes from: { version, url, bundled }.
-function tbFirmwareSource(options, tag) {
-  const want = tag || options.latest;
-  const v = options.versions.find(x => x.tag === want);
-  if (!v || v.bundled) {
-    const b = options.bundled;
-    if (!b) return null;
-    const url = options.cfg.type === 'esp32' && tbKeepsSettings() ? tbEspManifestUrl(options, b.version, null) : b.url;
-    return { version: b.version, url, bundled: true };
+function tbV3Source(options, v) {
+  const cfg = options.cfg, flows = v.v3.flows;
+  if (cfg.type === 'esp32') {
+    // usb-update keeps NVS (config + key) and is only for a device that already runs 3.x: the one
+    // connected over Bluetooth now, never one remembered from earlier (M5). Every other case (new
+    // setup, or 2.x -> 3.x, where the settings cannot survive) uses usb-install.
+    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
+    const flow = flows[key];
+    return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
+      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null };
   }
-  const cfg = options.cfg;
-  const url = tbProxyUrl(options.repo, v.tag, tbReleaseAssetName(cfg, options.bundled, v.tag));
-  if (cfg.type !== 'esp32') return { version: v.tag, url, bundled: false };
-  return { version: v.tag, url: tbEspManifestUrl(options, v.tag, url), bundled: false };
+  const inst = flows['usb-install'];
+  return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
+}
+// Where the chosen version comes from: { version, url, generation: 'v3' }, or null (no firmware 3 here).
+function tbFirmwareSource(options, tag) {
+  const v = options.versions.find(x => x.tag === tag) || options.versions[0];
+  return v ? tbV3Source(options, v) : null;
 }
 // "Latest" is the newest version this page can actually install for the board.
 function tbLatestFirmwareVersion(board) {
@@ -4914,24 +5196,58 @@ async function tbApplyFirmwareChoice(board) {
     tbFwChoice = null;
     document.getElementById('tbFwVersionSelect').hidden = true;
   }
+  tbShowNoFirmware3(board, false);
   if (!cfg || !TOOLBOX_USB_INSTALL_TYPES.includes(cfg.type) || !toolboxCanShowUsbInstall(cfg.type)) { box.hidden = true; return; }
   const options = await tbFirmwareOptions(board);
   if (gen !== tbFwGeneration) return;
   const src = options && tbFirmwareSource(options, tbFwChoice);
-  if (!src) { box.hidden = true; return; }
-  if (cfg.type === 'esp32') document.getElementById('firmwareInstallButton').setAttribute('manifest', src.url);
+  const container = document.getElementById('installButtonContainer');
+  if (!src) {
+    box.hidden = true;
+    if (container) container.style.display = 'none';
+    tbShowNoFirmware3(board, true);
+    return;
+  }
+  if (container) container.style.display = 'block';
+  // The 2.x / 3.x gate for configs built before a device is connected (setup) and for the
+  // update flow's "save the settings first" step.
+  tbInstallGeneration = src.generation || 'v2';
+  tbInstallGenerationChosen = tbFwChoice != null;
+  tbAnnotateDisplayOptions();
+  tbRenderUpdateBackupStep();
+  if (cfg.type === 'esp32') {
+    let url = src.url;
+    tbFwKeepSettingsManifest = false;
+    if (src.keepsFor) {
+      try { url = await tbKeepSettingsManifestUrl(src.url); } catch (e) {
+        // Without the copy the update would erase: offer nothing rather than an erasing "update".
+        addLog('Update manifest: ' + e.message, 'error');
+        if (container) container.style.display = 'none';
+        tbFlash(e.message);
+        return;
+      }
+      if (gen !== tbFwGeneration) return;
+      tbFwKeepSettingsManifest = true;
+    }
+    document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
+  }
   else if (cfg.type === 'nrf52840' && nrfInstaller) nrfInstaller.zipPath = src.url;
   else if (nrf54Installer) nrf54Installer.setHex(src.url);
   const latest = src.version === options.latest;
   // "Install the latest firmware" would be wrong for an older pick.
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;
-  document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version + (latest ? ', the latest.' : '.') : '';
+  const down = OpenDisplayV3.downgradeWarning(OpenDisplayV3.firmwareGeneration(tbFirmwareVersion), src.generation || 'v2');
+  document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
+    + ' (firmware 3). See the upgrade guide before installing.'
+    + (down ? ' ' + down : '')
+    + (src.keepsFor ? ' It should keep the settings of ' + src.keepsFor + ' (not yet tried on a device): plug in that display, not another one.' : '') : '';
+  if (down) addLog(down, 'warning');
   const select = document.getElementById('tbFwVersionSelect');
   select.innerHTML = '';
   options.versions.forEach(v => {
     const opt = document.createElement('option');
     opt.value = v.tag;
-    opt.textContent = v.tag + (v.tag === options.latest ? ' (latest)' : v.prerelease ? ' (pre-release)' : '');
+    opt.textContent = v.tag + ' (firmware 3)';
     select.appendChild(opt);
   });
   select.value = src.version || '';
@@ -4954,29 +5270,39 @@ function tbInitFirmwareVersionPicker() {
     tbApplyFirmwareChoice(simpleConfigSelections.driverBoard);
   });
 }
+// "v3.0.0" and "3.0.0" compare equal (the leading v is ignored); see OpenDisplayV3.compareVersions.
 function tbCompareVersions(a, b) {
-  const pa = String(a).split('.').map(n => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0);
-    if (d) return d;
-  }
-  return 0;
+  return OpenDisplayV3.compareVersions(a, b);
 }
 // latest: null while unknown (or not checkable), otherwise the version this page would install.
 function renderFirmwareCard(board, latest) {
   const text = document.getElementById('tbHomeFwText');
   const btn = document.getElementById('tbHomeUpdateBtn');
   const current = tbFirmwareVersion;
-  const newer = !!(latest && current && tbCompareVersions(latest, current) > 0);
-  if (newer) {
-    text.textContent = 'Version ' + current + '. Version ' + latest + ' is available; updating keeps the settings.';
+  // A 2.x display: firmware 3 is the update, unless its board has no firmware 3 (nRF52811 stays on
+  // Firmware_NRF). ESP32 and nRF52840 lose their settings on the way (tbUpdateLosesConfig).
+  const target = typeof tbConfigTarget === 'function' ? tbConfigTarget() : 'unknown';
+  const on2x = OpenDisplayV3.firmwareGeneration(current) === 'v2' && target !== 'nrf52811';
+  const newer = !!(latest && current && tbCompareVersions(latest, current) > 0) || (on2x && !!board);
+  // nRF54 installs from this page are the mass-erasing merged .hex, so every update loses the settings.
+  const alwaysErases = target === 'nrf54';
+  const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
+  const keepNote = alwaysErases
+    ? 'Updating from this page erases the settings and the key; the update asks you to save them first, so you can restore them after.'
+    : 'Updating should keep the settings (not yet tried on a device); the update asks you to save them first.';
+  if (on2x && latest) {
+    text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
+      + (erases ? 'Installing it erases the settings; the update asks you to save them first, so you can restore them after.' : keepNote);
+  } else if (on2x) {
+    text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
+  } else if (newer) {
+    text.textContent = 'Version ' + current + '. Version ' + latest + ' is available. ' + keepNote;
   } else if (latest && current) {
     text.textContent = 'Version ' + current + ', the latest.';
   } else {
-    text.textContent = (current ? 'Version ' + current + '. ' : '') + 'Updating keeps the settings.';
+    text.textContent = (current ? 'Version ' + current + '. ' : '') + keepNote;
   }
-  btn.textContent = newer ? 'Update to ' + latest : 'Update the firmware';
+  btn.textContent = newer && latest ? 'Update to ' + latest : 'Update the firmware';
   btn.classList.toggle('bt-btn--primary', newer);
   btn.classList.toggle('bt-btn--outline', !newer);
   document.getElementById('toolboxHome').classList.toggle('has-update', newer);
@@ -5024,8 +5350,12 @@ function populateEditorPresetSelect() {
     sel.value = '';
     if (!t) return;
     applySimpleSelection(t);
-    instances.packets = [];
-    mergeSimpleConfigToFull();
+    // Replace only what a board/display/power preset owns; keep everything else the user has
+    // (Wi-Fi, security, Find My, action table, unknown packets). Drive packets are replaced by
+    // mergeSimpleConfigToFull itself.
+    const presetOwned = new Set(['1', '2', '4', '32', '33', '35', '36', '37', '40', '41', '42', '43', '44']);
+    instances.packets = instances.packets.filter(p => !presetOwned.has(String(p.pid)));
+    mergeSimpleConfigToFull({ hardwareOnly: true });
     renderEditor();
     updateEditorDeviceBar();
   };
@@ -5098,6 +5428,14 @@ function initToolboxUi() {
       const newKey = tbSyncKeyAfterWrite();
       editorMarkClean();
       renderEditor();
+      // A new display written here without a key would stay in setup mode and refuse images for up
+      // to 10 minutes; end it as simple setup does (EXIT restarts the display with the new settings).
+      if (!newKey && await tbLeaveSetupModeWithoutKey()) {
+        document.getElementById('editorRestart').hidden = true;
+        tbFlash('Written. The display left setup mode and restarts with the new settings.', 'info');
+        updateEditorChanges();
+        return;
+      }
       document.getElementById('editorRestart').hidden = false;
       document.getElementById('editorRestartText').textContent = newKey && newKey !== oldKey
         ? 'Written. After the restart it uses the new encryption key; this browser remembers it.'
@@ -5119,6 +5457,16 @@ initToolboxUi();
 loadYamlFromFile();
 tbWatchBluetooth();
 </script>
+<script src="/js/toolbox-v3.js"></script>
+<script src="/js/od-sec2.js"></script>
+<script src="/js/od-sec2-policy.js"></script>
+<script src="/js/od-keystore.js"></script>
+<script src="/js/od-sec2-session.js"></script>
+<script src="/js/ble-sec2.js"></script>
+<script src="/js/od-texts.js"></script>
+<script src="/js/od-wizard.js"></script>
+<script src="/js/od-setup-url.js"></script>
+<script src="/js/toolbox-sec2.js"></script>
 
     </div>
   </main>

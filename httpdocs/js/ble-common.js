@@ -13,6 +13,13 @@ const OPENDISPLAY_BLE_SERVICE_UUID = '00002446-0000-1000-8000-00805f9b34fb';
 // firmwares broadcast this in MSD; iOS WebKit often cannot see the name or service UUID
 // in the advertising packet (especially ESP32), but MSD is usually present.
 const OPENDISPLAY_MSD_COMPANY_ID = 0x2446;
+// BLE frame budget for an encrypted session. Module scope because more than one
+// upload path needs it: they were locals of sendCanvasToDisplay, so a second
+// sender referencing them was a ReferenceError, and copying the numbers would
+// have let the two drift apart silently.
+const ENCRYPTION_OVERHEAD = 31;
+const MAX_ENCRYPTED_PACKET_SIZE = 185;
+const DIRECT_WRITE_CHUNK_UNENCRYPTED = 230;
 
 // Timeout (ms) to wait for each config-write ack (0x41/0x42) from the device.
 // The firmware acks every chunk, so this bounds a dead connection per expected reply.
@@ -29,6 +36,32 @@ const DIRECT_WRITE_ACK_TIMEOUT_MS = 15000;
 // (0x72) after the display refresh finishes, which takes ~20 s on color e-paper.
 // Give that one step a longer bound so a successful upload isn't reported as a timeout.
 const DIRECT_WRITE_END_ACK_TIMEOUT_MS = 60000;
+// A multi-pass frame boundary blocks the device for a full panel refresh before
+// it can ack. Measured worst case on a 2.9in BWRY colour16 pass 0: 20637 ms.
+const DIRECT_WRITE_PASS_ACK_TIMEOUT_MS = 90000;
+// Per-refresh budget used when SEVERAL refreshes are owed at once (the end ack of
+// a multi-pass upload). Kept separate from the single-boundary bound above so the
+// multi-pass case does not multiply that one's generous margin by the pass count:
+// 3 x 90 s would let a genuinely stalled upload hang for four and a half minutes.
+//
+// SIZED FOR THE SLOWEST PANEL, NOT THE ONE IN FRONT OF YOU. The 2.9in refreshes
+// in 20637 ms, but the 4.2in GDEM042F52 has an unusable BUSY line and so runs on
+// a 35000 ms FIXED delay (panels.yaml busy.fixed_delay_ms). A budget tuned to the
+// 2.9in would abort the 4.2in whenever its refreshes bunch up before the end ack,
+// which happens when the compressed payload fits entirely in the START command
+// and there are no chunk acks to absorb them. 45 s is ~1.3x the 4.2in figure.
+const PANEL_REFRESH_BUDGET_MS = 45000;
+
+// CMD_DRIVE_WRITE_START 0x0085 carrying data: the device feeds the inline data before it acks,
+// and a compressed tail can cross every pass boundary (EN04 / Nordic: 189 B inflated to 32 kB,
+// two pass refreshes, ack after 23 s, past the 15 s start bound). Allow the single-boundary
+// bound or one refresh budget per boundary, whichever is larger; never unbounded. py-opendisplay
+// uses the same rule (10 s + max(90 s, (passes - 1) x 45 s)).
+function driveStartAckTimeoutMs(passes) {
+  const boundaries = Math.max(1, (passes || 1) - 1);
+  return DIRECT_WRITE_ACK_TIMEOUT_MS
+    + Math.max(DIRECT_WRITE_PASS_ACK_TIMEOUT_MS, boundaries * PANEL_REFRESH_BUDGET_MS);
+}
 
 // PIPE_WRITE (sliding-window) upload tuning. The web tester attempts a windowed
 // 0x0080/0x0081/0x0082 transfer when the device config advertises it
@@ -46,6 +79,14 @@ const PIPE_MAX_PTO = 3;               // silent tail/PTO probes before abort
 const PIPE_RETX_ACK_SPACING = 2;      // ACKs a retransmit gets to land before repeating it
 const PIPE_MAX_RETX_FRACTION = 0.5;   // per-transfer retx budget as a fraction of chunk count
 const TRANSMISSION_MODE_PIPE_WRITE = 0x10; // transmission_modes bit 4
+/**
+ * The one compression rule (shared with py-opendisplay, maintainer decision 2026-11-11):
+ * compressed image data is supported if EITHER transmission_modes bit 0x01 (streaming
+ * decompression) or 0x02 (zip) is set.
+ */
+function transmissionModesSupportCompression(modes) {
+  return modes !== null && modes !== undefined && (Number(modes) & 0x03) !== 0;
+}
 // PIPE_WRITE_START NACK err codes (OD_ERR_PIPE_START_*). Partial-specific codes
 // mirror py-opendisplay PIPE_START_NACK_*; 0x02 doubles as "unknown flag" for
 // older pipe-capable firmware that does not understand PIPE_FLAG_PARTIAL.
@@ -126,7 +167,22 @@ class OpenDisplayBLE {
     // Chrome's cached characteristic object, so a fresh anonymous listener each
     // time would stack and process every notification twice. Removing this exact
     // reference before adding it keeps the count at one per characteristic.
-    this._onNotification = (event) => this.handleNotification(event);
+    //
+    // Notifications are processed strictly one after another, in arrival order. The handler
+    // awaits (SEC2 record open, v1 decrypt), and Web Bluetooth fires the next event without
+    // waiting for it: two sealed replies opened concurrently could reach the handler chain out
+    // of order, and both could pass the record counter check before either committed it. The
+    // value is copied at once, before the next notification can replace it.
+    this._rxChain = Promise.resolve();
+    this._onNotification = (event) => {
+      const v = event && event.target && event.target.value;
+      if (!v || v.byteLength === 0) return;
+      const copy = new DataView(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+      const ev = { target: { value: copy } };
+      this._rxChain = this._rxChain
+        .then(() => this.handleNotification(ev))
+        .catch(e => this.log(`Notification handler failed: ${e && e.message}`, 'error'));
+    };
     this.configYAML = null;
     this.packetSchema = null;  // Parsed packet schema from YAML
     this.packetSizes = {};     // Cached packet sizes
@@ -191,6 +247,10 @@ class OpenDisplayBLE {
       active: false,
       onComplete: null
     };
+
+    // READ_IDENT (0x0046, firmware 3.x, pre-auth): see readIdent().
+    this.identState = { active: false, resolve: null, timer: null };
+    this._identPending = null;
     
     this.msdReadState = {
       active: false,
@@ -502,7 +562,25 @@ class OpenDisplayBLE {
     return this.usesBluefyBleEngine();
   }
 
+  /**
+   * With `claimModeScan` set (Chrome/Edge), the first attempt lists only displays whose
+   * advertisement says "waiting to be claimed" (MSD status bit 2 CLAIM_MODE set, bit 3
+   * SESSION_REQUIRED clear; SECURITY_V2 rev 5 § 5.3). Browsers that reject a masked
+   * manufacturerData filter fall through to the normal attempts. The bits are advisory: the
+   * page confirms with READ_IDENT / SEC_STATUS after connecting.
+   */
   buildRequestDeviceOptionAttempts(prefix) {
+    const base = this._baseRequestDeviceOptionAttempts(prefix);
+    if (!this.claimModeScan || this.usesBluefyBleEngine()) return base;
+    const prefixes = String(prefix || '').split(',').map(p => p.trim()).filter(p => p);
+    const dataPrefix = new Uint8Array(14); dataPrefix[13] = 0x04;
+    const mask = new Uint8Array(14); mask[13] = 0x0C;
+    const cm = { manufacturerData: [{ companyIdentifier: OPENDISPLAY_MSD_COMPANY_ID, dataPrefix, mask }] };
+    const filters = !prefixes.length || (prefixes.length === 1 && prefixes[0] === 'OD') ? [cm] : prefixes.map(p => ({ ...cm, namePrefix: p }));
+    return [{ optionalServices: [this.serviceUUID], filters }, ...base];
+  }
+
+  _baseRequestDeviceOptionAttempts(prefix) {
     const prefixes = prefix.split(',').map(p => p.trim()).filter(p => p);
     const effectivePrefixes = prefixes.length ? prefixes : ['OD'];
     const nameFilters = effectivePrefixes.map(p => ({ namePrefix: p }));
@@ -825,7 +903,47 @@ class OpenDisplayBLE {
 
       this.log(`GATT Server state: connected=${this.gattServer.connected}`, 'info');
 
-      this.service = await this.gattServer.getPrimaryService(this.serviceUUID);
+      // A STALE GATT CACHE LOOKS EXACTLY LIKE A MISSING SERVICE. Chrome caches a
+      // device's service list, and a device that has been through an OTA has
+      // exposed a DIFFERENT database in the meantime (AppLoader publishes the OTA
+      // service, not the application one). The GATT connect then succeeds and
+      // getPrimaryService rejects with NotFoundError for a service the device is
+      // in fact advertising -- verified with a fresh enumeration.
+      //
+      // Disconnecting drops Chrome's cached attribute table for the device, so a
+      // reconnect re-discovers. Bounded, because a genuinely absent service must
+      // still fail rather than loop.
+      this.service = null;
+      for (let attempt = 1; attempt <= 3 && !this.service; attempt++) {
+        try {
+          this.service = await this.gattServer.getPrimaryService(this.serviceUUID);
+        } catch (svcError) {
+          if (svcError.name !== 'NotFoundError' || attempt === 3) {
+            if (svcError.name === 'NotFoundError') {
+              this.log(
+                `Service ${bluetoothUuidShortLabel(this.serviceUUID)} not found after `
+                + `${attempt} attempts. If this device was recently updated, the browser `
+                + `is probably holding a stale GATT cache: forget it in `
+                + `chrome://bluetooth-internals (or your OS Bluetooth settings) and `
+                + `reconnect.`, 'error');
+            }
+            throw svcError;
+          }
+          this.log(
+            `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
+            + `reconnecting to force re-discovery...`, 'warning');
+          // Our own disconnect: handleDisconnect must not reset state or schedule a reconnect
+          // that would race this one.
+          this._gattRetrying = true;
+          try {
+            try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
+            await new Promise(r => setTimeout(r, 600));
+            this.gattServer = await this.device.gatt.connect();
+          } finally {
+            this._gattRetrying = false;
+          }
+        }
+      }
       this.log(`Service ${bluetoothUuidShortLabel(this.serviceUUID)} found`, 'success');
 
       this.log('Accessing characteristic (encryption will be established if needed)...', 'info');
@@ -878,7 +996,7 @@ class OpenDisplayBLE {
       // a master key from before the disconnect, re-handshake before onConnect so
       // callers don't send with a stale session (or skip auth because authenticated
       // was still true).
-      if (this.encryptionSession.masterKey && !this.encryptionSession.authenticated) {
+      if (!this.sec2Link && this.encryptionSession.masterKey && !this.encryptionSession.authenticated) {
         try {
           this.log('Re-establishing encryption session...', 'info');
           await this.authenticate();
@@ -887,6 +1005,15 @@ class OpenDisplayBLE {
             `Re-authentication after reconnect failed: ${authError.message}`,
             'warning'
           );
+        }
+      }
+
+      // Pages without their own SEC2 flow (sec2-page.js: designer, BLE Tester, battery) open a
+      // session here, before onConnect, so a claimed 3.x device is never sent the v1 login.
+      if (typeof OpenDisplayBLE.secureOnConnect === 'function') {
+        try { this.sec2Result = await OpenDisplayBLE.secureOnConnect(this); } catch (e) {
+          this.sec2Result = 'failed';
+          this.log('Security: ' + (e && e.message ? e.message : e), 'error');
         }
       }
 
@@ -937,7 +1064,12 @@ class OpenDisplayBLE {
    * Handle disconnection event
    */
   handleDisconnect() {
+    if (this._gattRetrying) return;   // the stale-GATT retry in _doConnectToGATT disconnected on purpose
     this.log('Device disconnected', 'warning');
+    // SEC2: a disconnect right after refusals is the device closing the link on us.
+    if (this.sec2Link && this.sec2Link.session.feSeen > 0 && !this.sec2Link.session.hasSession) {
+      this._onSec2Error(this.sec2Link.session.notAuthorisedError(null), { fatal: true });
+    }
     this.resetState();
     this.setStatus('Disconnected', false);
 
@@ -1025,7 +1157,30 @@ class OpenDisplayBLE {
     this.pipeProbe = { probed: false, supported: false };
     this.pipePartialSupported = null;
     this.invalidateEncryptionSession(true);
+    // SEC2 (ble-sec2.js): the session dies with the link; keys and the pin stay.
+    if (this.sec2Link) this.sec2Link.onDisconnect();
   }
+
+  /**
+   * Attach a SEC2 link (ble-sec2.js) for this device. From now on commands are sealed by it
+   * inside a session and the v1 encryption layer is never used for this connection.
+   */
+  attachSec2(link) {
+    this.sec2Link = link || null;
+    if (link) this.invalidateEncryptionSession(false);
+  }
+  /** A refusal that must end what is in flight at once (oversize, session gone, ...). */
+  _onSec2Error(err, { fatal } = {}) {
+    this.log('SEC2: ' + err.message, fatal ? 'error' : 'warning');
+    if (fatal) this.abortInFlightOperations(err);
+    if (this.onSec2Error) this.onSec2Error(err, { fatal });
+  }
+  /** Data bytes per direct-write frame for the current link (SEC2, v1 or open). */
+  _directWriteChunkSize() {
+    if (this.sec2Link) return this.sec2Link.directChunk(DIRECT_WRITE_CHUNK_UNENCRYPTED);
+    return this.encryptionSession.authenticated ? MAX_ENCRYPTED_PACKET_SIZE - ENCRYPTION_OVERHEAD : DIRECT_WRITE_CHUNK_UNENCRYPTED;
+  }
+  _linkSealed() { return this.sec2Link ? this.sec2Link.sealed : this.encryptionSession.authenticated; }
 
   /**
    * Abort every in-flight built-in operation, settling its pending callback with
@@ -1093,10 +1248,13 @@ class OpenDisplayBLE {
     
     // Check if command should be encrypted
     let commandToSend = cmd;
-    if (this.encryptionSession.authenticated && cmd.length >= 2) {
+    if (this.sec2Link) {
+      // SEC2: sealed inside a session, size-checked before anything is written.
+      commandToSend = await this.sec2Link.outgoing(cmd);
+    } else if (this.encryptionSession.authenticated && cmd.length >= 2) {
       const commandId = (cmd[0] << 8) | cmd[1];
       // Don't encrypt authentication and firmware version commands
-      if (commandId !== 0x0050 && commandId !== 0x0043) {
+      if (commandId !== 0x0050 && commandId !== 0x0043 && commandId !== 0x0046) {
         try {
           this.log(`Encrypting command 0x${commandId.toString(16).padStart(4, '0')} (${cmd.length} bytes)`, 'info');
           commandToSend = await this.encryptCommand(cmd);
@@ -1114,6 +1272,13 @@ class OpenDisplayBLE {
         await this.writeCommandValue(commandToSend);
         return;
       } catch (error) {
+        // SEC2: after the device refused commands that need a key it closes the link, and the
+        // write error can come before the disconnect event. Report that, not a GATT error.
+        if (this.sec2Link && this.sec2Link.session.refusedAway()) {
+          const e = this.sec2Link.session.notAuthorisedError(error);
+          this._onSec2Error(e, { fatal: true });
+          throw e;
+        }
         const msg = (error && error.message) ? error.message : '';
         const busy = error.name === 'NetworkError'
           && (msg.includes('GATT operation') || /gatt/i.test(msg));
@@ -1170,6 +1335,19 @@ class OpenDisplayBLE {
     await this.characteristic.writeValue(data);
   }
   
+  /**
+   * Readable reason for a 3.x upload-start NACK, or null. Firmware_Unified
+   * shared/protocol/opendisplay_protocol.h:1338-1353: for 0x0070, 0x0076 and 0x0080,
+   * 0x08 = NEEDS_MIGRATION and 0x09 = PANEL_BUSY; for 0x0085, 0x08 = DRIVE_PANEL_BUSY.
+   */
+  static uploadNackReason(opcode, err) {
+    if (opcode === 0x70 || opcode === 0x76 || opcode === 0x80) {
+      if (err === 0x08) return 'The display has no drive data for its panel. Open it in the Toolbox to add it, then send the image again.';
+      if (err === 0x09) return 'The panel stayed busy. Wait a moment and send the image again.';
+    }
+    if (opcode === 0x85 && err === 0x08) return 'The panel stayed busy. Wait a moment and send the image again.';
+    return null;
+  }
   /**
    * True when the device replied [0x00][cmd_lo][0xFE] (authentication required).
    */
@@ -1261,6 +1439,17 @@ class OpenDisplayBLE {
    * to try once before prompting.
    */
   async ensureAuthenticated(getUrlKey = null) {
+    // H4: a SEC2 device is never sent the v1 login; re-open its session instead (sec2-page.js).
+    if (this.sec2Link && this.sec2Link.mode === 'sec2') {
+      if (this.sec2Link.sealed) return;
+      const r = typeof OpenDisplayBLE.secureOnConnect === 'function' ? await OpenDisplayBLE.secureOnConnect(this) : 'failed';
+      if (r !== 'sec2' && r !== 'open') throw new Error('Encryption key required');
+      return;
+    }
+    // M11: a display seen on SEC2 that did not answer SEC_STATUS now is never sent the v1 login.
+    if (this.sec2Link && this.sec2Link.mode === 'refused') {
+      throw new Error('This display uses secure sessions; this browser will not talk to it without one.');
+    }
     if (this.encryptionSession.authenticated) return;
 
     let triedUrlKey = false;
@@ -1380,10 +1569,13 @@ class OpenDisplayBLE {
       // Step 1: Request authentication
       this.log('Requesting authentication...', 'info');
       const authRequest = new Uint8Array([0x00, 0x50, 0x00]);
+      // Arm the waiter BEFORE writing: the notification can fire before the write resolves.
+      let challengeWait = this.waitForAuthResponse(5000);
+      challengeWait.catch(() => {});  // handled where awaited; no unhandled rejection if the write throws
       await this.sendCommand(authRequest);
       
       // Wait for challenge response
-      let challengeResponse = await this.waitForAuthResponse(5000);
+      let challengeResponse = await challengeWait;
       if (!challengeResponse || challengeResponse.length < 3) {
         throw new Error('Invalid challenge response');
       }
@@ -1396,10 +1588,12 @@ class OpenDisplayBLE {
         // The server will clear the old session when we send a new auth request
         // Send another auth request to get a fresh challenge
         const authRequest2 = new Uint8Array([0x00, 0x50, 0x00]);
+        challengeWait = this.waitForAuthResponse(5000);
+        challengeWait.catch(() => {});  // handled where awaited; no unhandled rejection if the write throws
         await this.sendCommand(authRequest2);
         
         // Wait for new challenge response
-        challengeResponse = await this.waitForAuthResponse(5000);
+        challengeResponse = await challengeWait;
         if (!challengeResponse || challengeResponse.length < 3) {
           throw new Error('Invalid challenge response');
         }
@@ -1464,10 +1658,12 @@ class OpenDisplayBLE {
       clientResponse.set(clientNonce, 2);
       clientResponse.set(challengeResponseMac, 18);
       
+      const serverWait = this.waitForAuthResponse(5000);
+      serverWait.catch(() => {});  // handled where awaited; no unhandled rejection if the write throws
       await this.sendCommand(clientResponse);
       
       // Wait for server response
-      const serverResponse = await this.waitForAuthResponse(5000);
+      const serverResponse = await serverWait;
       if (!serverResponse || serverResponse.length < 3) {
         throw new Error('Invalid server response');
       }
@@ -2205,7 +2401,13 @@ class OpenDisplayBLE {
     const value = event.target.value;
     if (!value || value.byteLength === 0) return;
     
-    let bytes = new Uint8Array(value.buffer);
+    let bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+
+    if (this.sec2Link) {
+      const plain = await this.sec2Link.incoming(bytes);
+      if (!plain) return;
+      bytes = Uint8Array.from(plain);
+    }
     
     // Check if response is encrypted
     // Minimum encrypted response size: 2 (header) + 16 (nonce) + 1 (length byte) + 0 (min payload) + 12 (tag) = 31 bytes
@@ -2216,10 +2418,10 @@ class OpenDisplayBLE {
     const MIN_ENCRYPTED_RESPONSE_SIZE = 31;
     const isPotentiallyEncrypted = bytes.length >= MIN_ENCRYPTED_RESPONSE_SIZE;
     
-    if (this.encryptionSession.authenticated && bytes.length >= 2 && isPotentiallyEncrypted) {
+    if (!this.sec2Link && this.encryptionSession.authenticated && bytes.length >= 2 && isPotentiallyEncrypted) {
       const commandId = (bytes[0] << 8) | bytes[1];
       // Don't decrypt authentication and firmware version responses
-      if (commandId !== 0x0050 && commandId !== 0x0043) {
+      if (commandId !== 0x0050 && commandId !== 0x0043 && commandId !== 0x0046) {
         try {
           bytes = await this.decryptResponse(bytes);
         } catch (error) {
@@ -2254,6 +2456,16 @@ class OpenDisplayBLE {
     
     // Built-in firmware version handler
     if (this.firmwareVersionState.active && this.handleFirmwareVersionNotification(bytes)) {
+      return;
+    }
+
+    // READ_IDENT (0x00 0x46 ...) reply
+    if (this.identState.active && bytes.length >= 2 && bytes[0] === 0x00 && bytes[1] === 0x46) {
+      const st = this.identState;
+      clearTimeout(st.timer);
+      st.active = false;
+      if (st.resolve) st.resolve(Uint8Array.from(bytes));
+      st.resolve = null;
       return;
     }
     
@@ -2459,8 +2671,10 @@ class OpenDisplayBLE {
     this._clearConfigWriteTimer();
     this._resetConfigWriteAckWaiter();
 
-    // Authentication required (0x00 0x41 0xFE / 0x00 0x42 0xFE) — 3-byte reply.
-    if (bytes.length >= 3 && bytes[2] === 0xFE) {
+    // Authentication required (0x00 0x41 0xFE / 0x00 0x42 0xFE) — 3-byte reply. [FF][41|42][FE]
+    // is the oversize refusal instead (Firmware_Unified shared/core/od_dispatch.c:149-176) and
+    // goes to the failure branch below.
+    if (responseType === 0x00 && bytes.length >= 3 && bytes[2] === 0xFE) {
       this.log('Config write requires authentication (0xFE)', 'error');
       if (reject) reject(new Error('Authentication required (0xFE)'));
       return true;
@@ -2468,8 +2682,14 @@ class OpenDisplayBLE {
 
     // Failure (0xFF 0x41 / 0xFF 0x42)
     if (responseType === 0xFF) {
-      this.log('Config write failed on device', 'error');
-      if (reject) reject(new Error('Config write failed'));
+      // 3.0 NACK bytes: 0x01 busy drawing (retry), 0x10 secrets need a claim, 0x11 other key.
+      const code = bytes.length >= 3 ? bytes[2] : null;
+      const why = { 0x01: ' (display busy drawing; retry)', 0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
+        0xFE: ' (frame too long for the display)' }[code] || '';
+      this.log('Config write failed on device' + why, 'error');
+      const err = new Error('Config write failed' + why);
+      err.nackFrame = Uint8Array.from(bytes);
+      if (reject) reject(err);
       return true;
     }
 
@@ -3078,6 +3298,10 @@ class OpenDisplayBLE {
       return null;
     }
     
+    // Burned lab-draft ids 0x2E-0x31 (fixed sizes, never reused; config.yaml burned_packet_ids):
+    // stepped over so the drive packets after them are still found.
+    const BURNED = { 0x2e: 157, 0x2f: 541, 0x30: 116, 0x31: 36 };
+    if (BURNED[packetId] != null && this.packetSizes[packetId] === undefined) return BURNED[packetId];
     const size = this.packetSizes[packetId];
     if (size === undefined) {
       this.log(`Packet size lookup for 0x${packetId.toString(16)} (${packetId}): Unknown packet type. Available: ${Object.keys(this.packetSizes).map(k => '0x' + parseInt(k).toString(16) + '(' + k + ')').join(', ') || 'none'}`, 'warning');
@@ -3142,6 +3366,14 @@ class OpenDisplayBLE {
     } else {
       result.fullUpdateMc = null;
     }
+    // Frame layout (structs 2.5, firmware 3.2): offsets 33-41, reserved 42-45. Read at fixed
+    // offsets so an older config.yaml cannot hide them. 0 everywhere = the linear frame.
+    result.frameLayout = packetData.length >= 46 ? {
+      frame_split: packetData[33], frame_scan: packetData[34],
+      part_width: readUint16(35), part_stride: readUint16(37),
+      plane_invert: packetData[39], pixel_pack: packetData[40], row_order: packetData[41],
+      reserved: Array.from(packetData.slice(42, 46))
+    } : null;
     
     return result;
   }
@@ -3278,6 +3510,31 @@ class OpenDisplayBLE {
   }
   
   /**
+   * READ_IDENT (0x0046): [0x00][0x46][proto_minor][target][count] then count x
+   * {ic:u16, w:u16, h:u16, scheme} and, on firmware that has it, one flags byte
+   * (bit0 config-driven, bit1 needs migration). Pre-auth. Firmware that does not know the
+   * opcode stays silent, so this resolves null after timeoutMs -- only ask 3.x devices.
+   * Resolves the raw reply bytes; parse with OpenDisplayV3.parseReadIdent().
+   */
+  readIdent(timeoutMs = 1500) {
+    if (!this.isConnected) return Promise.resolve(null);
+    // One reply slot: a second caller while a read is in flight shares it instead of
+    // overwriting the first caller's resolver (which would then only time out).
+    if (this._identPending) return this._identPending;
+    const p = new Promise(resolve => {
+      const st = this.identState;
+      st.active = true;
+      st.resolve = resolve;
+      st.timer = setTimeout(() => { st.active = false; st.resolve = null; resolve(null); }, timeoutMs);
+      this.sendHexCommand('0046').catch(() => { clearTimeout(st.timer); st.active = false; st.resolve = null; resolve(null); });
+    });
+    this._identPending = p;
+    const clear = () => { if (this._identPending === p) this._identPending = null; };
+    p.then(clear, clear);
+    return p;
+  }
+
+  /**
    * Read firmware version from device
    */
   async readFirmwareVersion(onComplete) {
@@ -3389,10 +3646,36 @@ class OpenDisplayBLE {
       
       const packetNumber = view[offset];
       const packetId = view[offset + 1];
-      
+
+      // LENGTH-PREFIXED range (structs 2.2): ids 0x80+ carry [length:2 LE]
+      // after the header, so ANY of them -- known (0xAE-0xB1 drive data) or
+      // not -- parses without a schema entry and an unknown one no longer
+      // abandons the tail.
+      if (packetId >= 0x80) {
+        if (offset + 4 > dataEnd) {
+          this.log(`Packet 0x${packetId.toString(16)} at ${offset}: truncated length header`, 'warning');
+          break;
+        }
+        const exLen = view[offset + 2] | (view[offset + 3] << 8);
+        if (offset + 4 + exLen > dataEnd) {
+          this.log(`Packet 0x${packetId.toString(16)}: body ${exLen} B runs past the CRC`, 'warning');
+          break;
+        }
+        result.packets.push({
+          number: packetNumber,
+          id: packetId,
+          idHex: '0x' + packetId.toString(16).padStart(2, '0').toUpperCase(),
+          data: Array.from(view.slice(offset + 4, offset + 4 + exLen)),
+          dataLength: exLen,
+          lengthPrefixed: true
+        });
+        offset += 4 + exLen;
+        continue;
+      }
+
       // Get packet payload size from YAML schema (does not include header)
       const payloadSize = this.getPacketSize(packetId);
-      
+
       if (payloadSize === null) {
         // Unknown packet type - skip it and stop parsing
         this.log(`Unknown packet type 0x${packetId.toString(16).padStart(2, '0')}, skipping`, 'warning');
@@ -3683,8 +3966,43 @@ class OpenDisplayBLE {
    * @param {number[]|null} ditherWireMap - Palette index to wire value
    * @returns {Uint8Array}
    */
-  buildWireCodes(pixels, count, colorScheme, panelIcType, ditherIndices, ditherWireMap) {
+  buildWireCodes(pixels, count, colorScheme, panelIcType, ditherIndices, ditherWireMap, codeMap4 = null, unitCodes = null) {
     const codes = new Uint8Array(count);
+    // Firmware 3.x with a measured single-pass palette (0xB0, od-calibration.js unitPalette()):
+    // unitCodes[i] is the STORED panel code of the scheme's colour i (black, white, [yellow],
+    // [red]). 0xB0 codes are panel codes already past code_map, so they go on the wire as they
+    // are: neither codeMap4 (0xB1) nor the 2.x yellow/red swap may touch them
+    // (Firmware_Unified shared/protocol/opendisplay_structs.h, DisplayCalibrationEntry).
+    const UNIT_NAMES = { 0: ['black', 'white'], 1: ['black', 'white', 'red'],
+      2: ['black', 'white', 'yellow'], 3: ['black', 'white', 'yellow', 'red'] }[colorScheme];
+    if (unitCodes && UNIT_NAMES && unitCodes.length === UNIT_NAMES.length) {
+      if (ditherIndices && ditherIndices.length === count) {
+        for (let i = 0; i < count; i++) codes[i] = unitCodes[ditherIndices[i]] ?? 0;
+        return codes;
+      }
+      for (let i = 0; i < count; i++) {
+        const p = i * 4;
+        const at = UNIT_NAMES.indexOf(this.detectColor(pixels[p], pixels[p + 1], pixels[p + 2], colorScheme));
+        codes[i] = unitCodes[at < 0 ? 0 : at] ?? 0;
+      }
+      return codes;
+    }
+    // Firmware 3.x (config-driven): the 4-colour panel codes come from the device's 0xB1
+    // code_map (logical index black/white/yellow/red -> panel code), applied here and nowhere
+    // else -- the per-panel-id yellow/red swap of 2.x (dither.js wireMap) must not stack on it.
+    // Callers pass codeMap4 only for 3.x devices; 2.x keeps the code below unchanged.
+    if (colorScheme === 3 && codeMap4 && codeMap4.length === 4) {
+      if (ditherIndices && ditherIndices.length === count) {
+        for (let i = 0; i < count; i++) codes[i] = codeMap4[ditherIndices[i] & 3] ?? 0;
+        return codes;
+      }
+      const logical = { black: 0, white: 1, yellow: 2, red: 3 };
+      for (let i = 0; i < count; i++) {
+        const p = i * 4;
+        codes[i] = codeMap4[logical[this.detectColor(pixels[p], pixels[p + 1], pixels[p + 2], colorScheme)] ?? 0];
+      }
+      return codes;
+    }
     if (ditherIndices && ditherWireMap && ditherIndices.length === count) {
       for (let i = 0; i < count; i++) codes[i] = ditherWireMap[ditherIndices[i]] ?? 0;
       return codes;
@@ -3766,7 +4084,361 @@ class OpenDisplayBLE {
    * @param {number[]|null} ditherWireMap - Palette index to wire value (optional)
    * @returns {Array} Byte array representing the image
    */
-  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null) {
+  /**
+   * Encode a canvas for a MULTI-PASS drive mode (colour scheme 10, bwry16).
+   *
+   * A multi-pass mode drives the panel several times with DIFFERENT pixel data;
+   * a pixel's colour is set by its code in ALL passes. So this emits one 2bpp
+   * frame per pass, concatenated, which is exactly what CMD_DRIVE_WRITE_START
+   * expects in a single session.
+   *
+   * The palette MUST come from the device (config packet 0xB0: per-pass codes
+   * plus the CIELAB they measured as). It is deliberately not bundled here:
+   * these colours are per-unit -- two same-part-number 2.9in panels differ by
+   * dE00 6.40, and a palette tuned on one measured 19% worse on the other.
+   *
+   * @param {HTMLCanvasElement} canvas
+   * @param {{codes: number[][], lab: number[][]}} palette - from 0xB0
+   * @param {number[]} codeMap - IGNORED for a measured palette; see above
+   * @param {number} rotation
+   * @returns {number[]} concatenated frames, passes * frameBytes
+   */
+  /**
+   * Send already-packed multi-pass frames, bypassing every encoding stage.
+   *
+   * No canvas, no quantiser, no dithering, no palette remap -- the caller has
+   * already produced the exact per-pass code bytes. This exists for diagnostics:
+   * it is the only upload whose expected panel output is known exactly, so a
+   * wrong colour can only be the encoder-independent part of the chain (the
+   * command, the transport, the device or the panel).
+   *
+   * Compression is deliberately NOT used: a flat swatch grid compresses to
+   * almost nothing, which would also hide any size/boundary bug in the
+   * uncompressed streaming path that a real image would hit.
+   *
+   * @param {Uint8Array} payload - passes * frameBytes, already packed
+   * @param {number} driveModeIndex
+   */
+  async sendRawMultipass(payload, driveModeIndex, options = {}) {
+    const passes = Math.max(1, options.passes || 1);
+    if (!this.isConnected) throw new Error('Not connected');
+    if (this.directWriteState && this.directWriteState.active) {
+      throw new Error('Direct write already in progress');
+    }
+    const { onProgress = null, onComplete = null, onStatusChange = null } = options;
+    // These are computed per call, not module constants: sendCanvasToDisplay
+    // derives them locally and an ENCRYPTED session needs the smaller frame.
+    // Referencing its locals from here was a ReferenceError at runtime.
+    const chunkSize = this._directWriteChunkSize();
+    const chunks = this._prepareDirectWriteChunks(Array.from(payload), chunkSize);
+    const hdr = [driveModeIndex & 0xFF, 0x00, 0x00, 0x00, 0x00];  // refresh 0, no flags
+    const startCommandHex = '0085' + this.bytesToHex(new Uint8Array(hdr)).replace(/\s+/g, '');
+    this.log(`Raw multi-pass upload: mode ${driveModeIndex}, ${payload.length} B, `
+      + `${chunks.length} x ${chunkSize} B chunks, uncompressed`
+      + (this._linkSealed() ? ' (encrypted session)' : ''), 'info');
+    return this._activateFullDirectWrite({
+      compressed: false,
+      chunks,
+      chunkIndex: 0,
+      onProgress,
+      onComplete,
+      onStatusChange,
+      useFastRefresh: false,
+      chunkSize,
+      pipelineSize: 1,
+      trackPartial: false,
+      newEtag: null,
+      startCommandHex,
+      frameBytes: passes > 1 ? Math.floor(payload.length / passes) : 0,
+      statusMessage: `Uploading raw test pattern: ${chunks.length} chunks`
+    });
+  }
+
+  /**
+   * Map a device's colour_scheme to the one the 4-colour image path should use.
+   *
+   * Scheme 10 (bwry16) is NOT a panel pixel format. The panel is BWRY: 2bpp,
+   * four inks. 16 colours come from driving it three times with different data,
+   * which is a property of a drive MODE -- its pass count in packet 0xAE plus
+   * the measured palette in 0xB0 -- discovered via extractDriveModes(). A
+   * device whose DisplayConfig says 10 still packs single-pass frames as BWRY,
+   * so that is what the drawing palette, preview and dither must use.
+   *
+   * This exists because an unmapped 10 does not fail loudly. The display tool's
+   * clampScheme() floors unknown values at 6, which silently turned a BWRY
+   * panel into a 16-level greyscale one; the designer assigns the value to a
+   * <select> that has no option 10, which collapses to 0 (mono). Both look like
+   * a working upload.
+   */
+  baseColorScheme(cs) {
+    const n = parseInt(cs, 10);
+    if (Number.isNaN(n)) return 0;
+    return n === 10 ? 3 : n;   // bwry16 -> bwry
+  }
+
+  /**
+   * Pull the drive modes, palettes and panel properties out of a parsed config.
+   *
+   * Reads packets 0xAE (display_mode), 0xB0 (display_calibration: per-pass codes
+   * + measured CIELAB) and 0xB1 (display_panel: colour code map) straight from
+   * the raw packet list, so nothing new has to be threaded through the walk.
+   *
+   * A mode with passes > 1 is a MULTI-PASS mode: it drives the panel once per
+   * pass with different pixel data, which is how 16 colours are reached. A mode
+   * is only offerable for upload if it has a measured palette, because the
+   * colours are per-unit and there is no safe default.
+   *
+   * @returns {{modes: Array, codeMap: number[]|null}}
+   */
+  extractDriveModes(parsedConfig) {
+    const out = { modes: [], codeMap: null };
+    if (!parsedConfig || !Array.isArray(parsedConfig.packets)) return out;
+    const calByMode = new Map();
+
+    for (const pkt of parsedConfig.packets) {
+      const d = pkt.data;
+      if (pkt.id === 0xB1 && d.length >= 11) {
+        out.codeMap = d.slice(7, 11);
+      } else if (pkt.id === 0xB0 && d.length >= 4) {
+        // 4-byte head [inst, mode_index, cal_flags, entry_count] + 8 B/entry:
+        // codes:u16 LE (pass p in bits [2p+1:2p], LSB-first -- structs 2.2; with cal_flags
+        // bit1 CODES_3BIT, 3-bit codes, pass p in bits [3p+2:3p], at most 5 passes -- 2.4; with
+        // bit2 CODES_4BIT, 4-bit codes, pass p in bits [4p+3:4p], at most 4 passes -- 2.10,
+        // the measured GRAY16 palettes of IT8951 native modes)
+        // + CIELAB x100 as 3 x int16 LE, under D50/2 deg (Firmware_Unified #106). Adapted to
+        // D65 here, once, because every reader (the quantiser, od-calibration.js, the swatch
+        // previews) works in sRGB's D65 Lab.
+        const n = Math.min(d[3], Math.floor((d.length - 4) / 8));
+        const codeBits = (d[2] & 0x04) ? 4 : (d[2] & 0x02) ? 3 : 2;
+        const maxPasses = codeBits === 4 ? 4 : codeBits === 3 ? 5 : 8;
+        const codes = [], lab = [];
+        const rd = (k) => { const u = d[k] | (d[k + 1] << 8); return (u > 32767 ? u - 65536 : u) / 100; };
+        for (let i = 0; i < n; i++) {
+          const o = 4 + i * 8;
+          const cw = d[o] | (d[o + 1] << 8);
+          const triple = [];
+          for (let p = 0; p < maxPasses; p++) triple.push((cw >> (codeBits * p)) & ((1 << codeBits) - 1));
+          codes.push(triple);
+          lab.push(this._d50LabToD65([rd(o + 2), rd(o + 4), rd(o + 6)]));
+        }
+        calByMode.set(d[1], { codes, lab, measured: (d[2] & 1) === 1, codeBits });
+      }
+    }
+    for (const pkt of parsedConfig.packets) {
+      if (pkt.id !== 0xAE) continue;
+      const d = pkt.data;
+      if (d.length < 37) continue;
+      let name = '';
+      for (let i = 2; i < 14 && d[i]; i++) name += String.fromCharCode(d[i]);
+      const modeIndex = d[1];
+      const passes = d[15];
+      const cal = calByMode.get(modeIndex) || null;
+      if (cal) {
+        // The stored code words cover 8 passes; the encoder wants exactly
+        // this mode's pass count per triple.
+        cal.codes = cal.codes.map((t) => t.slice(0, passes));
+      }
+      out.modes.push({
+        modeIndex, name: name || `mode ${modeIndex}`, passes,
+        colorScheme: d[14],
+        tempMinC: d[16] > 127 ? d[16] - 256 : d[16],
+        tempMaxC: d[17] > 127 ? d[17] - 256 : d[17],
+        palette: cal,
+        // Colour count is a property of the PALETTE, not of the pass count --
+        // 3 passes give 64 possible code triples, of which a measured palette
+        // uses far fewer. Fall back to the pass-count hint only when unmeasured.
+        colours: cal ? cal.codes.length : (passes > 1 ? null : 4),
+        // A multi-pass mode without a measured palette cannot be uploaded to:
+        // the per-unit colours would have to be guessed. Nor can one whose palette has
+        // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
+        uploadable: passes === 1 || (!!cal && cal.codeBits === 2),
+        needs: passes === 1 || (!!cal && cal.codeBits === 2) ? null
+          : (cal ? (cal.codeBits === 3 ? '6-colour multi-pass' : cal.codeBits + '-bit codes')
+            + ' (not supported here yet)' : 'needs calibration')
+      });
+    }
+    out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
+    return out;
+  }
+
+  /** od-frame-layout.js (window.OpenDisplayFrameLayout, or require() under node). */
+  static frameLayoutLib() {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    const lib = g.OpenDisplayFrameLayout || (typeof window !== 'undefined' && window.OpenDisplayFrameLayout)
+      || (typeof require === 'function' ? require('./od-frame-layout.js') : null);
+    if (!lib) throw new Error('od-frame-layout.js is not loaded: this firmware 3.2 panel needs it to pack the frame');
+    return lib;
+  }
+
+  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null) {
+    if (!palette || !Array.isArray(palette.codes) || !palette.codes.length) {
+      throw new Error(
+        'bwry16 needs the measured palette from the device (config packet 0xB0). ' +
+        'Without the per-pass codes a frame cannot be encoded, and the colours ' +
+        'are per-unit so there is no safe default to fall back to.'
+      );
+    }
+    if (palette.codeBits === 3 || palette.codeBits === 4) {
+      throw new Error('This mode\'s palette has ' + palette.codeBits + '-bit panel codes; this page encodes 2-bit pass frames only.');
+    }
+    if (palette.lab && palette.lab.length !== palette.codes.length) {
+      throw new Error(
+        `palette has ${palette.codes.length} code entries but ${palette.lab.length} ` +
+        `measurements -- they index the same palette and must match`
+      );
+    }
+    const passes = palette.codes[0].length;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const w = img.width, h = img.height;
+    const px = img.data;
+
+    // Nearest entry in CIELAB with Floyd-Steinberg diffusion. Diffusion is not
+    // optional in practice: every chromatic entry of this palette lies between
+    // red and yellow (BWRY has no green or blue pigment), so smooth areas have
+    // no nearby entry and band badly without it.
+    const labPal = palette.lab && palette.lab.length
+      ? palette.lab
+      : palette.codes.map(() => [50, 0, 0]);
+    const err = new Float32Array(w * h * 3);
+    const idx = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x, o = i * 4;
+        const lab = this._srgbToLabTriple(px[o], px[o + 1], px[o + 2]);
+        const L = lab[0] + err[i * 3], A = lab[1] + err[i * 3 + 1], B = lab[2] + err[i * 3 + 2];
+        let best = 0, bestD = Infinity;
+        for (let k = 0; k < labPal.length; k++) {
+          const dL = L - labPal[k][0], dA = A - labPal[k][1], dB = B - labPal[k][2];
+          const d = dL * dL + dA * dA + dB * dB;
+          if (d < bestD) { bestD = d; best = k; }
+        }
+        idx[i] = best;
+        const eL = L - labPal[best][0], eA = A - labPal[best][1], eB = B - labPal[best][2];
+        const spread = (nx, ny, f) => {
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
+          const j = (ny * w + nx) * 3;
+          err[j] += eL * f; err[j + 1] += eA * f; err[j + 2] += eB * f;
+        };
+        spread(x + 1, y, 7 / 16); spread(x - 1, y + 1, 3 / 16);
+        spread(x, y + 1, 5 / 16); spread(x + 1, y + 1, 1 / 16);
+      }
+    }
+
+    // Pack one 2bpp frame per pass. NO code map: a palette entry's per-pass
+    // values are ALREADY panel 2-bit codes. code_map (0xB1) turns a LOGICAL
+    // BWRY colour into a panel code for the 4-colour path; applying it to codes
+    // that are already panel codes would remap them a second time.
+    const out = [];
+    for (let p = 0; p < passes; p++) {
+      const codes = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        codes[i] = palette.codes[idx[i]][p] & 3;
+      }
+      // Each pass is packed with the device's frame layout (3.x), passes concatenated as before.
+      const frame = frameLayout
+        ? this._layOutRotated2bpp(codes, w, h, rotation, frameLayout, codeMap && codeMap.length === 4 ? codeMap[1] : 1)
+        : this.packWireCodes2bpp(codes, w, h, rotation);
+      for (let i = 0; i < frame.length; i++) out.push(frame[i]);
+    }
+    return out;
+  }
+
+  /**
+   * CIELAB under D50 -> CIELAB under D65 (Bradford), for 0xB0 entries.
+   *
+   * 0xB0 stores D50/2 deg media-relative Lab (paper white = L* 100, a* 0, b* 0).
+   * The D50 white maps to the D65 white, so paper white stays exactly that.
+   */
+  _d50LabToD65([L, a, b]) {
+    const D50 = [0.96422, 1.0, 0.82521], D65 = [0.95047, 1.0, 1.08883];
+    // Bradford D50 -> D65, in XYZ (Lindbloom).
+    const M = [
+      [0.9555766, -0.0230393, 0.0631636],
+      [-0.0282895, 1.0099416, 0.0210077],
+      [0.0122982, -0.0204830, 1.3299098]
+    ];
+    const e = 216 / 24389, k = 24389 / 27;
+    const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+    const inv = (f) => (f * f * f > e ? f * f * f : (116 * f - 16) / k);
+    const xyz = [inv(fx) * D50[0], inv(fy) * D50[1], inv(fz) * D50[2]];
+    const t = M.map((row, i) => (row[0] * xyz[0] + row[1] * xyz[1] + row[2] * xyz[2]) / D65[i]);
+    const g = t.map((v) => (v > e ? Math.cbrt(v) : (k * v + 16) / 116));
+    return [116 * g[1] - 16, 500 * (g[0] - g[1]), 200 * (g[1] - g[2])];
+  }
+
+  /** sRGB byte triple -> CIELAB (D65), the space the quantiser compares in. */
+  _srgbToLabTriple(r, g, b) {
+    const lin = (v) => {
+      v /= 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    const R = lin(r), G = lin(g), B = lin(b);
+    const X = (0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047;
+    const Y = (0.2126729 * R + 0.7151522 * G + 0.0721750 * B) / 1.0;
+    const Z = (0.0193339 * R + 0.1191920 * G + 0.9503041 * B) / 1.08883;
+    const d = 6 / 29;
+    const f = (t) => (t > d * d * d ? Math.cbrt(t) : t / (3 * d * d) + 4 / 29);
+    const fx = f(X), fy = f(Y), fz = f(Z);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+
+  /** Rotate like packWireCodes2bpp, then lay the 2-bit codes out with a 3.2 frame layout. */
+  _layOutRotated2bpp(codes, w, h, rotation, frameLayout, white) {
+    let src = codes, sw = w, sh = h;
+    if (rotation === 1 || rotation === 3) {
+      src = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const nx = rotation === 1 ? h - 1 - y : y;
+          const ny = rotation === 1 ? x : w - 1 - x;
+          src[ny * h + nx] = codes[y * w + x];
+        }
+      }
+      sw = h; sh = w;
+    } else if (rotation === 2) {
+      src = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) src[i] = codes[w * h - 1 - i];
+    }
+    return OpenDisplayBLE.frameLayoutLib().layOutPlane(src, sw, sh, 2, frameLayout, { white });
+  }
+
+  /** Pack per-pixel 2-bit codes MSB-first, 4 pixels per byte, with rotation. */
+  packWireCodes2bpp(codes, w, h, rotation = 0) {
+    let src = codes, sw = w, sh = h;
+    if (rotation === 1 || rotation === 3) {
+      const rot = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const nx = rotation === 1 ? h - 1 - y : y;
+          const ny = rotation === 1 ? x : w - 1 - x;
+          rot[ny * h + nx] = codes[y * w + x];
+        }
+      }
+      src = rot; sw = h; sh = w;
+    } else if (rotation === 2) {
+      const rot = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) rot[i] = codes[w * h - 1 - i];
+      src = rot;
+    }
+    const perRow = Math.ceil(sw / 4);
+    const out = new Uint8Array(perRow * sh);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const v = src[y * sw + x] & 3;
+        const bi = y * perRow + (x >> 2);
+        out[bi] |= v << (6 - 2 * (x & 3));
+      }
+    }
+    return out;
+  }
+
+  encodeCanvasToByteData(canvas, colorScheme, rotation = 0, originalWidth = null, originalHeight = null, panelIcType = null, ditherIndices = null, ditherWireMap = null, codeMap4 = null, unitCodes = null, frameLayout = null) {
+    // Firmware 3.2 frame layout (DisplayConfig 0x20 offsets 33-41, od-frame-layout.js). Pass it
+    // for 3.x devices only (null on 2.x, whose firmware ignores those bytes and still knows
+    // scheme 8). Checked before any pixel work so a refused layout fails fast.
+    const FL = frameLayout ? OpenDisplayBLE.frameLayoutLib() : null;
+    if (FL && Number(colorScheme) === 8) throw new FL.FrameLayoutError(FL.RETIRED_SPLIT_REASON);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     let imageWidth = imageData.width;
@@ -3780,7 +4452,9 @@ class OpenDisplayBLE {
       colorScheme,
       panelIcType,
       ditherIndices,
-      ditherWireMap
+      ditherWireMap,
+      codeMap4,
+      unitCodes
     );
 
     if (rotation === 1 || rotation === 3) {
@@ -3817,6 +4491,14 @@ class OpenDisplayBLE {
       codes = rotated;
       imageWidth = origWidth;
       imageHeight = origHeight;
+    }
+
+    if (FL) {
+      // One packer for every 3.x frame: an all-zero layout gives the linear frame below, byte
+      // for byte. Columns a part covers past the panel's edge carry the scheme's white code.
+      const white = this.buildWireCodes(new Uint8ClampedArray([255, 255, 255, 255]), 1, colorScheme,
+        panelIcType, null, null, codeMap4, unitCodes)[0];
+      return Array.from(FL.packFrame(codes, imageWidth, imageHeight, colorScheme, frameLayout, { white }));
     }
 
     const byteData = [];
@@ -4130,14 +4812,26 @@ class OpenDisplayBLE {
       newEtag: prepared.newEtag,
       paletteBuffer: prepared.paletteBuffer,
       paletteWidth: prepared.paletteWidth,
-      paletteHeight: prepared.paletteHeight
+      paletteHeight: prepared.paletteHeight,
+      // 0 for a single-pass upload, which disables the boundary logic entirely.
+      frameBytes: prepared.frameBytes || 0,
+      passes: prepared.passes || 1,
+      passesDone: 0,
+      // Which mode 0x0085 was told to use, so the ACK handler can warn when
+      // the device substitutes a different, temperature-legal one. Null on a
+      // legacy 0x0070 upload, where no mode was ever requested.
+      requestedDriveMode: prepared.requestedDriveMode ?? null
     };
     this.directWriteState = state;
     if (prepared.onStatusChange) {
       prepared.onStatusChange(prepared.statusMessage || `Starting upload: ${prepared.chunks.length} chunks`);
     }
     const sendPromise = this.sendHexCommand(prepared.startCommandHex);
-    this._armDirectWriteAckTimer('start');
+    if (prepared.startCarriesData) {
+      this._armDirectWriteAckTimer('drive start', driveStartAckTimeoutMs(state.passes));
+    } else {
+      this._armDirectWriteAckTimer('start');
+    }
     return sendPromise;
   }
 
@@ -4327,33 +5021,48 @@ class OpenDisplayBLE {
       panelIcType = null,
       ditherIndices = null,
       ditherWireMap = null,
+      // 3.x only: 0xB1 code_map for the 4-colour path (see buildWireCodes). null on 2.x.
+      codeMap4 = null,
+      // 3.x only: stored panel codes of a measured single-pass 0xB0 palette, in scheme order.
+      // Outranks codeMap4 and the 2.x swap (see buildWireCodes).
+      unitCodes = null,
+      // 3.x only: the device's 0x20 frame layout (od-frame-layout.js fromDisplayBody / fromFields).
+      // null on 2.x. Every 3.x frame is packed through it; scheme 8 is refused (retired in 3.2).
+      frameLayout = null,
+      // Multi-pass (colour scheme 10 / bwry16). Both come from the DEVICE's own
+      // config -- multipassPalette from 0xB0, driveModeIndex from 0xAE -- so the
+      // website never has to carry a per-unit palette or guess a mode number.
+      multipassPalette = null,
+      driveModeIndex = null,
       onProgress = null,
       onComplete = null,
       onStatusChange = null
     } = options;
     
-    const ENCRYPTION_OVERHEAD = 31;
-    const MAX_ENCRYPTED_PACKET_SIZE = 185;
-    const DIRECT_WRITE_CHUNK_SIZE_UNENCRYPTED = 230;
+    // ENCRYPTION_OVERHEAD / MAX_ENCRYPTED_PACKET_SIZE are module-scope (top of file).
+    const DIRECT_WRITE_CHUNK_SIZE_UNENCRYPTED = DIRECT_WRITE_CHUNK_UNENCRYPTED;
     const DIRECT_WRITE_CHUNK_SIZE_ENCRYPTED = MAX_ENCRYPTED_PACKET_SIZE - ENCRYPTION_OVERHEAD;
-    const DIRECT_WRITE_CHUNK_SIZE = (this.encryptionSession.authenticated)
-      ? DIRECT_WRITE_CHUNK_SIZE_ENCRYPTED
-      : DIRECT_WRITE_CHUNK_SIZE_UNENCRYPTED;
+    const DIRECT_WRITE_CHUNK_SIZE = this.sec2Link ? this._directWriteChunkSize()
+      : (this.encryptionSession.authenticated ? DIRECT_WRITE_CHUNK_SIZE_ENCRYPTED : DIRECT_WRITE_CHUNK_SIZE_UNENCRYPTED);
     const DIRECT_WRITE_PIPELINE_SIZE = 1;
-    const TRANSMISSION_MODE_STREAMING_DECOMPRESSION = 0x01;
-    const TRANSMISSION_MODE_ZIP = 0x02;
     const STREAMING_ZLIB_WINDOW_BITS = 9;
-    const maxStartPayload = this.encryptionSession.authenticated
-      ? MAX_ENCRYPTED_PACKET_SIZE - ENCRYPTION_OVERHEAD
-      : 200;
+    let maxStartPayload = this.sec2Link ? Math.min(200, this._directWriteChunkSize())
+      : (this.encryptionSession.authenticated ? MAX_ENCRYPTED_PACKET_SIZE - ENCRYPTION_OVERHEAD : 200);
     
-    if (this.encryptionSession.authenticated) {
+    if (!this.sec2Link && this.encryptionSession.authenticated) {
       this.log(`Encryption enabled: Using reduced chunk size ${DIRECT_WRITE_CHUNK_SIZE} bytes (encrypted size: ${DIRECT_WRITE_CHUNK_SIZE + ENCRYPTION_OVERHEAD} bytes)`, 'info');
     }
 
-    const partialMode = partialUpdateSupport === true
+    let partialMode = partialUpdateSupport === true
       ? PARTIAL_UPDATE_REGION
       : (Number(partialUpdateSupport) || PARTIAL_UPDATE_NONE);
+    // A partial window is sent row-major and linear. With any frame layout other than the
+    // identity that would land in the wrong place (or uninverted), so send the full frame.
+    // (py-opendisplay falls back the same way; split partials are a later definition.)
+    if (frameLayout && partialMode > PARTIAL_UPDATE_NONE && !OpenDisplayBLE.frameLayoutLib().isDefault(frameLayout)) {
+      this.log('This panel takes its frame in a split or reordered layout: sending a full frame instead of a partial update.', 'info');
+      partialMode = PARTIAL_UPDATE_NONE;
+    }
     const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0;
     let paletteBuffer = null;
     let paletteWidth = 0;
@@ -4366,20 +5075,26 @@ class OpenDisplayBLE {
     }
     
     try {
-      const byteData = this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap);
+      // Colour scheme 10 (bwry16) is multi-pass: one 2bpp frame PER PASS,
+      // concatenated into a single session. Packing per frame is identical to
+      // BWRY, so the difference is the frame COUNT, which comes from the
+      // palette's code width -- not from the scheme value.
+      const isMultipass = colorScheme === 10;
+      if (isMultipass && driveModeIndex === null) {
+        throw new Error(
+          'bwry16 needs driveModeIndex: the device selects a drive mode by its ' +
+          'position in the config (packet 0x2E), and guessing it here would pick ' +
+          'a waveform at random'
+        );
+      }
+      const byteData = isMultipass
+        ? this.encodeCanvasMultipass(canvas, multipassPalette,
+                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout)
+        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout);
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
       
-      let supportsZip = transmissionModes !== null && transmissionModes !== undefined &&
-                          (transmissionModes & TRANSMISSION_MODE_ZIP) !== 0;
-      const supportsStreamingDecompression = transmissionModes !== null && transmissionModes !== undefined &&
-        (transmissionModes & TRANSMISSION_MODE_STREAMING_DECOMPRESSION) !== 0;
-        
-      // Forcing the flag
-if (supportsStreamingDecompression) {
-  supportsZip = true; 
-}
-      const supportsCompression = supportsZip && supportsStreamingDecompression;
+      const supportsCompression = transmissionModesSupportCompression(transmissionModes);
       
       let compressedBytes = null;
       if (supportsCompression && typeof pako !== 'undefined') {
@@ -4391,10 +5106,8 @@ if (supportsStreamingDecompression) {
         } catch (e) {
           this.log('Compression failed, using uncompressed direct write: ' + e.message, 'warning');
         }
-      } else if (supportsZip && !supportsStreamingDecompression) {
-        this.log('Device has zip but not streaming_decompression — using uncompressed direct write', 'info');
-      } else if (!supportsZip) {
-        this.log('Device does not support compression (transmission_modes zip not set), using uncompressed direct write', 'info');
+      } else if (!supportsCompression) {
+        this.log('Device does not support compression (transmission_modes bits 0x01/0x02 clear), using uncompressed direct write', 'info');
       }
 
       const useCompressed = supportsCompression && compressedBytes;
@@ -4405,6 +5118,33 @@ if (supportsStreamingDecompression) {
 
       let startCommandHex = '0070';
       let chunkIndex = 0;
+      // CMD_DRIVE_WRITE_START 0x0085 names the drive mode up front, which 0x0070
+      // cannot: the waveform is uploaded as part of the init sequence BEFORE the
+      // frame, so the device must know the mode at START. 0x0072 END carries a
+      // refresh byte but it arrives after the pixels are already in the panel.
+      // The opcode and its fixed header are a PREFIX that the compressed branch
+      // below appends to. An earlier version set startCommandHex to the 0x0085
+      // form here and the compressed branch then rebuilt it as '0070', so a
+      // multi-pass upload silently went out on the legacy opcode and the device
+      // answered FF 70 -- it had been told nothing about the mode or the 3x size.
+      const useDriveWrite = isMultipass;
+      let startPrefixHex = '0070';
+      let requestedDriveMode = null;
+      if (useDriveWrite) {
+        const flags = useCompressed ? 0x01 : 0x00;   // bit1 PIPELINED is Firmware-only
+        const hdr = [driveModeIndex & 0xFF, useFastRefresh ? 1 : 0, flags, 0x00, 0x00];
+        startPrefixHex = '0085' + this.bytesToHex(new Uint8Array(hdr)).replace(/\s+/g, '');
+        startCommandHex = startPrefixHex;
+        // Remembered so the ACK handler can flag a temp_policy substitution
+        // (the device may answer with a DIFFERENT, temperature-legal mode).
+        // It rides on `prepared`, NOT on this.directWriteState: that object
+        // does not exist yet here -- _activateFullDirectWrite builds it from
+        // `prepared` further down, so assigning to it here threw
+        // "Cannot set properties of null".
+        requestedDriveMode = driveModeIndex & 0xFF;
+        // 0x0085's own header eats into the START budget.
+        maxStartPayload = Math.max(0, maxStartPayload - 5);
+      }
       if (useCompressed) {
         const startPayload = new Uint8Array(4 + compressedBytes.length);
         startPayload[0] = uncompressedSize & 0xFF;
@@ -4413,13 +5153,13 @@ if (supportsStreamingDecompression) {
         startPayload[3] = (uncompressedSize >> 24) & 0xFF;
         startPayload.set(compressedBytes, 4);
         if (startPayload.length <= maxStartPayload) {
-          startCommandHex = '0070' + this.bytesToHex(startPayload).replace(/\s+/g, '');
+          startCommandHex = startPrefixHex + this.bytesToHex(startPayload).replace(/\s+/g, '');
           chunkIndex = chunks.length;
         } else {
           const headerHex = this.bytesToHex(startPayload.slice(0, 4)).replace(/\s+/g, '');
           const maxCompressedInStart = maxStartPayload - 4;
           const firstChunkData = startPayload.slice(4, 4 + Math.min(maxCompressedInStart, DIRECT_WRITE_CHUNK_SIZE));
-          startCommandHex = '0070' + headerHex + this.bytesToHex(firstChunkData).replace(/\s+/g, '');
+          startCommandHex = startPrefixHex + headerHex + this.bytesToHex(firstChunkData).replace(/\s+/g, '');
           const firstChunkBytesSent = firstChunkData.length;
           if (chunks.length > 0) {
             const firstChunkSize = chunks[0].length;
@@ -4452,8 +5192,19 @@ if (supportsStreamingDecompression) {
         paletteWidth,
         paletteHeight,
         startCommandHex,
+        // Only meaningful for a multi-pass upload; 0 disables boundary handling.
+        frameBytes: (isMultipass && byteData.length)
+          ? Math.floor(byteData.length / (multipassPalette.codes[0].length || 1))
+          : 0,
+        // Pass count drives the end-ack budget: each pass owes a panel refresh.
+        passes: isMultipass ? (multipassPalette.codes[0].length || 1) : 1,
+        // A compressed 0x0085 START carries data: the device may feed it, pass refreshes
+        // included, before it acks (Nordic: 23 s for two passes on the EN04).
+        startCarriesData: useDriveWrite && !!useCompressed,
+        // null for a legacy 0x0070 upload; the ACK handler skips the
+        // substitution check unless the device was actually told a mode.
+        requestedDriveMode,
         supportsCompression,
-        supportsStreamingDecompression,
         STREAMING_ZLIB_WINDOW_BITS,
         maxStartPayload,
         // Pipe-write (0x0080) inputs. These leave every legacy field above
@@ -4537,7 +5288,60 @@ if (supportsStreamingDecompression) {
     // While chunk acks are still outstanding, keep the ack timer armed so a
     // stalled transfer (no more acks arriving) aborts rather than hanging.
     if (state.active && state.pendingAcks > 0) {
-      this._armDirectWriteAckTimer('chunk');
+      // A MULTI-PASS BOUNDARY IS A REFRESH, NOT A STALL. When the bytes sent so
+      // far complete a frame, the device finishes that pass -- power-on, display
+      // refresh, BUSY wait -- before it can acknowledge anything. On this panel
+      // pass 0 measures 20637 ms, far past the 15 s chunk timeout, so a working
+      // transfer aborted with "ack timeout (chunk)" partway through.
+      //
+      // The host knows exactly where those boundaries fall (it declared
+      // passes * frameBytes), so it widens the window only for the chunk that
+      // crosses one and keeps the tight bound everywhere else -- a genuine stall
+      // mid-frame still fails fast.
+      //
+      // A COMPRESSED STREAM HIDES THOSE BOUNDARIES. frameBytes counts
+      // UNCOMPRESSED bytes (byteData.length / passes), but when the upload is
+      // compressed the chunks carry deflate output, so sentBytes and frameBytes
+      // are in different units. A 48384-byte 3-pass payload compresses to well
+      // under one 16128-byte frame, so the quotient stayed 0 for the entire
+      // transfer, atBoundary never fired, and the refresh hit the 15 s window:
+      // "Direct write ack timeout (chunk)" on a transfer that was working --
+      // the device's ack arrived ~21 s in, right after the pass-0 refresh.
+      //
+      // The device advances passes at DECOMPRESSED frame boundaries, which the
+      // host cannot locate in its compressed output without flushing the
+      // deflate stream at each frame. Until it does, a compressed multi-pass
+      // transfer keeps the wide window throughout: a refresh can land on any
+      // chunk, so no chunk can be assumed quick. The cost is that a genuine
+      // stall takes the long timeout to surface instead of 15 s; aborting a
+      // working upload is the worse failure.
+      const multiPass = state.frameBytes > 0;
+      const boundaryLocatable = multiPass && !state.compressed;
+      const sentBytes = boundaryLocatable
+        ? state.chunks.slice(0, state.chunkIndex).reduce((a, c) => a + c.length, 0)
+        : 0;
+      const atBoundary = boundaryLocatable
+        && Math.floor(sentBytes / state.frameBytes) > state.passesDone;
+      if (atBoundary) {
+        state.passesDone = Math.floor(sentBytes / state.frameBytes);
+        this.log(`Pass ${state.passesDone} complete; waiting for the panel to `
+          + `refresh before the next frame`, 'info');
+        if (state.onStatusChange) {
+          state.onStatusChange(`Refreshing pass ${state.passesDone}...`);
+        }
+        this._armDirectWriteAckTimer('pass refresh', DIRECT_WRITE_PASS_ACK_TIMEOUT_MS);
+      } else if (multiPass && !boundaryLocatable) {
+        if (!state.warnedOpaqueBoundaries) {
+          state.warnedOpaqueBoundaries = true;
+          this.log('Multi-pass upload is compressed, so frame boundaries are not '
+            + 'locatable in the compressed stream; allowing '
+            + `${DIRECT_WRITE_PASS_ACK_TIMEOUT_MS / 1000}s per chunk ack so a pass `
+            + 'refresh cannot be mistaken for a stall.', 'info');
+        }
+        this._armDirectWriteAckTimer('chunk (multi-pass)', DIRECT_WRITE_PASS_ACK_TIMEOUT_MS);
+      } else {
+        this._armDirectWriteAckTimer('chunk');
+      }
     }
 
     if (state.chunkIndex >= state.chunks.length && state.pendingAcks === 0) {
@@ -4572,7 +5376,17 @@ if (supportsStreamingDecompression) {
       // Bound the wait for the end-command ack (0x72). Once it arrives the timer
       // is cleared and the refresh phase (0x73) is bounded by the firmware's own
       // refresh timeout (0x74). Some firmware acks only after refreshing, hence the longer bound.
-      this._armDirectWriteAckTimer('end', DIRECT_WRITE_END_ACK_TIMEOUT_MS);
+      //
+      // A multi-pass upload can owe MORE THAN ONE refresh at this point. When
+      // the whole (compressed) payload fit in the START command there were no
+      // chunk acks to absorb them, so every pass refreshes between START and
+      // the end ack: 3 passes x 20637 ms measured is past the 60 s single-refresh
+      // bound. Scale the budget by the pass count rather than assuming one.
+      const endTimeout = state.passes > 1
+        ? Math.max(DIRECT_WRITE_END_ACK_TIMEOUT_MS,
+                   state.passes * PANEL_REFRESH_BUDGET_MS)
+        : DIRECT_WRITE_END_ACK_TIMEOUT_MS;
+      this._armDirectWriteAckTimer('end', endTimeout);
     }
   }
 
@@ -4630,7 +5444,8 @@ if (supportsStreamingDecompression) {
     }
 
     if (OpenDisplayBLE.isAuthRequiredResponse(bytes) &&
-        (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76)) {
+        (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76 ||
+         bytes[1] === 0x85)) {
       this.encryptionSession.authenticated = false;
       this._abortDirectWrite(new Error('Authentication required (0xFE)'));
       return true;
@@ -4641,10 +5456,24 @@ if (supportsStreamingDecompression) {
       return false;
     }
     
-    if (bytes.length >= 4 && bytes[0] === 0xFF && bytes[3] === 0x00 &&
-        (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76)) {
+    // [FF][cmd][err][00]; for 0x0085 the fourth byte is the mode, not 0
+    // (Firmware_Unified shared/core/od_cmd_drive.c:28 { RESP_NACK, RESP_DRIVE_WRITE_START, err, mode }).
+    // Firmware 3.x also refuses with [FF][cmd] (od_xfer.c od_xfer_reply_simple_error) and, when a
+    // reply cannot be sealed, [FF][cmd][00] (od_reply.c queue_hard_nack).
+    const nackLen4 = bytes.length >= 4 && (bytes[3] === 0x00 || bytes[1] === 0x85);
+    if ((nackLen4 || bytes.length === 2 || bytes.length === 3) && bytes[0] === 0xFF &&
+        (bytes[1] === 0x70 || bytes[1] === 0x71 || bytes[1] === 0x72 || bytes[1] === 0x76 ||
+         bytes[1] === 0x85)) {
       const opcode = bytes[1];
-      const err = bytes[2];
+      const err = bytes.length > 2 ? bytes[2] : 0;
+      // L4: a refusal no other upload path can get past (needs migration, panel busy) ends it
+      // with the reason, instead of a fallback that is refused the same way or a bare hex code.
+      const reason = OpenDisplayBLE.uploadNackReason(opcode, err);
+      if (reason) {
+        this.log(`Direct write NACK opcode 0x${opcode.toString(16)} err 0x${err.toString(16)}: ${reason}`, 'error');
+        this._abortDirectWrite(new Error(reason));
+        return true;
+      }
       if (opcode === 0x76 && this.directWriteState.awaitingPartialStart) {
         this.log(`Partial start NACK 0x${err.toString(16)}`, 'warning');
         if (err === 0x01) {
@@ -4677,11 +5506,11 @@ if (supportsStreamingDecompression) {
     let responseType = null;
     
     // Check for 00 XX format
-    if (cmd1 === 0x00 && (cmd2 === 0x70 || cmd2 === 0x71 || cmd2 === 0x72 || cmd2 === 0x73 || cmd2 === 0x74 || cmd2 === 0x76)) {
+    if (cmd1 === 0x00 && (cmd2 === 0x70 || cmd2 === 0x71 || cmd2 === 0x72 || cmd2 === 0x73 || cmd2 === 0x74 || cmd2 === 0x76 || cmd2 === 0x85)) {
       responseType = cmd2;
     }
     // Check for XX 00 format (reversed byte order)
-    else if (cmd2 === 0x00 && (cmd1 === 0x70 || cmd1 === 0x71 || cmd1 === 0x72 || cmd1 === 0x73 || cmd1 === 0x74 || cmd1 === 0x76)) {
+    else if (cmd2 === 0x00 && (cmd1 === 0x70 || cmd1 === 0x71 || cmd1 === 0x72 || cmd1 === 0x73 || cmd1 === 0x74 || cmd1 === 0x76 || cmd1 === 0x85)) {
       responseType = cmd1;
     }
     
@@ -4713,6 +5542,44 @@ if (supportsStreamingDecompression) {
     }
     
     // Handle direct write responses
+    // CMD_DRIVE_WRITE_START (0x85) IS the START ack for a multi-pass upload.
+    // Its ACK carries [mode][passes] rather than being bare, and without this
+    // the frame matched no pattern: the device had accepted the transfer and
+    // was waiting for data while the client sat on its start timer and gave up
+    // with "Direct write ack timeout (start)".
+    if (responseType === 0x85) {
+      if (bytes.length >= 4) {
+        // Protocol 2.3 ACK is [mode][passes][temp_c]: `mode` is the mode the
+        // device ACTUALLY selected -- its temp_policy may have substituted a
+        // temperature-legal one -- and temp_c is its estimate (int8, 0x7F =
+        // unknown). A substitution matters to the user (different colours
+        // may render), so say it loudly rather than burying it.
+        const mode = bytes[2], passes = bytes[3];
+        let tempTxt = '';
+        if (bytes.length >= 5 && bytes[4] !== 0x7F) {
+          tempTxt = ` at ${bytes[4] > 127 ? bytes[4] - 256 : bytes[4]}°C`;
+        }
+        this.log(`Drive-write START accepted: mode ${mode}, ${passes} pass(es)${tempTxt}`, 'success');
+        if (this.directWriteState.requestedDriveMode !== undefined &&
+            this.directWriteState.requestedDriveMode !== null &&
+            mode !== this.directWriteState.requestedDriveMode) {
+          this.log(`Device substituted drive mode ${mode} for requested ` +
+                   `${this.directWriteState.requestedDriveMode} (temperature policy)`, 'warning');
+          // M6: under SUBSTITUTE the device now expects mode 0's frame (one pass, the 0x20 scheme;
+          // Firmware_Unified docs/CONFIG_DRIVEN_DISPLAY.md "Fallback to mode 0"), not the
+          // multi-pass frames prepared here. Streaming them on would overrun what it adopted.
+          if (passes !== (this.directWriteState.passes || 1)) {
+            const err = new Error(`The display is outside this drive mode's temperature range and switched to its standard mode (${mode}). ` +
+              'Nothing more was sent. Choose the standard drive mode and send the image again.');
+            err.code = 'drive_temp_substituted';
+            err.substitutedMode = mode;
+            this._abortDirectWrite(err);
+            return true;
+          }
+        }
+      }
+      responseType = 0x70;
+    }
     if (responseType === 0x70) {
       // Direct write started - device acknowledged the start command
       this.log('Direct write started, sending data chunks...', 'success');
@@ -4952,7 +5819,7 @@ if (supportsStreamingDecompression) {
       compressed: useCompressed,
       totalSize,
       payload,
-      clientMaxFrame: this.encryptionSession.authenticated ? 185 : 232,
+      clientMaxFrame: this.sec2Link ? this.sec2Link.pipeClientMaxFrame(232) : (this.encryptionSession.authenticated ? 185 : 232),
       // Negotiated (post-min-rule) parameters, filled in _processPipeStartAck.
       window: 0,
       ackEvery: 0,
@@ -5199,6 +6066,12 @@ if (supportsStreamingDecompression) {
     if (b0 === 0xFF && b1 === 0x80) {
       if (state.phase !== 'start') return true;
       const err = bytes.length >= 3 ? bytes[2] : 0;
+      const reason = OpenDisplayBLE.uploadNackReason(0x80, err);
+      if (reason) {  // L4: the legacy path would be refused the same way
+        this.log(`PIPE_WRITE START NACK (err 0x${err.toString(16)}): ${reason}`, 'error');
+        this._abortPipeWrite(new Error(reason));
+        return true;
+      }
       // err 0x02 = compressed flag unsupported (or, on a second try / already-
       // uncompressed partial START, the partial flag itself is unknown): the
       // device answered 0x0080 (pipe works), so retry uncompressed once, or
@@ -5343,7 +6216,8 @@ if (supportsStreamingDecompression) {
 
     // Chunk data cap: frame_eff - CCM envelope (31) - seq (1) when authenticated,
     // else frame_eff - cmd (2) - seq (1). Matches device._pipe_data_size.
-    const dataSize = this.encryptionSession.authenticated ? (frameEff - 32) : (frameEff - 3);
+    const dataSize = this.sec2Link ? this.sec2Link.pipeDataSize(frameEff)
+      : (this.encryptionSession.authenticated ? (frameEff - 32) : (frameEff - 3));
     if (dataSize < 1) {
       this._abortPipeWrite(new Error(`Negotiated pipe frame ${frameEff} too small for a data byte`));
       return;
@@ -5725,7 +6599,9 @@ const PREMADE_SIMPLE_PRESETS = [
   { stem: 'reterminal-e1004', name: 'ReTerminal E1004', driverBoardId: 'reterminal-e1004', displayId: 'ep133a-spectra-1200x1600', powerId: 'battery-5000' },
   { stem: 'reterminal-e1003', name: 'ReTerminal E1003', driverBoardId: 'reterminal-e1003', displayId: 'seeed-ed103-1872x1404', powerId: 'battery-3000' },
   { stem: 'reterminal-sticky', name: 'ReTerminal Sticky', driverBoardId: 'reterminal-sticky', displayId: 'ep397-800x480', powerId: 'battery-650' },
-  { stem: 'reterminal-sticky-4gray', name: 'ReTerminal Sticky (4 gray)', driverBoardId: 'reterminal-sticky', displayId: 'ep397-800x480-4gray', powerId: 'battery-650' },
+  // The 4-gray display preset (panel 0x0046) is gone: 4-gray is an experimental gray4 mode of the
+  // BW panel (0x0045) in firmware 3.x. Old links open the BW preset.
+  { stem: 'reterminal-sticky-4gray', name: 'ReTerminal Sticky (4 gray)', driverBoardId: 'reterminal-sticky', displayId: 'ep397-800x480', powerId: 'battery-650' },
   { stem: '426kit', name: 'OpenDisplay 4.26" Mono Kit', driverBoardId: 'opendisplay-426-mono-kit', displayId: 'ep426-800x480', powerId: 'battery-2000' },
   { stem: '73kit', name: 'OpenDisplay 7.3" Color Kit', driverBoardId: 'opendisplay-73-color-kit', displayId: 'ep73-spectra-800x480', powerId: 'battery-2000' },
   { stem: 'ee02', name: 'Seeed EE02', driverBoardId: 'ee02', displayId: 'ep133a-spectra-1200x1600', powerId: 'battery-2000' }
@@ -5754,7 +6630,7 @@ function getPremadeLegacySimpleTriple(configParam) {
 }
 
 /**
- * Preset list for pages that use simple-config-presets.json (designer, battery).
+ * Preset list for pages that show the simple-config presets (designer, battery).
  */
 function getPremadeSimplePresets() {
   return PREMADE_SIMPLE_PRESETS.map((p) => ({
@@ -5778,7 +6654,8 @@ function parseSimpleConfigPixelDimension(value) {
 }
 
 /**
- * Read canvas size and color scheme for a display id from loaded simple-config-presets data.
+ * Read canvas size and color scheme for a display id from the presets
+ * (OpenDisplaySimplePresets.toLightPresets of simple_config_presets.json).
  */
 function getDisplayLayoutFromSimplePresetsDb(db, displayId) {
   if (!db || !db.displays || !displayId) return null;

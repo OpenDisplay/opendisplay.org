@@ -1,0 +1,30 @@
+{
+  "name": "OpenDisplay Firmware",
+  "version": "3.3.0",
+  "home_assistant_domain": "open_display",
+  "new_install_prompt_erase": false,
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C3",
+      "parts": [
+        {
+          "path": "opendisplay-c3-n4-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "opendisplay-c3-n4-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "opendisplay-c3-n4-ota-data.bin",
+          "offset": 57344
+        },
+        {
+          "path": "opendisplay-c3-n4-app.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}
