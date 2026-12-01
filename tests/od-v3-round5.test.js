@@ -161,3 +161,38 @@ test('H3: verifyDriveReadback accepts a 0xB3 set; syncDrivePackets writes and re
   const crc = V3.outerCrc(bytes); bytes[bytes.length - 2] = crc & 0xff; bytes[bytes.length - 1] = crc >> 8;
   assert.deepEqual(V3.verifyDriveReadback(bytes, () => null).ok, true);
 });
+
+test('M13: the 0x27 the device inserts, its read view and the unclaimed SHOW_KEY are not "not kept"', () => {
+  const P = require('../httpdocs/js/od-sec2-policy.js');
+  const size = id => ({ 1: 22, 0x27: 64 })[id] ?? null;
+  const sys = { number: 0, type: 0x01, body: new Uint8Array(22).fill(3) };
+  const s27 = (key, flags = 0, pin = 0xff, enabled = 0, marker = 0) => {
+    const b = new Uint8Array(64); b[0] = enabled; b.set(key, 1); b[19] = flags; b[20] = pin; b[21] = marker; return b;
+  };
+  const zero = new Uint8Array(16), kDev = new Uint8Array(16).fill(0x42);
+  // Claimed: written without the key, stored at rest, read back with K_dev and the stored CRC.
+  const written = P.buildBlob([sys, { number: 0, type: 0x27, body: s27(zero, 0x02) }]);
+  const stored = P.buildBlob([sys, { number: 0, type: 0x27, body: s27(new Uint8Array(16).fill(7), 0x02, 0xff, 1, 2) }]);
+  const read = P.deviceReadView(stored, { kDev });
+  assert.equal(V3.walkConfig(read, size).crcOk, false, 'the read view keeps the stored CRC');
+  assert.deepEqual({ ...V3.compareConfigs(written, read, size) }, { equal: true, reason: 'same packets' });
+  // A write with no 0x27 on a claimed device: the stored one is inserted.
+  assert.equal(V3.compareConfigs(P.buildBlob([sys]), read, size).equal, true);
+  // Unclaimed: SHOW_KEY stored as 0.
+  assert.equal(V3.compareConfigs(written, P.buildBlob([sys, { number: 0, type: 0x27, body: s27(zero) }]), size).equal, true);
+  // A reset pin in force stays when the write has none.
+  assert.equal(V3.compareConfigs(P.buildBlob([sys, { number: 0, type: 0x27, body: s27(zero) }]),
+    P.buildBlob([sys, { number: 0, type: 0x27, body: s27(kDev, 0x04, 5, 1) }]), size).equal, true);
+  // Anything else in 0x27 must be kept: the no-reset-pattern flag, the timeout.
+  const other = s27(zero); other[19] = 0x08;
+  assert.equal(V3.compareConfigs(written, P.buildBlob([sys, { number: 0, type: 0x27, body: other }]), size).equal, false);
+  const t = s27(zero, 0x02); t[17] = 9;
+  assert.equal(V3.compareConfigs(written, P.buildBlob([sys, { number: 0, type: 0x27, body: t }]), size).equal, false);
+  // Other packets are compared as before.
+  const sys2 = { number: 0, type: 0x01, body: new Uint8Array(22).fill(4) };
+  assert.equal(V3.compareConfigs(written, P.buildBlob([sys2, { number: 0, type: 0x27, body: s27(kDev, 0x02, 0xff, 1) }]), size).equal, false);
+  // The drive read-back check after a migration accepts the read view's CRC when a 0x27 is there.
+  assert.equal(V3.verifyDriveReadback(read, size).reason, 'read-back is missing 0xB1 display_panel');
+  const bad = P.buildBlob([sys]); bad[bad.length - 1] ^= 0xff;
+  assert.equal(V3.verifyDriveReadback(bad, size).reason, 'read-back CRC mismatch');
+});

@@ -1404,13 +1404,42 @@
     if (a.length === b.length && a.every((v, i) => v === b[i])) return { equal: true, reason: 'identical' };
     const wa = walkConfig(a, legacySize), wb = walkConfig(b, legacySize);
     if (!wa.ok || !wb.ok) return { equal: false, reason: 'could not parse ' + (!wa.ok ? 'written' : 'read-back') + ' config' };
+    // 0x27 is compared on its own: the device changes it on a write and on a read.
+    const s27a = wa.packets.filter(p => p.id === 0x27), s27b = wb.packets.filter(p => p.id === 0x27);
+    if (s27a.length ? s27a.length !== s27b.length : s27b.length > 1) {
+      return { equal: false, reason: `0x27 count differs (${s27a.length} written, ${s27b.length} read back)` };
+    }
+    for (let i = 0; i < s27a.length; i++) if (!sameSec27(s27a[i].body, s27b[i].body)) return { equal: false, reason: 'packet 0x27 differs' };
     const key = p => p.id + ':' + p.body;
-    const ka = wa.packets.map(key).sort(), kb = wb.packets.map(key).sort();
+    const not27 = p => p.id !== 0x27;
+    const ka = wa.packets.filter(not27).map(key).sort(), kb = wb.packets.filter(not27).map(key).sort();
     if (ka.length !== kb.length) return { equal: false, reason: `packet count differs (${ka.length} written, ${kb.length} read back)` };
     for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return { equal: false, reason: 'packet 0x' + Number(ka[i].split(':')[0]).toString(16) + ' differs' };
     if ((wa.tail && wa.tail.bytes) !== (wb.tail && wb.tail.bytes)) return { equal: false, reason: 'trailing bytes differ' };
     return { equal: true, reason: 'same packets' };
   }
+  /**
+   * Did the device keep a written 0x27 SecurityConfig? The device sets these itself (SECURITY_V2
+   * § 10.2-10.6, Firmware_Unified od_cfg_policy.c): encryption_enabled, the key and the at-rest
+   * marker (a claimed read view returns K_dev; a write with no 0x27 on a claimed device gets the
+   * stored one inserted), SHOW_KEY_ON_SCREEN stored 0 while unclaimed, and a reset pin in force
+   * stays when the write has none. Everything else must be as written.
+   */
+  function sameSec27(writtenHex, readHex) {
+    const a = hexToBytes(writtenHex), b = hexToBytes(readHex);
+    if (a.length !== b.length || a.length < 22) return writtenHex === readHex;
+    const stickyPin = (b[19] & 0x04) && !(a[19] & 0x04);
+    for (const x of [a, b]) {
+      x[0] = 0; x.fill(0, 1, 17); x[21] = 0; x[19] &= ~0x02;
+      if (stickyPin) { x[19] &= ~0x3c; x[20] = 0; }
+    }
+    return a.every((v, i) => v === b[i]);
+  }
+  /**
+   * A read-back's CRC: a claimed device's read view substitutes the 0x27 fields and keeps the
+   * CRC of the stored (at-rest) form, so with a 0x27 present a mismatch is expected.
+   */
+  function readBackCrcExpected(w) { return w.crcOk || w.packets.some(p => p.id === 0x27); }
   /**
    * After a migration write: the read-back must carry 0xB1 and at least one 0xAE, or, for a
    * built-in controller panel, its 0xB3 display_controller (no 0xB1 there).
@@ -1418,7 +1447,7 @@
   function verifyDriveReadback(readBack, legacySize) {
     const w = walkConfig(readBack, legacySize);
     if (!w.ok) return { ok: false, reason: 'read-back did not parse: ' + w.error };
-    if (!w.crcOk) return { ok: false, reason: 'read-back CRC mismatch' };
+    if (!readBackCrcExpected(w)) return { ok: false, reason: 'read-back CRC mismatch' };
     if (w.packets.some(p => p.id === 0xB3)) return { ok: true, reason: 'display controller packet present' };
     const hasB1 = w.packets.some(p => p.id === 0xB1), hasAE = w.packets.some(p => p.id === 0xAE);
     if (!hasB1 || !hasAE) return { ok: false, reason: 'read-back is missing ' + (!hasB1 ? '0xB1 display_panel' : '0xAE display_mode') };
@@ -1583,7 +1612,7 @@
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,
     identifyPreset, planMigration, applyMigration, describePlan,
     FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields, v2DisplayFields,
-    crc16ccitt, outerCrc, walkConfig, compareConfigs, verifyDriveReadback,
+    crc16ccitt, outerCrc, walkConfig, compareConfigs, sameSec27, verifyDriveReadback,
     parseReadIdent, NACK, explainNack, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
     makeBackup, parseBackup, backupFileName
   };
