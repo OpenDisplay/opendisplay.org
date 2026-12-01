@@ -317,7 +317,7 @@ test('secrets on an unclaimed device: refused, or written without them; then aft
   const blob = P.buildBlob([sysPkt(), wifiPkt()]);
   await w.ble.writeConfig(blob);
   assert.ok(dev.config, 'written');
-  assert.equal(P.scanSecrets(P.walk(dev.config).packets).hasSecret, false, 'without the secrets');
+  assert.equal(P.scanSecrets(dev.config).hasSecret, false, 'without the secrets');
   assert.equal(S.bytesToHex(w.TbSec2._state().pendingSecrets), S.bytesToHex(blob));
   // Cancel: nothing written.
   const w2 = world({ dev: new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' }), answers: [() => ({ button: 'cancel' })] });
@@ -325,6 +325,28 @@ test('secrets on an unclaimed device: refused, or written without them; then aft
   await w2.connect();
   await assert.rejects(w2.ble.writeConfig(blob), /Claim this device first/);
   assert.equal(w2.dev.config, null);
+});
+
+test('H2: after the claim, the stripped secrets are written in full and the session status says claimed', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
+  dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x00, 0x29, 0, 0, 0, 0, 0);
+  const w = world({ dev, answers: [
+    () => ({ button: 'strip' }),
+    (dlg, W) => ({ button: 'ok', value: S.formatCode(W.dev.lastCode) }),
+    dlg => { assert.match(dlg.text(), /WiFi password and FindMy keys now/); return { button: 'ok' }; }
+  ] });
+  w.ctx.tbWantsKey = () => true;
+  await w.connect();
+  const blob = P.buildBlob([sysPkt(), wifiPkt()]);
+  await w.ble.writeConfig(blob);
+  assert.equal(P.scanSecrets(dev.config).hasSecret, false, 'stripped before the claim');
+  const ok = await w.TbSec2.claim();
+  assert.equal(ok, true);
+  assert.equal(dev.claimed, true);
+  assert.equal(w.ble.sec2Link.session.status.claimed, true, 'status refreshed after the claim');
+  assert.equal(P.scanSecrets(dev.config).hasSecret, true, 'the secrets reached the device');
+  assert.equal(w.TbSec2._state().pendingSecrets, null);
+  assert.ok(w.logs.some(([, m]) => /Secrets written/.test(m)));
 });
 
 test('SHOW_KEY_ON_SCREEN asks for confirmation with the required warning', async () => {

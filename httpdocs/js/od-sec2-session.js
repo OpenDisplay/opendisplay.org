@@ -286,6 +286,10 @@
       this.key = keyHex; this.keyLegacy = false;
       this.store.promote(this.name, keyHex, { uid: st.uidHex });
       if (checked) this.store.setDisplaySeen(this.name);
+      // The status read before the claim says unclaimed; everything after (the secrets write, the
+      // on-demand session) reads this.status. Record what CONFIRM proved: claimed, by us, with a
+      // session open. No plaintext SEC_STATUS here: everything after the claim goes sealed.
+      this.status = Object.assign({}, st, { state: S.STATE.CLAIMED, stateName: 'CLAIMED', claimed: true, unclaimed: false, sessionActive: true });
       return { key: keyHex, codeChecked: checked, timeoutS: done.timeoutS };
     }
     async _abortClaim(cc) {
