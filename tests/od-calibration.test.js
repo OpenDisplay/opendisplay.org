@@ -14,6 +14,7 @@ const ROOT = path.join(__dirname, '..', 'httpdocs');
 const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'ble-common.js'), 'utf8') + ';this.OD = OpenDisplayBLE;', ctx);
+ctx.OpenDisplayFrameLayout = require('../httpdocs/js/od-frame-layout.js');
 const ble = Object.create(ctx.OD.prototype);
 ble.log = () => {};
 
@@ -223,13 +224,55 @@ test('0xB0 cal_flags bit 1 (structs 2.4): 3-bit codes are decoded, and never use
   const m = ble.extractDriveModes(parsed).modes[0];
   assert.equal(m.palette.codeBits, 3);
   assert.equal(JSON.stringify(m.palette.codes), JSON.stringify([0, 1, 2, 3, 5, 6].map(k => [k, 5])));
-  assert.equal(m.uploadable, false);
-  assert.match(m.needs, /6-colour multi-pass/);
+  // Multi-pass with 3-bit codes is uploadable; its pass frames need the display's 4 bpp scheme.
+  assert.equal(m.uploadable, true);
+  assert.equal(m.needs, null);
   assert.throws(() => ble.encodeCanvasMultipass({}, m.palette), /3-bit panel codes/);
+  assert.throws(() => ble.encodeCanvasMultipass({}, m.palette, null, 0, null, 0), /3-bit panel codes/);
   // A 2-bit palette still decodes as before.
   const two = modesOf(BWRY).modes[0];
   assert.equal(two.palette.codeBits, 2);
   // Single-pass: a 3-bit palette is refused with a reason.
   const one = { name: 'full', passes: 1, palette: Object.assign({}, m.palette, { codes: m.palette.codes.map(c => [c[0]]) }) };
   assert.match(C.unitPalette(one, 3).reason, /3-bit panel codes/);
+});
+
+test('3-bit multi-pass (Spectra 6 colour20): each pass is a 4 bpp frame of the display scheme', () => {
+  // Entry 0: black then white (codes 0, 1); entry 1: white then hold (1, 4); Lab far apart.
+  const entries = [
+    { code: 0 | (1 << 3), lab: [5, 0, 0] },
+    { code: 1 | (4 << 3), lab: [95, 0, 0] },
+  ];
+  const body = calBody(0, true, entries);
+  body[2] |= 0x02;
+  const m = ble.extractDriveModes({ packets: [
+    { id: 0xAE, data: modeBody(0, 'colour20', 2) },
+    { id: 0xB0, data: body },
+  ] }).modes[0];
+  // 4x2 canvas: left half black, right half white.
+  const W = 4, H = 2, px = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) { const v = (i % W) < 2 ? 0 : 255; px.set([v, v, v, 255], i * 4); }
+  const canvas = { width: W, height: H, getContext: () => ({ getImageData: () => ({ width: W, height: H, data: px }) }) };
+  const out = Array.from(ble.encodeCanvasMultipass(canvas, m.palette, null, 0, null, 4));
+  // Two passes of 4x2 at 4 bpp = 4 bytes each, high nibble first.
+  assert.deepEqual(out, [0x00, 0x11, 0x00, 0x11, 0x11, 0x44, 0x11, 0x44]);
+});
+
+test('the 0xAE tail EXPERIMENTAL flag is read; the pages warn before such a mode', () => {
+  const ae = modeBody(3, 'colour16', 3, 10);
+  ae.push(1, 0x01, 0, 0);   // v1 tail: ext_version 1, mode_flags EXPERIMENTAL
+  const plain = modeBody(0, 'full', 1);
+  plain.push(1, 0x00, 0, 0);
+  const { modes } = ble.extractDriveModes({ packets: [{ id: 0xAE, data: plain }, { id: 0xAE, data: ae }] });
+  assert.equal(modes.find(x => x.modeIndex === 3).experimental, true);
+  assert.equal(modes.find(x => x.modeIndex === 0).experimental, false);
+  const warn = ctx.OD.experimentalModeWarning({ name: 'partial_bw' });
+  assert.match(warn, /experimental/);
+  assert.match(warn, /held/);
+  for (const p of ['firmware/display/index.html', 'designer/index.html']) {
+    const html = fs.readFileSync(path.join(ROOT, p), 'utf8');
+    assert.ok(html.includes('OpenDisplayBLE.experimentalModeWarning(m)'), p + ' asks before an experimental mode');
+    assert.ok(html.includes("' (experimental)'"), p + ' labels experimental modes');
+    assert.ok(html.includes('multipassFrameScheme'), p + ' passes the display scheme for 3-bit passes');
+  }
 });

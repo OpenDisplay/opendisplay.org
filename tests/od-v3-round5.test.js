@@ -213,3 +213,25 @@ test('M7: frame packing follows the config while the firmware version is unknown
     assert.match(fn, /deviceIsConfigDriven\(\w+, deviceDriveModes\)/, f);
   }
 });
+
+test('BLE tester: a single-pass drive mode with its own colour scheme is encoded in that scheme (E1003 gray16)', () => {
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const page = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'firmware', 'display', 'index.html'), 'utf8');
+  const fn = name => {
+    const i = page.indexOf('function ' + name + '(');
+    let d = 0, k = page.indexOf('{', i);
+    for (let j = k; j < page.length; j++) { if (page[j] === '{') d++; else if (page[j] === '}' && --d === 0) return page.slice(i, j + 1); }
+    throw new Error(name);
+  };
+  const sel = { colorSchemeSelect: { value: '0', disabled: false }, driveModeSelect: { value: '2', disabled: false } };
+  const ctx = { document: { getElementById: id => sel[id] }, deviceDriveModes: { modes: [
+    { modeIndex: 0, passes: 1, colorScheme: 0xFF }, { modeIndex: 2, passes: 1, colorScheme: 6 }, { modeIndex: 9, passes: 3, colorScheme: 10 }] } };
+  vm.runInNewContext(fn('selectedDriveMode') + fn('currentColorScheme') + ';this.cs = currentColorScheme;', ctx);
+  assert.equal(ctx.cs(), 6, 'gray16 draws in 16 greys on a panel set up monochrome');
+  sel.driveModeSelect.value = '0';
+  assert.equal(ctx.cs(), 0, 'mode 0 (0xFF): the display\'s scheme');
+  sel.driveModeSelect.value = '9';
+  assert.equal(ctx.cs(), 0, 'multi-pass keeps its own path');
+  sel.driveModeSelect.disabled = true;
+  assert.equal(ctx.cs(), 0);
+});

@@ -4238,7 +4238,16 @@ class OpenDisplayBLE {
         // this mode's pass count per triple.
         cal.codes = cal.codes.map((t) => t.slice(0, passes));
       }
+      // 0xAE tail v1 after seq (structs 2.9): [ext_version=1][mode_flags]...; bit0 EXPERIMENTAL,
+      // bit1 AREA, bit2 FAST (od-v3.js parseModeBody reads the same bytes).
+      const seqLen = (d[35] | (d[36] << 8)) & 0x7FFF;
+      const tailAt = 37 + seqLen;
+      const modeFlags = d.length > tailAt + 1 && d[tailAt] === 1 ? d[tailAt + 1] : 0;
+      // 2-bit codes pack as BWRY pass frames, 3-bit codes (Spectra 6) as the display's own 4 bpp
+      // frame per pass; 4-bit codes are single-pass IT8951 palettes.
+      const multiOk = !!cal && (cal.codeBits === 2 || cal.codeBits === 3);
       out.modes.push({
+        experimental: (modeFlags & 0x01) !== 0, area: (modeFlags & 0x02) !== 0, fastFlag: (modeFlags & 0x04) !== 0,
         modeIndex, name: name || `mode ${modeIndex}`, passes,
         colorScheme: d[14],
         tempMinC: d[16] > 127 ? d[16] - 256 : d[16],
@@ -4251,10 +4260,9 @@ class OpenDisplayBLE {
         // A multi-pass mode without a measured palette cannot be uploaded to:
         // the per-unit colours would have to be guessed. Nor can one whose palette has
         // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
-        uploadable: passes === 1 || (!!cal && cal.codeBits === 2),
-        needs: passes === 1 || (!!cal && cal.codeBits === 2) ? null
-          : (cal ? (cal.codeBits === 3 ? '6-colour multi-pass' : cal.codeBits + '-bit codes')
-            + ' (not supported here yet)' : 'needs calibration')
+        uploadable: passes === 1 || multiOk,
+        needs: passes === 1 || multiOk ? null
+          : (cal ? cal.codeBits + '-bit codes (not supported here yet)' : 'needs calibration')
       });
     }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
@@ -4270,7 +4278,7 @@ class OpenDisplayBLE {
     return lib;
   }
 
-  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null) {
+  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null) {
     if (!palette || !Array.isArray(palette.codes) || !palette.codes.length) {
       throw new Error(
         'bwry16 needs the measured palette from the device (config packet 0xB0). ' +
@@ -4278,8 +4286,15 @@ class OpenDisplayBLE {
         'are per-unit so there is no safe default to fall back to.'
       );
     }
-    if (palette.codeBits === 3 || palette.codeBits === 4) {
-      throw new Error('This mode\'s palette has ' + palette.codeBits + '-bit panel codes; this page encodes 2-bit pass frames only.');
+    if (palette.codeBits === 4) {
+      throw new Error('This mode\'s palette has 4-bit panel codes; multi-pass frames are encoded with 2- or 3-bit codes only.');
+    }
+    // 3-bit codes (cal_flags CODES_3BIT, structs 2.4; Spectra 6 colour20/colour24): each pass is an
+    // ordinary frame of the display's own scheme (BWGBRY nibbles, its 0x20 frame layout), the code
+    // the panel value (Firmware_Unified docs/REFRESH_MODES.md "Multi-pass Spectra 6").
+    const threeBit = palette.codeBits === 3;
+    if (threeBit && !(frameScheme != null && OpenDisplayBLE.frameLayoutLib().SCHEME_BITS[Number(frameScheme)] >= 3)) {
+      throw new Error('A mode with 3-bit panel codes needs the display\'s colour scheme (4 bits per pixel) for its pass frames.');
     }
     if (palette.lab && palette.lab.length !== palette.codes.length) {
       throw new Error(
@@ -4333,7 +4348,14 @@ class OpenDisplayBLE {
     for (let p = 0; p < passes; p++) {
       const codes = new Uint8Array(w * h);
       for (let i = 0; i < w * h; i++) {
-        codes[i] = palette.codes[idx[i]][p] & 3;
+        codes[i] = palette.codes[idx[i]][p] & (threeBit ? 7 : 3);
+      }
+      if (threeBit) {
+        const FL = OpenDisplayBLE.frameLayoutLib();
+        const r = this._rotateCodes(codes, w, h, rotation);
+        const frame = FL.packFrame(r.codes, r.w, r.h, Number(frameScheme), frameLayout || FL.IDENTITY, { white: 1 });
+        for (let i = 0; i < frame.length; i++) out.push(frame[i]);
+        continue;
       }
       // Each pass is packed with the device's frame layout (3.x), passes concatenated as before.
       const frame = frameLayout
@@ -4383,11 +4405,10 @@ class OpenDisplayBLE {
     return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
   }
 
-  /** Rotate like packWireCodes2bpp, then lay the 2-bit codes out with a 3.2 frame layout. */
-  _layOutRotated2bpp(codes, w, h, rotation, frameLayout, white) {
-    let src = codes, sw = w, sh = h;
+  /** Per-pixel codes rotated as packWireCodes2bpp does: {codes, w, h}. */
+  _rotateCodes(codes, w, h, rotation) {
     if (rotation === 1 || rotation === 3) {
-      src = new Uint8Array(w * h);
+      const src = new Uint8Array(w * h);
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const nx = rotation === 1 ? h - 1 - y : y;
@@ -4395,13 +4416,35 @@ class OpenDisplayBLE {
           src[ny * h + nx] = codes[y * w + x];
         }
       }
-      sw = h; sh = w;
-    } else if (rotation === 2) {
-      src = new Uint8Array(w * h);
-      for (let i = 0; i < w * h; i++) src[i] = codes[w * h - 1 - i];
+      return { codes: src, w: h, h: w };
     }
-    return OpenDisplayBLE.frameLayoutLib().layOutPlane(src, sw, sh, 2, frameLayout, { white });
+    if (rotation === 2) {
+      const src = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) src[i] = codes[w * h - 1 - i];
+      return { codes: src, w, h };
+    }
+    return { codes, w, h };
   }
+
+  /**
+   * The warning shown before an EXPERIMENTAL drive mode (0xAE tail bit0) is used. Those modes come
+   * from lab work: checked on a few panels, by eye.
+   */
+  static experimentalModeWarning(mode) {
+    return `"${mode.name}" is an experimental drive mode. It was checked on a few panels only, by eye. `
+      + 'It can leave ghosting or faded colours, and a later normal refresh may be needed to clean the panel. '
+      + (/partial|changed/i.test(mode.name)
+        ? 'This page sends it a whole new frame; it does not yet mark unchanged pixels to be held. '
+        : '')
+      + 'Outside its temperature range the display uses its standard mode instead. Use it?';
+  }
+
+  /** Rotate like packWireCodes2bpp, then lay the 2-bit codes out with a 3.2 frame layout. */
+  _layOutRotated2bpp(codes, w, h, rotation, frameLayout, white) {
+    const r = this._rotateCodes(codes, w, h, rotation);
+    return OpenDisplayBLE.frameLayoutLib().layOutPlane(r.codes, r.w, r.h, 2, frameLayout, { white });
+  }
+
 
   /** Pack per-pixel 2-bit codes MSB-first, 4 pixels per byte, with rotation. */
   packWireCodes2bpp(codes, w, h, rotation = 0) {
@@ -5034,6 +5077,8 @@ class OpenDisplayBLE {
       // website never has to carry a per-unit palette or guess a mode number.
       multipassPalette = null,
       driveModeIndex = null,
+      // The display's own 0x20 colour scheme: the pass frame format of a 3-bit multi-pass mode.
+      multipassFrameScheme = null,
       onProgress = null,
       onComplete = null,
       onStatusChange = null
@@ -5063,7 +5108,10 @@ class OpenDisplayBLE {
       this.log('This panel takes its frame in a split or reordered layout: sending a full frame instead of a partial update.', 'info');
       partialMode = PARTIAL_UPDATE_NONE;
     }
-    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0;
+    // A named drive mode other than 0 is a full write in that mode (0x0085); a partial update
+    // (0x0076 / PIPE partial) cannot name one.
+    const namedMode = driveModeIndex !== null && driveModeIndex !== undefined && (driveModeIndex & 0xFF) !== 0;
+    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0 && !namedMode;
     let paletteBuffer = null;
     let paletteWidth = 0;
     let paletteHeight = 0;
@@ -5089,7 +5137,7 @@ class OpenDisplayBLE {
       }
       const byteData = isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
-                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout)
+                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme)
         : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout);
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
@@ -5127,7 +5175,10 @@ class OpenDisplayBLE {
       // form here and the compressed branch then rebuilt it as '0070', so a
       // multi-pass upload silently went out on the legacy opcode and the device
       // answered FF 70 -- it had been told nothing about the mode or the 3x size.
-      const useDriveWrite = isMultipass;
+      // A single-pass mode other than 0 needs 0x0085 too: 0x0070 (and PIPE 0x0080) cannot name a
+      // mode, so the device would draw mode 0 in the display's own colour scheme (an IT8951
+      // panel's "gray16" sent that way came out as mode 0 "full", monochrome).
+      const useDriveWrite = isMultipass || namedMode;
       let startPrefixHex = '0070';
       let requestedDriveMode = null;
       if (useDriveWrite) {
@@ -5690,6 +5741,8 @@ class OpenDisplayBLE {
    * has not already probed the device as pipe-unsupported.
    */
   _pipeEligible(prepared) {
+    // PIPE START cannot name a drive mode; an upload that does goes out on 0x0085.
+    if (prepared.requestedDriveMode != null) return false;
     return prepared.transmissionModes != null &&
            (prepared.transmissionModes & TRANSMISSION_MODE_PIPE_WRITE) !== 0 &&
            !(this.pipeProbe.probed && !this.pipeProbe.supported);
