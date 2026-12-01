@@ -552,3 +552,15 @@ test('M11: a display seen on SEC2 that answers like 2.x now is never sent the v1
   await assert.rejects(w.ble.ensureAuthenticated(), /secure sessions/);
   assert.equal(w.v1Calls(), 0, 'no v1 login');
 });
+
+test('Low: the Security button reports a failure instead of an unhandled rejection', async () => {
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708') });
+  const w = world({ dev, answers: [() => ({ button: 'no_key' })] });
+  await w.connect();
+  w.TbSec2.addSecurityButton && w.TbSec2.addSecurityButton();
+  const btn = w.ctx.document.getElementById('bleConnectionPanel').children.find(c => c.id === 'tbSecurityBtn');
+  assert.ok(btn, 'the button is there');
+  w.ble.sec2Link.own = async () => { throw new Error('link lost'); };
+  await btn.onclick();
+  assert.ok(w.flashes.some(m => /link lost/.test(m)));
+});

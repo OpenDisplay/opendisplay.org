@@ -596,7 +596,11 @@
     if (!bar || doc.getElementById('tbSecurityBtn')) return;
     const b = doc.createElement('button');
     b.type = 'button'; b.id = 'tbSecurityBtn'; b.className = 'bt-btn bt-btn--outline'; b.textContent = 'Security';
-    b.onclick = () => securityMenu();
+    // A failed status read, claim or key operation is reported, never left as an unhandled rejection.
+    b.onclick = () => securityMenu().catch(e => {
+      const m = e && e.textKey ? txt(e.textKey) : (e && e.message) || String(e);
+      addLog('Security: ' + m, 'error'); tbFlash(m);
+    });
     bar.appendChild(b);
   }
   /** The "waiting to be claimed" scan option next to the name filter (degrades to the name filter). */
