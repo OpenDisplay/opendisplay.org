@@ -573,20 +573,3 @@ test('Low: a previous device\'s NEEDS_MIGRATION does not carry over to a device 
   await vm.runInContext('tbRefreshIdent()', w.ctx);
   assert.equal(w.ctx.bleLib.deviceNeedsMigration, false);
 });
-
-test('2.x display: 0x02 byte 16 is reserved, so a non-zero byte locks nothing (OpenDisplay § 11.2 MUST 13)', async () => {
-  const w = makeWorld({ packets: carried(), firmware: '2.27.1' });
-  await vm.runInContext('tbRefreshIdent()', w.ctx);
-  vm.runInContext('tbReadFirmwareFlags = 0x03', w.ctx);
-  const kind = vm.runInContext('tbStandardKind()', w.ctx);
-  assert.equal(kind.thirdParty, false);
-  assert.equal(kind.configReadOnly, false);
-  const perms = vm.runInContext('tbStandardPermissions()', w.ctx);
-  assert.equal(perms.configWrite, true);
-  assert.equal(perms.presets, true);
-  assert.equal(perms.firmwareUpdate, true);
-  // The same byte on a 3.x display without IDENT still counts.
-  const w3 = makeWorld({ packets: carried(), firmware: '3.2.0' });
-  vm.runInContext('tbReadFirmwareFlags = 0x03', w3.ctx);
-  assert.equal(vm.runInContext('tbStandardPermissions()', w3.ctx).configWrite, false);
-});

@@ -83,9 +83,7 @@ function tbNoteDeviceConfigRead() {
 }
 function tbStandardKind() {
   if (!tbConnected() || tbReadFirmwareFlags == null && !tbDeviceIdent) return null;
-  // 2.x: 0x02 byte 16 is reserved there and ignored (§ 11.2 MUST 13).
-  const version = tbDeviceGeneration() === 'v2' ? { major: 2 } : null;
-  return V3.firmwareKind({ ident: tbDeviceIdent, firmwareFlags: tbReadFirmwareFlags || 0, version });
+  return V3.firmwareKind({ ident: tbDeviceIdent, firmwareFlags: tbReadFirmwareFlags || 0 });
 }
 /** § 11.7 matrix for the connected device; everything allowed when no device is connected. */
 function tbStandardPermissions() {

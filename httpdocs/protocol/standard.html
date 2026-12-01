@@ -90,9 +90,7 @@
       <li>A client conforms when it meets every client MUST below.</li>
       <li><strong>Old firmware</strong> (Firmware_Unified 3.0.0-3.3.x, Firmware_NRF 3.0.1) does not fully conform.
         Clients must still work with it. The one exception: retired colour scheme 8, which conforming clients refuse.</li>
-      <li><strong>Firmware 2.x</strong> (<code>0x0043</code> major 2 or lower) does not conform either. Clients must
-        still work with a 2.x display that needs no special handling (<a href="#legacy">see below</a>); a 2.x display that
-        does need it is out of scope, and a client may support it or refuse with a message.</li>
+      <li>Firmware 2.x is out of scope.</li>
     </ul>  </div>
 
   <div class="col panel">
@@ -171,14 +169,11 @@
         on without it and assume no security unless the advertisement or a refusal says otherwise. With firmware target
         <code>0x80</code>, read nothing about the protocol from <code>0x0043</code>.</li>
       <li><strong>Detect security</strong> (an upload-only client has no keys): stop with a clear message when the
-        advertisement shows claimed (status bit 3), or claim mode (bit 2) on a display that is not 2.x, READ_IDENT
-        flags <code>0x10</code>/<code>0x20</code> are set, mDNS says <code>tls=1</code>, or a reply is
-        <code>00 &lt;cmd&gt; FE</code>, <code>00 &lt;cmd&gt; FF</code> (a 2.x decrypt failure) or
-        <code>FF &lt;cmd&gt; FD</code>. On 2.x, bit 2 means "connection requested", not claim mode. Claim
+        advertisement shows claim mode or claimed, READ_IDENT flags <code>0x10</code>/<code>0x20</code> are set, mDNS
+        says <code>tls=1</code>, or a reply is <code>00 &lt;cmd&gt; FE</code> or <code>FF &lt;cmd&gt; FD</code>. Claim
         mode means "setup in progress, try later"; claimed means "needs the owner's key".</li>
       <li><strong>Read the config</strong> with <code>0x0040</code>: reassemble chunks by number, drop exact repeats;
-        <code>FF 40 00 00</code> or total 0 (some 2.x firmware sends <code>00 40 00 00 00 00</code>) means no config
-        (no upload). A <code>0x26</code> with exactly 65 bytes left before the CRC is the 2.x Wi-Fi form. Require packets <code>0x01</code>,
+        <code>FF 40 00 00</code> or total 0 means no config (no upload). Require packets <code>0x01</code>,
         <code>0x02</code>, <code>0x04</code> and <code>0x20</code>; use the <code>0x20</code> with instance 0. A CRC
         mismatch should be logged, not fatal.</li>
       <li><strong>Use only what the standard names:</strong> from <code>0x20</code> width, height, rotation, colour
@@ -200,33 +195,13 @@
         the configuration is read-only; <code>FF &lt;cmd&gt; FE</code> frame too long (a client bug).</li>
       <li><strong>Respect <code>firmware_flags</code></strong> when offering config writes, presets, firmware updates
         or factory reset (an upload-only client may ignore them). When writing <code>0x02</code> back, keep byte 16 as
-        read. On a 2.x display byte 16 is reserved: ignore it and treat the display as OpenDisplay firmware.</li>
+        read.</li>
     </ul>
-    <p class="std-note"><strong>Should:</strong> read <code>0x0043</code> for diagnostics; skip claimed displays (advertising
-      status bit 3) before connecting, but do not hide a display for bit 2 alone, since on 2.x it means "connection
-      requested"; implement every standard colour scheme; show the
+    <p class="std-note"><strong>Should:</strong> read <code>0x0043</code> for diagnostics; skip claim-mode or claimed
+      displays from their advertisement before connecting; implement every standard colour scheme; show the
       manufacturer and firmware version for a third-party display.<br>
       <strong>May:</strong> compress (zlib, window of at most 512 bytes) when transmission modes bit 0 or bit 1 is set,
       and retry once uncompressed on <code>FF 70</code>.</p>
-  </div>
-
-  <div class="col panel">
-    <h2 id="legacy">2.x displays</h2>
-    <p class="intro-text">
-      Firmware 2.x (OpenDisplay Firmware 2.x on ESP32 and nRF52840, Firmware_Silabs 2.x, Firmware_NRF54 1.x) has no
-      READ_IDENT, so a client recognises it by <code>0x0043</code> reporting major version 2 or lower. Clients must still
-      upload to such a display when all of these hold:
-    </p>
-    <ul class="std-list">
-      <li>bytes 33-45 of the <code>0x20</code> packet are all zero (2.x ignores the frame layout);</li>
-      <li>the colour scheme is 0, 1, 2, 3, 4 or 6 (GRAY4 and scheme 7 are packed differently on 2.x);</li>
-      <li><code>pixel_width</code> x bits per pixel is a multiple of 8 (some 2.x firmware sizes the frame without row
-        padding); a client may send an unaligned width but should warn;</li>
-      <li>for BWRY the identity colour map is right. 2.x has no <code>0xB1</code>; panels <code>0x001D</code> and
-        <code>0x001E</code> swap yellow and red, and a client must either apply that swap or refuse.</li>
-    </ul>
-    <p class="std-note">Everything else works with the client rules above unchanged: no READ_IDENT, 230-byte chunks,
-      a 130 s wait for the refresh result, auto-end and a late end acknowledgement, the same LAN service and framing.</p>
   </div>
 
   <div class="col panel">
