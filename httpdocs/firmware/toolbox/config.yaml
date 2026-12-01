@@ -349,7 +349,9 @@ ble_proto:
               manufacturer_id
           1:
             name: config_read_only
-            description: The configuration can only be read; config writes are refused
+            description: The configuration can only be read; config writes are refused with
+              OD_ERR_CONFIG_READ_ONLY (0x02). On OpenDisplay firmware a lock that only a factory reset or
+              a reflash clears
           2:
             name: reserved_2
           3:
@@ -997,10 +999,10 @@ ble_proto:
         bits:
           0:
             name: streaming_decompression
-            description: Streaming zlib decompression with a 512-byte DEFLATE window (requires zip).
+            description: The display inflates a compressed upload START (zlib, window at most 512 bytes, no preset dictionary). The compression signal; writers set this bit.
           1:
             name: zip
-            description: zip compressed transfer
+            description: Deprecated alias of bit 0 (structs 2.15). Displays and clients treat bit 0 OR bit 1 as compression support; writers leave it clear.
           2:
             name: g5
             description: group 5 compression(not yet implemented)
@@ -2084,7 +2086,8 @@ ble_proto:
   # know an id steps over it by its length. Bodies are generated from the panel database
   # (Firmware_Unified panels/generated/drive_presets.json), never hand-edited, so the editor shows
   # them read-only. `head` is the fixed part of the body; `tail` is the variable part after it.
-  # Source of truth: Firmware_Unified shared/protocol/opendisplay_structs.h (1.6).
+  # Source of truth: opendisplay-protocol src/opendisplay_structs.h (structs 2.15; Firmware_Unified
+  # vendors it as shared/protocol/opendisplay_structs.h).
   length_prefixed_types:
     174:
       name: display_mode
@@ -2128,11 +2131,11 @@ ble_proto:
       max_instances: 4
       head:
       - {name: instance_number, size: 1, description: Display instance}
-      - {name: panel_flags, size: 1, description: 'Bit 0: BUSY line usable (else busy_fixed_delay_ms); bit 1: panel honours custom waveforms'}
+      - {name: panel_flags, size: 1, description: 'Bit 0: BUSY line usable (else busy_fixed_delay_ms); bit 1: panel honours custom waveforms; bit 2 (OD_PANEL_FLAG_GRAY4_MAP, structs 2.15): code_map is also the GRAY4 level map (level 0 black .. 3 white). Clear: GRAY4 uses (3,2,1,0) for panel_ic 0x0028 / 0x0048 and (3,1,2,0) for every other panel'}
       - {name: busy_idle_level, size: 1, description: Pin level meaning not busy}
       - {name: busy_timeout_ms, size: 2, description: Poll ceiling when BUSY is usable}
       - {name: busy_fixed_delay_ms, size: 2, description: Blind wait when it is not}
-      - {name: code_map, size: 4, description: 'Logical colour index -> panel 2-bit code for the 4-colour path. Applied by the HOST when encoding (3.x). Never applied to packet 176 codes.'}
+      - {name: code_map, size: 4, description: 'Logical colour index -> panel 2-bit code for the 4-colour path (BWRY), and for GRAY4 when panel_flags bit 2 is set. Applied by the HOST when encoding (3.x). Never applied to packet 176 codes.'}
       - {name: mode_count, size: 1, description: Number of display_mode packets for this display}
       - {name: sleep_seq_len, size: 1, description: Byte length of the sleep sequence that follows}
       tail: {name: sleep_seq, description: Sleep sequence bytecode}

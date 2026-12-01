@@ -28,7 +28,7 @@ const CONFIG_WRITE_ACK_TIMEOUT_MS = 15000;
 // Timeout (ms) to wait for each direct-write ack (start 0x70/0x76, chunk 0x71,
 // end 0x72) from the device. A stalled transfer that never gets a response aborts
 // the upload instead of leaving the UI stuck at "Uploading N%" forever.
-// OpenDisplay § 1.2 MUST 3 sets the minimum waits: START 10 s, each DATA 30 s, END 90 s,
+// OpenDisplay § 11.2 MUST 3 sets the minimum waits: START 10 s, each DATA 30 s, END 90 s,
 // and 130 s for the refresh result (00 73 / 00 74) after END.
 const DIRECT_WRITE_ACK_TIMEOUT_MS = 15000;
 const DIRECT_WRITE_CHUNK_ACK_TIMEOUT_MS = 30000;
@@ -2534,7 +2534,7 @@ class OpenDisplayBLE {
       return true;
     }
     
-    // Config read error (0xFF 0x40). FF 40 00 00 = no stored config (OpenDisplay § 1.1 MUST 5).
+    // Config read error (0xFF 0x40). FF 40 00 00 = no stored config (OpenDisplay § 11.1 MUST 5).
     if (responseType === 0xFF && command === 0x40) {
       const noConfig = bytes.length === 4 && bytes[2] === 0x00 && bytes[3] === 0x00;
       this.log(noConfig ? 'The device has no stored configuration' : 'Config read failed on device', noConfig ? 'warning' : 'error');
@@ -2550,7 +2550,7 @@ class OpenDisplayBLE {
       const chunkNumber = bytes[2] | (bytes[3] << 8);
       
       if (chunkNumber === 0 && bytes.length >= 6 && (bytes[4] | (bytes[5] << 8)) === 0) {
-        // total = 0: an empty config. Same meaning as FF 40 00 00 (OpenDisplay § 1.2 MUST 6).
+        // total = 0: an empty config. Same meaning as FF 40 00 00 (OpenDisplay § 11.2 MUST 6).
         this.log('The device has no stored configuration (total 0)', 'warning');
         this._finishConfigRead(null, OpenDisplayBLE.configReadError(true));
         return true;
@@ -2701,7 +2701,7 @@ class OpenDisplayBLE {
     if (responseType === 0xFF) {
       // 3.0 NACK bytes: 0x01 busy drawing (retry), 0x10 secrets need a claim, 0x11 other key.
       const code = bytes.length >= 3 ? bytes[2] : null;
-      // 0x02 OD_ERR_CONFIG_READ_ONLY (OpenDisplay § 1.2 MUST 12): the configuration is read-only.
+      // 0x02 OD_ERR_CONFIG_READ_ONLY (OpenDisplay § 11.2 MUST 12): the configuration is read-only.
       const why = { 0x01: ' (display busy drawing; retry)', 0x02: ' (the configuration is read-only)',
         0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
         0xFE: ' (frame too long for the display)' }[code] || '';
@@ -3611,7 +3611,7 @@ class OpenDisplayBLE {
     };
     st.active = true;
     st.onComplete = done;
-    // Never wait forever (OpenDisplay § 1.2 MUST 3): a silent or refusing device ends the read.
+    // Never wait forever (OpenDisplay § 11.2 MUST 3): a silent or refusing device ends the read.
     st.timer = setTimeout(() => {
       if (st.onComplete !== done || !st.active) return;
       st.active = false;
@@ -4076,7 +4076,7 @@ class OpenDisplayBLE {
       }
       return codes;
     }
-    // GRAY4 (scheme 5) with a code map on the wire (OpenDisplay § 1.5): codeMap4[level] is the
+    // GRAY4 (scheme 5) with a code map on the wire (OpenDisplay § 11.6): codeMap4[level] is the
     // 2-bit code of grey level 0 (black) .. 3 (white). Callers pass it for scheme 5 only when
     // 0xB1 panel_flags bit 2 (OD_PANEL_FLAG_GRAY4_MAP) is set; otherwise the fallback tables
     // below apply ((3,2,1,0) for panel_ic 0x0028/0x0048, (3,1,2,0) for every other panel).
@@ -4956,7 +4956,7 @@ class OpenDisplayBLE {
       // the device substitutes a different, temperature-legal one. Null on a
       // legacy 0x0070 upload, where no mode was ever requested.
       requestedDriveMode: prepared.requestedDriveMode ?? null,
-      // OpenDisplay § 1.2: a client that compresses retries once uncompressed on FF 70.
+      // OpenDisplay § 11.2: a client that compresses retries once uncompressed on FF 70.
       prepared,
       startAcked: false,
       retriedUncompressed: !!prepared.retriedUncompressed
@@ -5518,7 +5518,7 @@ class OpenDisplayBLE {
       } else if (state.useFastRefresh) {
         this.sendHexCommand('007201');
       } else {
-        // OpenDisplay § 1.2 MUST 10: END is 00 72 00 (refresh byte 0 = the default full refresh).
+        // OpenDisplay § 11.2 MUST 10: END is 00 72 00 (refresh byte 0 = the default full refresh).
         this.sendHexCommand('007200');
       }
       // Bound the wait for the end-command ack (0x72). Once it arrives the refresh phase
@@ -5569,7 +5569,7 @@ class OpenDisplayBLE {
 
   /**
    * A compressed 0x0070 START was refused (FF 70): send the same frame once more, uncompressed
-   * (OpenDisplay § 1.2, compression extension). Not for the claim-mode refusal FF 70 FD, which an
+   * (OpenDisplay § 11.2, compression extension). Not for the claim-mode refusal FF 70 FD, which an
    * uncompressed START draws as well. Returns true when the retry was started.
    */
   _retryDirectWriteUncompressed(err) {
@@ -5786,7 +5786,7 @@ class OpenDisplayBLE {
     } else if (responseType === 0x72) {
       // End command ACK (or an auto-END from old firmware, in place of the last 0x71): the
       // upload is delivered. Wait for 0x73/0x74, bounded on the client side too (OpenDisplay
-      // § 1.2 MUST 3): never wait forever on a display that drops the result.
+      // § 11.2 MUST 3): never wait forever on a display that drops the result.
       const st = this.directWriteState;
       if (!st.refreshStartTime) {
         st.refreshStartTime = Date.now();
@@ -6646,7 +6646,7 @@ class OpenDisplayBLE {
     if (state.onStatusChange) {
       state.onStatusChange(`Upload complete (${uploadTime}s), refreshing display...`);
     }
-    // The refresh phase (0x73/0x74) is bounded on the client too (OpenDisplay § 1.2 MUST 3).
+    // The refresh phase (0x73/0x74) is bounded on the client too (OpenDisplay § 11.2 MUST 3).
     this._armPipeTimer('refresh', DIRECT_WRITE_REFRESH_TIMEOUT_MS);
   }
 

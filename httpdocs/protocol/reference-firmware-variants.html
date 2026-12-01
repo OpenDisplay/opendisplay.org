@@ -136,7 +136,7 @@
     <h2>Sender guidance</h2>
     <p class="intro-text">
       <strong>New senders must not use legacy large-window zlib.</strong> Read Flex <code>transmission_modes</code> from config 
-      (or presets). If <code>streaming_decompression</code> and <code>zip</code> are both set, compress with 
+      (or presets). If <code>streaming_decompression</code> (bit 0) or <code>zip</code> (bit 1, a deprecated alias) is set, compress with 
       <code>window_bits = 9</code> (512-byte DEFLATE window). Otherwise send an <strong>uncompressed</strong> direct write — 
       do not fall back to legacy compression.
     </p>

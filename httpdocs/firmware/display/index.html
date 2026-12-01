@@ -1271,7 +1271,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
          * unknown: null (2.x ignores those bytes and packs scheme 8 itself).
          */
         function deviceFrameLayout() {
-            // OpenDisplay § 1.4: only firmware that honours bytes 33-41 (IDENT proto_minor >= 9, or
+            // OpenDisplay § 11.3: only firmware that honours bytes 33-41 (IDENT proto_minor >= 9, or
             // OpenDisplay firmware reporting >= 3.2) gets a laid-out frame. Elsewhere a non-linear
             // layout is refused (standardUploadRefusal) and a linear one is the plain frame.
             if (!OpenDisplayV3.honoursFrameLayout(deviceIdent, deviceVersionInfo)) return null;
@@ -1281,7 +1281,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
          * Panel codes for 2-bit schemes. BWRY (3): on firmware 3.x the 0xB1 code_map (identity
          * without 0xB1); 2.x / unknown null, so the 2.x per-panel-id mapping stays as it was.
          * GRAY4 (5): the 0xB1 code_map only when panel_flags bit 2 (GRAY4_MAP) is set, else null
-         * and the encoder uses the fallback tables (OpenDisplay § 1.5).
+         * and the encoder uses the fallback tables (OpenDisplay § 11.6).
          */
         function deviceCodeMap4(scheme) {
             if (Number(scheme) === 5) return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.gray4Map) || null;
@@ -1289,7 +1289,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
         }
 
-        // ---- OpenDisplay standard checks (§ 1.2 MUST 6/8, § 1.4, § 7.4) ----
+        // ---- OpenDisplay standard checks (§ 11.2 MUST 6/8, § 11.5, § 11.2 SHOULD, § 11.7) ----
         const STANDARD_SCHEMES = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
         /** Why the stored colour scheme cannot be sent, or null. Never a guessed frame (MUST 8). */
         function schemeRefusal(cs) {
@@ -1355,7 +1355,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 pc ? OpenDisplayV3.manufacturerIdOf(pc.packets) : null);
         }
         let firmwareKindLogged = '';
-        /** § 7.4: a badge next to the name, the Toolbox link hidden, and one log line. */
+        /** § 11.2 SHOULD, § 11.7: a badge next to the name, the Toolbox link hidden, and one log line. */
         function updateFirmwareKindUI() {
             const badge = document.getElementById('firmwareKindBadge');
             const toolbox = document.getElementById('toolboxLink');
@@ -1477,7 +1477,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
 
         // Preview only: the select needs some scheme to draw with. What is SENT is guarded by
-        // schemeRefusal() (OpenDisplay § 1.2 MUST 8: unknown schemes are refused, never clamped).
+        // schemeRefusal() (OpenDisplay § 11.2 MUST 8: unknown schemes are refused, never clamped).
         function clampScheme(cs) {
             // bwry16 (10) is a drive MODE, not a pixel format -- the panel is
             // still BWRY. Map it BEFORE the clamp below, which would otherwise
@@ -4411,7 +4411,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     updateToolboxLink();
                     setStatus('Connected', true);
                     setConnectedUI(true);
-                    // One command at a time (OpenDisplay § 1.2 MUST 3): config, version, IDENT.
+                    // One command at a time (OpenDisplay § 11.2 MUST 3): config, version, IDENT.
                     setTimeout(async () => {
                         await readDynamicConfig();
                         await readFirmwareVersion();
@@ -4704,7 +4704,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             });
         }
         /**
-         * READ_IDENT (0x0046, OpenDisplay § 1.2 MUST 4). sec2-page.js already asked on connect and
+         * READ_IDENT (0x0046, OpenDisplay § 11.2 MUST 4). sec2-page.js already asked on connect and
          * left the answer on bleLib.ident; ask here only when it did not run. FF 46 or 2 s of
          * silence = old firmware without IDENT.
          */

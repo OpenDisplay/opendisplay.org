@@ -11,8 +11,8 @@
  *             | { pid: '46', rawLegacy: 'hex body' }  burned / unknown legacy packet kept verbatim
  *             | { pid: '99', rawTail: 'hex' }]        unknown legacy id: rest of the blob, verbatim
  *
- * Firmware contract: Firmware_Unified shared/protocol/opendisplay_structs.h
- * (config minor 1.6: 0xAE display_mode, 0xAF display_lut, 0xB0
+ * Firmware contract: opendisplay-protocol src/opendisplay_structs.h and opendisplay_protocol.h
+ * (structs 2.15 / protocol 2.9, vendored by Firmware_Unified shared/protocol/; config minor 1.6: 0xAE display_mode, 0xAF display_lut, 0xB0
  * display_calibration, 0xB1 display_panel, 0xB2 action_table) and
  * docs/BG22_CONFIG_DRIVEN_PANEL.md.
  */
@@ -382,6 +382,8 @@
   const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x',
     0x80: 'third-party firmware' });
   /** fw_target 0x01-0x06: OpenDisplay firmware (Firmware_Unified, Firmware_NRF). */
+  /** READ_IDENT proto_minor at which a display states it conforms to the standard (OD_STANDARD_PROTO_MINOR, protocol 2.9 § 11.0). */
+  const STANDARD_PROTO_MINOR = 9;
   function isOpenDisplayTarget(fwTarget) { const t = num(fwTarget); return t != null && t >= 0x01 && t <= 0x06; }
   function targetClassFromIdent(fwTarget) {
     switch (num(fwTarget)) {
@@ -1535,7 +1537,7 @@
     return p ? (p.data[0] | (p.data[1] << 8)) : null;
   }
   /**
-   * What firmware a device runs, by the trust order of OpenDisplay § 7.2: IDENT fw_target decides
+   * What firmware a device runs, by the trust order of OpenDisplay § 11.7: IDENT fw_target decides
    * (0x80 = third-party whatever byte 16 says; 0x01-0x06 = OpenDisplay firmware, THIRD_PARTY
    * ignored). Without an IDENT answer (old firmware) the 0x02 flags are taken as read.
    * @param {{ident?:object|null, firmwareFlags?:number|null}} o  ident: parseReadIdent() result
@@ -1557,7 +1559,7 @@
     return { thirdParty: tp, configReadOnly: readOnly, openDisplayFirmware: tp ? false : null, staleThirdPartyFlag: false, fwTarget: t };
   }
   /**
-   * What a client may offer (OpenDisplay § 7.2 matrix). `warnConfigWrite`: a third-party display
+   * What a client may offer (OpenDisplay § 11.7 matrix). `warnConfigWrite`: a third-party display
    * that takes config writes gets them with a warning, plain packets only.
    * @param {ReturnType<typeof firmwareKind>} kind
    */
@@ -1583,7 +1585,7 @@
     return { id: n, name: e.name, label: e.description || e.name, url: typeof e.url === 'string' ? e.url : '' };
   }
   /**
-   * Write 0x02 back without changing byte 16 (OpenDisplay § 1.2 MUST 13): the body to write gets
+   * Write 0x02 back without changing byte 16 (OpenDisplay § 11.2 MUST 13): the body to write gets
    * the firmware_flags byte of the body that was read. Bodies are byte arrays (packet data).
    */
   function preserveFirmwareFlags(writeBody, readBody) {
@@ -1594,11 +1596,11 @@
     return out;
   }
   /**
-   * Whether this device's firmware honours 0x20 bytes 33-41 (OpenDisplay § 1.4): IDENT
+   * Whether this device's firmware honours 0x20 bytes 33-41 (OpenDisplay § 11.3): IDENT
    * proto_minor >= 9, or fw_target 0x01-0x06 with 0x0043 >= 3.2.
    */
   function honoursFrameLayout(ident, version) {
-    if (ident && num(ident.protoMinor) >= 9) return true;
+    if (ident && num(ident.protoMinor) >= STANDARD_PROTO_MINOR) return true;
     if (!ident || !isOpenDisplayTarget(ident.target)) return false;
     let major = null, minor = null;
     if (version && typeof version === 'object') { major = num(version.major); minor = num(version.minor); }
@@ -1723,7 +1725,7 @@
     FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields, v2DisplayFields,
     crc16ccitt, outerCrc, walkConfig, compareConfigs, sameSec27, verifyDriveReadback,
     parseReadIdent, NACK, explainNack,
-    isOpenDisplayTarget, FW_FLAG, ERR_CONFIG_READ_ONLY, MANUFACTURER_FIRMWARE_FLAGS_OFFSET, firmwareFlagsOf, manufacturerIdOf,
+    isOpenDisplayTarget, STANDARD_PROTO_MINOR, FW_FLAG, ERR_CONFIG_READ_ONLY, MANUFACTURER_FIRMWARE_FLAGS_OFFSET, firmwareFlagsOf, manufacturerIdOf,
     firmwareKind, standardPermissions, manufacturerInfo, preserveFirmwareFlags, honoursFrameLayout, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,
     makeBackup, parseBackup, backupFileName
   };

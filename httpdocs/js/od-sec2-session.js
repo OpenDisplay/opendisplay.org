@@ -171,7 +171,7 @@
       const r = await this._plainRequest(Uint8Array.of(0x00, 0x44), REPLY_TIMEOUT_MS);
       return r && r[0] === 0x00 && r.length >= 18 ? Uint8Array.from(r.subarray(2, 18)) : null;
     }
-    /** READ_IDENT (0x0046): old firmware answers FF 46 or nothing; OpenDisplay § 1.2 MUST 4 waits 2 s. */
+    /** READ_IDENT (0x0046): old firmware answers FF 46 or nothing; OpenDisplay § 11.2 MUST 4 waits 2 s. */
     async readIdent(timeoutMs = IDENT_TIMEOUT_MS) { return this._plainRequest(Uint8Array.of(0x00, 0x46), timeoutMs); }
 
     // ---- auth ----------------------------------------------------------------------------

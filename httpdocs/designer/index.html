@@ -680,7 +680,7 @@
     }
     // Firmware 3.x: 4-colour codes from the device's 0xB1 code_map; 2.x: null (unchanged path).
     // GRAY4 (scheme 5): the code_map only with 0xB1 panel_flags bit 2, else null = the fallback
-    // tables (OpenDisplay § 1.5).
+    // tables (OpenDisplay § 11.6).
     function deviceCodeMap4(scheme) {
       if (Number(scheme) === 5) return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.gray4Map) || null;
       if (!OpenDisplayV3.deviceIsConfigDriven(designerFirmwareVersion, deviceDriveModes)) return null;

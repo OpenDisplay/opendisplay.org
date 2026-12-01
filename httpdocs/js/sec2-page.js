@@ -76,7 +76,7 @@
       link = o.link || new L.Sec2Link(ble, { keyStore: ks, name, onError: (e, x) => ble._onSec2Error(e, x) });
       ble.attachSec2(link);
     }
-    // OpenDisplay § 1.2 MUST 4/5: READ_IDENT decides. Its flags say whether the display has
+    // OpenDisplay § 11.2 MUST 4/5: READ_IDENT decides. Its flags say whether the display has
     // security (0x08 SEC_V2), is claimed (0x10) or is in claim mode (0x20). Old firmware answers
     // FF 46 or nothing within 2 s: carry on as a display without security, unless this browser
     // saw it on SEC2 before (then select() refuses the downgrade).

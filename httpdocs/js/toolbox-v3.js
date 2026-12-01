@@ -49,7 +49,7 @@ function tbDeviceSaysNeedsMigration() {
 
 /**
  * Read READ_IDENT. Cleared on every call. Asked for 3.x and for an unknown version (a vendor
- * firmware's 0x0043 means nothing, OpenDisplay § 7.3); only a device known to run 2.x is skipped.
+ * firmware's 0x0043 means nothing, OpenDisplay § 11.7); only a device known to run 2.x is skipped.
  * FF 46 or 2 s of silence = no IDENT (old firmware).
  */
 async function tbRefreshIdent() {
@@ -63,7 +63,7 @@ async function tbRefreshIdent() {
   return tbDeviceIdent;
 }
 
-// ---- OpenDisplay standard: third-party firmware and locked configs (§ 7.2, § 7.3) ----------
+// ---- OpenDisplay standard: third-party firmware and locked configs (§ 11.7) ----------
 let tbReadFirmwareFlags = null;    // 0x02 firmware_flags as read from the connected device (null = not read)
 let tbClearStaleThirdParty = false; // the user chose to clear a copied THIRD_PARTY bit on OpenDisplay firmware
 let tbThirdPartyWriteConfirmed = false;
@@ -85,7 +85,7 @@ function tbStandardKind() {
   if (!tbConnected() || tbReadFirmwareFlags == null && !tbDeviceIdent) return null;
   return V3.firmwareKind({ ident: tbDeviceIdent, firmwareFlags: tbReadFirmwareFlags || 0 });
 }
-/** § 7.2 matrix for the connected device; everything allowed when no device is connected. */
+/** § 11.7 matrix for the connected device; everything allowed when no device is connected. */
 function tbStandardPermissions() {
   const k = tbStandardKind();
   return k ? V3.standardPermissions(k) : V3.standardPermissions({});
@@ -96,7 +96,7 @@ function tbManufacturer() {
 }
 /**
  * Before the editor model is serialised for a write: byte 16 of 0x02 stays as the device
- * reported it (§ 1.2 MUST 13), unless the user cleared a copied THIRD_PARTY bit on OpenDisplay
+ * reported it (§ 11.1 MUST 13), unless the user cleared a copied THIRD_PARTY bit on OpenDisplay
  * firmware. Presets and imports cannot change it.
  */
 function tbPreserveFirmwareFlags() {
@@ -108,7 +108,7 @@ function tbPreserveFirmwareFlags() {
   p.fields = p.fields || {};
   p.fields.firmware_flags = String(v);
 }
-/** Throw (tbFriendly) when the § 7.2 matrix forbids a config write; ask once for a third-party write. */
+/** Throw (tbFriendly) when the § 11.7 matrix forbids a config write; ask once for a third-party write. */
 function tbAssertStandardWrite() {
   const k = tbStandardKind();
   if (!k) return;
@@ -128,7 +128,7 @@ function tbAssertStandardWrite() {
     if (!ok) { const err = new Error('Write cancelled.'); err.tbFriendly = true; throw err; }
     tbThirdPartyWriteConfirmed = true;
   }
-  // OpenDisplay firmware: warn before a write that locks the configuration (§ 7.2).
+  // OpenDisplay firmware: warn before a write that locks the configuration (§ 11.7).
   if (k.openDisplayFirmware && !k.configReadOnly && (tbModelFirmwareFlags() & V3.FW_FLAG.CONFIG_READ_ONLY)
       && typeof window !== 'undefined' && typeof window.confirm === 'function'
       && !window.confirm('This configuration sets CONFIG_READ_ONLY: after writing it the display refuses every '
@@ -151,7 +151,7 @@ function tbStandardBanner() {
 }
 function tbSetHidden(id, hidden) { const e = document.getElementById(id); if (e) e.hidden = !!hidden; }
 /**
- * Banner, read-only editor and the actions the § 7.2 matrix allows. Safe to call any time;
+ * Banner, read-only editor and the actions the § 11.7 matrix allows. Safe to call any time;
  * restores everything when the device is OpenDisplay firmware with an open config.
  */
 function tbApplyStandardUi() {
@@ -761,7 +761,7 @@ async function tbOfferCurrentPreset(ident, opts) {
 
 async function tbMigrateIfNeeded(opts = {}) {
   if (tbMigrationInFlight) return 'none';
-  // § 7.2: no presets / drive data for third-party firmware or a locked config.
+  // § 11.7: no presets / drive data for third-party firmware or a locked config.
   if (!tbStandardPermissions().presets) return 'none';
   const gen = tbDeviceGeneration();
   if (!V3.isConfigDriven(gen) || !instances || !instances.packets) return 'none';

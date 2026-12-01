@@ -1972,7 +1972,7 @@ function comparePacketInstancesById(a, b) {
 // Serializes the editor model as it is. (Setup merges the hardware choice in explicitly before writing;
 // doing it here too silently replaced shared configurations with the preset.)
 function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema is still loading.'); return null; }
-  // 0x02 byte 16 (firmware_flags) goes back as the device reported it (OpenDisplay § 1.2 MUST 13).
+  // 0x02 byte 16 (firmware_flags) goes back as the device reported it (OpenDisplay § 11.2 MUST 13).
   if (typeof tbPreserveFirmwareFlags === 'function') tbPreserveFirmwareFlags();
   const container = document.getElementById('builderUI'); const version = container._getVersion ? container._getVersion() : schema.version||1;
   const pktBytes = [];

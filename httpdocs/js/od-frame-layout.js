@@ -115,7 +115,7 @@
       if ((partStride * cellBits) % 8) throw new FrameLayoutError(`part_stride ${partStride} at ${cellBits} bits per pixel does not start on a byte boundary`);
       if (partStride >= width) throw new FrameLayoutError(`part_stride ${partStride} must be less than the panel width ${width}`);
     }
-    // OpenDisplay § 1.4: these rows must end on a byte, or firmware and hosts disagree on the bytes.
+    // OpenDisplay § 11.5: these rows must end on a byte, or firmware and hosts disagree on the bytes.
     if (l.row_order === ROW_INTERLEAVE && (partWidth * 2) % 8) {
       throw new FrameLayoutError(`row_order INTERLEAVE needs a part width that is a multiple of 4, not ${partWidth}`);
     }

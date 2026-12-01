@@ -231,9 +231,9 @@
       <a href="ble-flow.html#image-transfer" style="color: var(--accent);">image transfer</a>.
     </p>
     <p class="intro-text" style="margin-top: 12px;">
-      <strong>Streaming decompression:</strong> when <code>transmission_modes</code> has both <code>streaming_decompression</code> (bit 0) 
-      and <code>zip</code> (bit 1), clients may send a zlib stream with a 512-byte DEFLATE window. 
-      <strong>New senders must not use legacy large-window zlib</strong> — if streaming decompression is not advertised, use uncompressed direct write. 
+      <strong>Streaming decompression:</strong> when <code>transmission_modes</code> has <code>streaming_decompression</code> (bit 0) 
+      or <code>zip</code> (bit 1, a deprecated alias that writers leave clear), clients may send a zlib stream with a 512-byte DEFLATE window. 
+      <strong>New senders must not use legacy large-window zlib</strong> — if neither bit is set, use uncompressed direct write. 
       Legacy acceptance ends with <strong>firmware version 2</strong>. See 
       <a href="ble-flow.html#streaming-decompression" style="color: var(--accent);">streaming decompression</a>.
     </p>

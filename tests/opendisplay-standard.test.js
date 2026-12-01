@@ -1,6 +1,6 @@
 // OpenDisplay standard (protocol 2.9 / structs 2.15, decided 2026-12-01): the website's client
-// side. Frame-layout validity (§ 1.4), the firmware that honours a layout, GRAY4 (§ 1.5),
-// third-party firmware (§ 7), and the uploader protocol fixes (§ 1.2): READ_IDENT, config read,
+// side. Frame-layout validity (§ 11.5), the firmware that honours a layout (§ 11.3), GRAY4 (§ 11.6),
+// third-party firmware (§ 11.7), and the uploader protocol fixes (§ 11.2): READ_IDENT, config read,
 // timeouts, END 00 72 00, the uncompressed retry. Host-tested only: no Bluetooth here.
 'use strict';
 const test = require('node:test');
@@ -29,8 +29,8 @@ function ble() {
 }
 const hexBytes = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
 
-// ---- § 1.4 frame layout validity -------------------------------------------------------
-test('§ 1.4: the four layout mismatches are refused before anything is sent', () => {
+// ---- § 11.5 frame layout validity -------------------------------------------------------
+test('§ 11.5: the four layout mismatches are refused before anything is sent', () => {
   const size = (l, scheme, w, h) => FL.frameSize(FL.fromFields(l), scheme, w, h);
   // INTERLEAVE: the part width must make whole bytes at 2 bits (multiple of 4).
   assert.throws(() => size({ row_order: 2 }, 3, 10, 4), /INTERLEAVE needs a part width that is a multiple of 4/);
@@ -50,14 +50,14 @@ test('§ 1.4: the four layout mismatches are refused before anything is sent', (
   assert.equal(size({ frame_split: 1, pixel_pack: 1, part_width: 4, part_stride: 2 }, 3, 8, 2), 2 * 2 * 2);
 });
 
-test('§ 1.4: every Firmware_Unified vector is still a valid layout', () => {
+test('§ 11.5: every Firmware_Unified vector is still a valid layout', () => {
   const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'frame_layout_vectors.json'), 'utf8'));
   for (const c of vectors.cases) {
     assert.doesNotThrow(() => FL.frameSize(FL.fromFields(c.layout), c.scheme, c.width, c.height), c.label);
   }
 });
 
-test('§ 1.4: which firmware honours the layout (IDENT proto_minor >= 9, or fw_target 0x01-0x06 with 3.2+)', () => {
+test('§ 11.3: which firmware honours the layout (IDENT proto_minor >= 9, or fw_target 0x01-0x06 with 3.2+)', () => {
   const id = (protoMinor, target) => ({ protoMinor, target });
   assert.equal(V3.honoursFrameLayout(id(9, 0x80), null), true, 'a conforming third-party display');
   assert.equal(V3.honoursFrameLayout(id(8, 0x01), { major: 3, minor: 2 }), true);
@@ -70,7 +70,7 @@ test('§ 1.4: which firmware honours the layout (IDENT proto_minor >= 9, or fw_t
 });
 
 // ---- § 7 third-party firmware ------------------------------------------------------------
-test('§ 7.2: fw_target decides; byte 16 counts only without IDENT', () => {
+test('§ 11.7: fw_target decides; byte 16 counts only without IDENT', () => {
   const ident = t => V3.parseReadIdent(Uint8Array.of(0x00, 0x46, 0x09, t, 0x00, 0x00, 0, 0, 0, 0, 0));
   assert.equal(ident(0x80).thirdParty, true);
   assert.equal(ident(0x06).targetName, 'Telink TLSR825x');
@@ -87,7 +87,7 @@ test('§ 7.2: fw_target decides; byte 16 counts only without IDENT', () => {
   function pick(k) { return [k.thirdParty, k.configReadOnly, k.openDisplayFirmware]; }
 });
 
-test('§ 7.2: the permission matrix', () => {
+test('§ 11.7: the permission matrix', () => {
   const P = (thirdParty, configReadOnly) => V3.standardPermissions({ thirdParty, configReadOnly });
   const row = p => [p.configWrite, p.presets, p.firmwareUpdate, p.factoryReset];
   assert.deepEqual(row(P(true, true)), [false, false, false, false]);
@@ -97,7 +97,7 @@ test('§ 7.2: the permission matrix', () => {
   assert.deepEqual(row(P(false, false)), [true, true, true, true]);
 });
 
-test('§ 7.1: config.yaml carries firmware_flags at 0x02 byte 16 and a url per manufacturer', () => {
+test('§ 11.7: config.yaml carries firmware_flags at 0x02 byte 16 and a url per manufacturer', () => {
   const jsyaml = require('../httpdocs/js/js-yaml.min.js');
   const doc = jsyaml.load(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'config.yaml'), 'utf8'));
   const md = doc.ble_proto.packet_types[2];
@@ -119,7 +119,7 @@ test('§ 7.1: config.yaml carries firmware_flags at 0x02 byte 16 and a url per m
   assert.equal(V3.manufacturerInfo(doc.ble_proto, 99).label, 'manufacturer 99');
 });
 
-test('§ 1.2 MUST 13: byte 16 is written back as read', () => {
+test('§ 11.2 MUST 13: byte 16 is written back as read', () => {
   const read = new Uint8Array(22); read[0] = 8; read[16] = 0x03;
   const edited = new Uint8Array(22); edited[0] = 8; edited[3] = 2;
   const out = V3.preserveFirmwareFlags(edited, read);
@@ -130,7 +130,7 @@ test('§ 1.2 MUST 13: byte 16 is written back as read', () => {
   assert.equal(V3.manufacturerIdOf([{ id: 2, data: read }]), 8);
 });
 
-test('§ 1.2 MUST 12: FF 41 02 00 is "read-only", for the Toolbox and for explainNack', async () => {
+test('§ 11.2 MUST 12: FF 41 02 00 is "read-only", for the Toolbox and for explainNack', async () => {
   const b = ble();
   const r = await new Promise(resolve => {
     b.configWriteState.ackResolve = () => resolve(null);
@@ -142,15 +142,15 @@ test('§ 1.2 MUST 12: FF 41 02 00 is "read-only", for the Toolbox and for explai
   assert.equal(V3.explainNack(Uint8Array.of(0xff, 0x42, 0x02, 0x00)).kind, 'config_read_only');
 });
 
-// ---- § 1.5 GRAY4 ----------------------------------------------------------------------------
-test('§ 1.5: GRAY4 uses the 0xB1 code_map only with panel_flags bit 2', () => {
+// ---- § 11.6 GRAY4 ----------------------------------------------------------------------------
+test('§ 11.6: GRAY4 uses the 0xB1 code_map only with panel_flags bit 2', () => {
   const b = ble();
   const b1 = (flags, map) => ({ packets: [{ id: 0xB1, data: Uint8Array.from([0, flags, 0, 0, 0, 0, 0, ...map, 0]) }] });
   assert.equal(b.extractDriveModes(b1(0x00, [0, 1, 2, 3])).gray4Map, null, 'the BWRY default 00 01 02 03 is not a GRAY4 map');
   assert.deepEqual(Array.from(b.extractDriveModes(b1(0x04, [3, 2, 1, 0])).gray4Map), [3, 2, 1, 0]);
 });
 
-// ---- § 1.2 the uploader's protocol -------------------------------------------------------
+// ---- § 11.2 the uploader's protocol -------------------------------------------------------
 test('READ_IDENT: FF 46 resolves "no IDENT" at once; silence after 2 s', async () => {
   const b = ble();
   b.sendHexCommand = async hex => { if (hex === '0046') await b.handleNotification({ target: { value: new DataView(Uint8Array.of(0xff, 0x46).buffer) } }); };
@@ -244,7 +244,7 @@ function upload(b, opts = {}) {
   });
 }
 
-test('§ 1.2 MUST 10: END is 00 72 00; 00 73 completes', async () => {
+test('§ 11.2 MUST 10: END is 00 72 00; 00 73 completes', async () => {
   const { b, sent } = uploader(hex => {
     if (hex === '0070') return ['0070'];
     if (hex.startsWith('0071')) return ['0071'];
@@ -281,7 +281,7 @@ test('compression extension: FF 70 to a compressed START is retried once uncompr
   assert.equal(claim.sent.length, 1);
 });
 
-test('§ 1.2 MUST 3: DATA waits 30 s, END 90 s, the refresh result 130 s', async () => {
+test('§ 11.2 MUST 3: DATA waits 30 s, END 90 s, the refresh result 130 s', async () => {
   const armed = [];
   const { b } = uploader(hex => {
     if (hex === '0070') return ['0070'];
@@ -331,7 +331,7 @@ test('a refresh result that never comes ends the upload after 130 s', async () =
 });
 
 // ---- sec2-page: the security decision comes from READ_IDENT --------------------------------
-test('§ 1.2 MUST 4/5: IDENT without SEC_V2 skips SEC_STATUS; FF 46 = old firmware, no security', async () => {
+test('§ 11.2 MUST 4/5: IDENT without SEC_V2 skips SEC_STATUS; FF 46 = old firmware, no security', async () => {
   const KS = require('../httpdocs/js/od-keystore.js');
   const Page = require('../httpdocs/js/sec2-page.js');
   const run = async identReply => {
@@ -358,4 +358,18 @@ test('§ 1.2 MUST 4/5: IDENT without SEC_V2 skips SEC_STATUS; FF 46 = old firmwa
   assert.equal(old.r, 'v1');
   assert.equal(old.b.ident, null);
   assert.equal(old.b.identAnswered, false);
+});
+
+// ---- constants match opendisplay-protocol 3b11880 (protocol 2.9 / structs 2.15) -----------
+test('constants match the merged protocol (OD_STANDARD_PROTO_MINOR, fw_target, firmware_flags, errors)', () => {
+
+  assert.equal(V3.STANDARD_PROTO_MINOR, 9);                // OD_STANDARD_PROTO_MINOR
+  assert.equal(V3.FW_TARGET.TELINK, 0x06);                  // OD_IDENT_TARGET_TELINK
+  assert.equal(V3.FW_TARGET.THIRD_PARTY, 0x80);             // OD_IDENT_TARGET_THIRD_PARTY
+  assert.equal(V3.FW_FLAG.THIRD_PARTY, 1 << 0);             // OD_FW_FLAG_THIRD_PARTY
+  assert.equal(V3.FW_FLAG.CONFIG_READ_ONLY, 1 << 1);        // OD_FW_FLAG_CONFIG_READ_ONLY
+  assert.equal(V3.ERR_CONFIG_READ_ONLY, 0x02);              // OD_ERR_CONFIG_READ_ONLY
+  assert.equal(V3.MANUFACTURER_FIRMWARE_FLAGS_OFFSET, 16);  // ManufacturerData.firmware_flags offset
+  assert.equal(V3.honoursFrameLayout({ protoMinor: 9, target: 0x80 }, null), true);
+  assert.equal(V3.honoursFrameLayout({ protoMinor: 8, target: 0x80 }, '3.9.0'), false);
 });
