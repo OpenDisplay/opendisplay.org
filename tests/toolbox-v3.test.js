@@ -566,3 +566,10 @@ test('M3: the current preset keeps deep sleep, rotation, the button-press flags 
   assert.notEqual(other.asked[0] && other.asked[0].ok, 'Use the current preset (recommended)');
   assert.equal(other.ctx.selected, undefined);
 });
+
+test('Low: a previous device\'s NEEDS_MIGRATION does not carry over to a device without READ_IDENT', async () => {
+  const w = makeWorld({ packets: carried() });
+  w.ctx.bleLib.deviceNeedsMigration = true;
+  await vm.runInContext('tbRefreshIdent()', w.ctx);
+  assert.equal(w.ctx.bleLib.deviceNeedsMigration, false);
+});

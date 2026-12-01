@@ -50,6 +50,8 @@ function tbDeviceSaysNeedsMigration() {
 /** Read READ_IDENT (3.x only; 2.x devices never wait on a silent opcode). Cleared on every call. */
 async function tbRefreshIdent() {
   tbDeviceIdent = null;
+  // Never the previous device's verdict: unknown until this device's READ_IDENT says so.
+  if (bleLib) bleLib.deviceNeedsMigration = false;
   if (!V3.isConfigDriven(tbDeviceGeneration())) return null;
   try { tbDeviceIdent = V3.parseReadIdent(await bleLib.readIdent(1500)); } catch (e) { tbDeviceIdent = null; }
   if (tbDeviceIdent) bleLib.deviceNeedsMigration = tbDeviceIdent.needsMigration;
