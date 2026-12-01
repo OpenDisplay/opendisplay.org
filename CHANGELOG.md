@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.26.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.25.0...1.26.0) (2026-12-01)
+
+
+### Features
+
+* **drive:** experimental modes after a warning; Spectra 6 multi-pass colour modes ([498976a](https://github.com/OpenDisplay/opendisplay.org/commit/498976ac79e1862a47ceeaa72740b5fe86ce118f))
+* **toolbox:** paperlesspaper as manufacturer 8 (OpenPaper 7 and L) ([be2a0d1](https://github.com/OpenDisplay/opendisplay.org/commit/be2a0d19acbe563595f4ac953bb81c79ca42fdab))
+* **toolbox:** paperlesspaper as manufacturer 8 with OpenPaper 7 and L ([a33a88c](https://github.com/OpenDisplay/opendisplay.org/commit/a33a88c960166738a5df8359a4fcff5745232c88))
+
+
+### Bug Fixes
+
+* **drive:** drive modes are sent in their own mode; experimental and Spectra 6 colour modes ([9eb4358](https://github.com/OpenDisplay/opendisplay.org/commit/9eb435828d73eed15dc6799fc9272458c5f71084))
+* **upload:** a single-pass drive mode is sent in that mode and in its own colour scheme ([3dd4e75](https://github.com/OpenDisplay/opendisplay.org/commit/3dd4e7559fb1551c918771cd5e3667f1cf060929))
+
 ## [1.25.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.24.1...1.25.0) (2026-12-01)
 
 
