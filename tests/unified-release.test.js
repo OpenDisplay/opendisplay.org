@@ -107,13 +107,15 @@ test('rejects 2.x releases, 2.x asset names, NVS-overlapping update parts and a 
   assert.throws(() => R.planSync(m5), /not in artefacts/);
 });
 
-test('web manifest check: update keeps NVS and does not prompt erase; install is one image at 0', () => {
+test('web manifest check: update keeps NVS (either erase-prompt value); install is one image at 0', () => {
   const m = manifest();
   const b = m.boards.find(x => x.board === 's3-n16r8');
   const upd = JSON.parse(fs.readFileSync(path.join(FIXDIR, 'opendisplay-s3-n16r8-manifest.json'), 'utf8'));
   assert.deepEqual(R.validateWebManifest(upd, b.flows['usb-update'], m.artefacts, 'update'), []);
-  const erasing = JSON.parse(JSON.stringify(upd)); erasing.new_install_prompt_erase = true;
-  assert.match(R.validateWebManifest(erasing, b.flows['usb-update'], m.artefacts, 'update').join(), /new_install_prompt_erase/);
+  const asks = JSON.parse(JSON.stringify(upd)); asks.new_install_prompt_erase = true;
+  assert.deepEqual(R.validateWebManifest(asks, b.flows['usb-update'], m.artefacts, 'update'), [], 'true is the right value for an update');
+  const odd = JSON.parse(JSON.stringify(upd)); odd.new_install_prompt_erase = 'no';
+  assert.match(R.validateWebManifest(odd, b.flows['usb-update'], m.artefacts, 'update').join(), /new_install_prompt_erase/);
   const nvs = JSON.parse(JSON.stringify(upd)); nvs.builds[0].parts[1].offset = 0x9000;
   assert.match(R.validateWebManifest(nvs, b.flows['usb-update'], m.artefacts, 'update').join(), /NVS/);
   const remote = JSON.parse(JSON.stringify(upd)); remote.builds[0].parts[0].path = 'https://example.invalid/x.bin';
@@ -143,10 +145,10 @@ test('CLI, offline: a tampered asset or a bad web manifest leaves the out dir un
   assert.match(r.stderr.toString(), /sha256 mismatch|size/);
   assert.ok(!fs.existsSync(out));
   fs.rmSync(tmp, { recursive: true, force: true });
-  // A web manifest whose sha matches but whose content prompts an erase on update.
+  // A web manifest whose sha matches but whose update part overlaps the settings (NVS).
   const m = manifest();
   const f = 'opendisplay-s3-n16r8-manifest.json';
-  const bad = JSON.parse(fs.readFileSync(path.join(FIXDIR, f), 'utf8')); bad.new_install_prompt_erase = true;
+  const bad = JSON.parse(fs.readFileSync(path.join(FIXDIR, f), 'utf8')); bad.builds[0].parts[1].offset = 0x9000;
   const buf = Buffer.from(JSON.stringify(bad));
   const a = m.artefacts.find(x => x.file === f);
   a.size = buf.length; a.sha256 = require('node:crypto').createHash('sha256').update(buf).digest('hex');
@@ -154,7 +156,7 @@ test('CLI, offline: a tampered asset or a bad web manifest leaves the out dir un
   fs.writeFileSync(path.join(d.assets, f), buf);
   r = spawnSync(process.execPath, [SCRIPT, '--manifest', path.join(d.assets, 'manifest.json'), '--out', d.out]);
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr.toString(), /new_install_prompt_erase/);
+  assert.match(r.stderr.toString(), /NVS/);
   assert.ok(!fs.existsSync(d.out));
   fs.rmSync(d.tmp, { recursive: true, force: true });
 });

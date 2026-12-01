@@ -442,3 +442,40 @@ test('tbUpdateLosesConfig: nRF54 installs from this page always erase (merged he
   vm.runInContext("tbInstallGeneration = 'v3'", esp2.ctx);
   assert.equal(esp2.ctx.tbUpdateLosesConfig(), true);
 });
+
+test('H1: an ESP32 update is served with new_install_prompt_erase true, so the installer asks instead of erasing', () => {
+  const upd = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'v3', 'opendisplay-s3-n16r8-manifest.json'), 'utf8'));
+  const base = 'https://opendisplay.org/firmware/toolbox/v3/opendisplay-s3-n16r8-manifest.json';
+  const m = V3.keepSettingsManifest(upd, base);
+  assert.equal(m.new_install_prompt_erase, true);
+  assert.equal(upd.new_install_prompt_erase === true, false, 'the original is not changed (the release publishes false)');
+  for (const p of m.builds[0].parts) assert.match(p.path, /^https:\/\/opendisplay\.org\/firmware\/toolbox\/v3\/opendisplay-s3-n16r8-/);
+  assert.deepEqual(m.builds[0].parts.map(p => p.offset), upd.builds[0].parts.map(p => p.offset));
+  // The vendored installer: false -> _startInstall(true) = erase; true -> ASK_ERASE, answered by the page.
+  const dlg = fs.readdirSync(path.join(ROOT, 'firmware', 'toolbox', 'js')).find(f => /^install-dialog-.*\.js$/.test(f));
+  const src = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'js', dlg), 'utf8');
+  assert.match(src, /new_install_prompt_erase\?this\._state="ASK_ERASE":this\._startInstall\(!0\)/);
+  const page = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  assert.match(page, /if \(src\.keepsFor\) \{\s*try \{ url = await tbKeepSettingsManifestUrl\(src\.url\)/);
+  assert.match(page, /tbFwKeepSettingsManifest && tbKeepsSettings\(\) && dialog\._state === 'ASK_ERASE'/);
+});
+
+test('M1/M2: the update waits for a backup of the connected display, or for "Install without saving"', () => {
+  const ids = {};
+  const el = id => (ids[id] = ids[id] || { checked: false, disabled: false, title: '', hidden: false, textContent: '' });
+  const w = makeWorld({ packets: [{ uid: 's', pid: '1', fields: { ic_type: '0x2' } }], firmware: '3.2.0' });
+  w.ctx.document.getElementById = el;
+  vm.runInContext("tbMode = 'update'; tbInstallGeneration = 'v3';", w.ctx);
+  w.ctx.tbRenderUpdateBackupStep();
+  assert.equal(ids.installFirmwareBtn.disabled, true, 'no backup yet');
+  assert.match(ids.tbUpdateBackupText.textContent, /not been tried on a device yet\. Save them first/);
+  ids.tbUpdateSkipBackup.checked = true; w.ctx.tbGateInstallOnBackup();
+  assert.equal(ids.installFirmwareBtn.disabled, false, 'explicitly skipped');
+  ids.tbUpdateSkipBackup.checked = false;
+  vm.runInContext("tbLastBackup = { bytes: new Uint8Array(4), meta: { name: 'OD999999' } }", w.ctx);
+  w.ctx.tbGateInstallOnBackup();
+  assert.equal(ids.installFirmwareBtn.disabled, true, 'a backup of another display does not count');
+  vm.runInContext("tbLastBackup = { bytes: new Uint8Array(4), meta: { name: 'OD123456' } }", w.ctx);
+  w.ctx.tbGateInstallOnBackup();
+  assert.equal(ids.installFirmwareBtn.disabled, false);
+});

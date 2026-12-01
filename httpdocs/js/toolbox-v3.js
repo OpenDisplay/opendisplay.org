@@ -653,6 +653,13 @@ async function tbRestoreConfig(backup) {
     if (!parsed.ok) { tbFlash('That file can’t be restored: ' + parsed.error + '.'); return 'failed'; }
   }
   if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
+  // The backup kept from an update belongs to the display it was read from (M2).
+  const from = backup && backup.meta && backup.meta.name;
+  const to = toolboxDeviceName();
+  if (from && to && from !== to) {
+    tbFlash('The saved settings are from ' + from + ', not ' + to + '. Connect ' + from + ', or restore a file.');
+    return 'failed';
+  }
   parseRawBytes(parsed.bytes);
   const gen = tbDeviceGeneration();
   if (V3.isConfigDriven(gen)) {
@@ -698,16 +705,37 @@ function tbRenderUpdateBackupStep() {
   if (!box) return;
   const show = tbMode === 'update';
   box.hidden = !show;
-  if (!show) return;
+  if (!show) { tbGateInstallOnBackup(); return; }
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
-  document.getElementById('tbUpdateBackupText').textContent = down ? down : loses
+  // Saving is required before every update (H1/M1): the settings-keeping ESP32 update has not run on
+  // a device yet, and the other paths erase. "Install without saving" is the explicit way past it.
+  document.getElementById('tbUpdateBackupText').textContent = (down ? down + ' ' : '') + (loses
     ? (tbConfigTarget() === 'nrf54'
-      ? 'Installing firmware on an nRF54 from this page erases the whole chip, settings and encryption key included, also from 3.x to 3.x. Save them first; after the install the Toolbox writes them back.'
-      : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install the Toolbox writes them back, with the panel drive data 3.x needs.')
-    : 'Optional: save the display’s settings to a file before updating.';
+      ? 'Installing firmware on an nRF54 from this page erases the whole chip, settings and encryption key included, also from 3.x to 3.x. Save them first; after the install, restore them on the last screen.'
+      : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install, restore them on the last screen (the Toolbox adds the panel drive data 3.x needs).')
+    : 'The update should keep the settings, but this has not been tried on a device yet. Save them first; if they are lost, restore them on the last screen.');
   const st = document.getElementById('tbUpdateBackupStatus');
-  st.textContent = tbLastBackup ? 'Saved ' + tbLastBackup.bytes.length + ' bytes from ' + (tbLastBackup.meta.name || 'the display') + '.' : '';
+  const saved = tbBackupForConnected();
+  st.textContent = saved ? 'Saved ' + saved.bytes.length + ' bytes from ' + (saved.meta.name || 'the display') + '.' : '';
+  tbGateInstallOnBackup();
+}
+/** tbLastBackup when it was read from the display connected now (or none is connected). */
+function tbBackupForConnected() {
+  if (!tbLastBackup) return null;
+  const name = toolboxDeviceName();
+  return !name || !tbLastBackup.meta.name || tbLastBackup.meta.name === name ? tbLastBackup : null;
+}
+/** In the update flow the install buttons wait for a saved backup, or for "Install without saving". */
+function tbGateInstallOnBackup() {
+  const skip = document.getElementById('tbUpdateSkipBackup');
+  const blocked = tbMode === 'update' && !tbBackupForConnected() && !(skip && skip.checked);
+  ['installFirmwareBtn', 'installNrfBtn', 'installNrf54Btn'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.disabled = blocked;
+    b.title = blocked ? 'Save the settings first, or tick "Install without saving".' : '';
+  });
 }
 /** After an update finished: the done screen offers to restore when settings were (or may be) lost. */
 function tbRenderUpdateRestoreStep() {
@@ -735,6 +763,8 @@ function tbInitV3() {
   on('editorBackupBtn', guard(tbBackupConfig));
   on('editorRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('tbUpdateBackupBtn', guard(async () => { await tbBackupConfig(); tbRenderUpdateBackupStep(); }));
+  const skip = document.getElementById('tbUpdateSkipBackup');
+  if (skip) skip.onchange = tbGateInstallOnBackup;
   on('tbDoneRestoreBtn', guard(async () => {
     const r = await tbRestoreConfig(tbLastBackup);
     if (r === 'done') document.getElementById('tbDoneRestoreBtn').hidden = true;

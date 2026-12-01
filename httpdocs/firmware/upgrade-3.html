@@ -217,7 +217,7 @@ table code {
       <li>Press <strong>Connect and restore the settings</strong>. The Toolbox writes the saved settings back, rebuilt from the current preset (recommended) or with only the drive data added, reads the configuration back and checks it.</li>
       <li>Send an image and look at the panel.</li>
     </ol>
-    <p>Later 3.x updates keep the settings: the Toolbox then installs only the bootloader, partition table, OTA data and app (<code>opendisplay-&lt;board&gt;-manifest.json</code>), which never write the settings area of the flash (0x9000-0xDFFF). It does this only when the connected device already runs 3.x; a move from 2.x always uses the full image (<code>opendisplay-&lt;board&gt;-install-manifest.json</code>). A board is offered firmware 3 only when the release has a build for it.</p>
+    <p>Later 3.x updates should keep the settings: the Toolbox then installs only the bootloader, partition table, OTA data and app (<code>opendisplay-&lt;board&gt;-manifest.json</code>), which never write the settings area of the flash (0x9000-0xDFFF), and tells the installer not to erase. This has not been tried on a device yet, so the Toolbox asks you to save the settings first. It does this only when the connected device already runs 3.x; a move from 2.x always uses the full image (<code>opendisplay-&lt;board&gt;-install-manifest.json</code>). A board is offered firmware 3 only when the release has a build for it.</p>
   </div>
 
   <div class="col panel">

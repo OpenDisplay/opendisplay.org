@@ -143,6 +143,20 @@
    * an earlier connection never counts (M5).
    * @returns {'usb-update'|'usb-install'}
    */
+  /**
+   * ESP Web Tools erases the whole flash before an install unless the manifest sets
+   * new_install_prompt_erase: with false it calls _startInstall(true) (erase) straight away; with
+   * true it asks, and the Toolbox answers "don't erase". So a usb-update (settings kept) must be
+   * served with the flag true. Returns a copy with that flag and with each part path made absolute
+   * against the manifest's URL (the copy is served from a blob: URL).
+   */
+  function keepSettingsManifest(json, manifestUrl) {
+    const m = JSON.parse(JSON.stringify(json || {}));
+    m.new_install_prompt_erase = true;
+    for (const b of m.builds || []) for (const p of b.parts || []) p.path = new URL(p.path, manifestUrl).href;
+    return m;
+  }
+
   function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
     const upd = flows && flows['usb-update'];
     return keepSettings && connected && deviceGen === 'v3' && upd && upd.hosted && upd.webManifest ? 'usb-update' : 'usb-install';
@@ -1540,7 +1554,7 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
-    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,

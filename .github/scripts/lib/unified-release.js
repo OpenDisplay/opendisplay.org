@@ -132,7 +132,11 @@ function validateWebManifest(json, flow, artefacts, kind) {
       if (p.offset < NVS_END && p.offset + size > NVS_START) errs.push(`part ${names[i]} overlaps NVS`);
     }
   });
-  if (kind === 'update' && json.new_install_prompt_erase !== false) errs.push('update manifest must set new_install_prompt_erase: false');
+  // new_install_prompt_erase: with false, ESP Web Tools erases the whole flash before installing
+  // (settings and key included); with true it asks first. The Toolbox serves every update manifest
+  // with true and answers "don't erase" (OpenDisplayV3.keepSettingsManifest), so either value is
+  // accepted here; true is the correct one to publish for an update.
+  if ('new_install_prompt_erase' in (json || {}) && typeof json.new_install_prompt_erase !== 'boolean') errs.push('new_install_prompt_erase must be true or false');
   if (kind === 'install' && !(parts.length === 1 && parts[0].offset === 0)) errs.push('install manifest must be one merged image at 0');
   return errs;
 }

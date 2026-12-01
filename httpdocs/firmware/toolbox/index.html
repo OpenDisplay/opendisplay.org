@@ -205,7 +205,7 @@
           <button type="button" class="tb-link tb-card-link" id="tbHomeRestoreBtn">Restore settings from a file</button>
         </div>
         <div class="panel bt-card">
-          <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2>Firmware</h2><p id="tbHomeFwText">Updating keeps the settings.</p></div>
+          <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2>Firmware</h2><p id="tbHomeFwText">Save the settings before updating.</p></div>
           <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbHomeUpdateBtn">Update the firmware</button>
         </div>
       </section>
@@ -248,6 +248,7 @@
             <p><button type="button" class="bt-btn bt-btn--outline" id="tbUpdateBackupBtn">Connect and save the settings</button></p>
             <p class="small" id="tbUpdateBackupStatus" role="status"></p>
             <p class="small">The file contains the display&rsquo;s encryption key. Keep it private.</p>
+            <p class="small"><label><input type="checkbox" id="tbUpdateSkipBackup" /> Install without saving (the settings may be lost)</label></p>
           </div>
           <div id="installButtonContainer" style="display: none;">
             <esp-web-install-button id="firmwareInstallButton" style="display: none; width: 100%;">
@@ -4001,6 +4002,10 @@ function showDone(kind) {
 }
 function resetSetupFlow() {
   document.getElementById('tbAlmostDone').hidden = true;
+  // A backup belongs to the display it was read from: the next device starts without one (M2).
+  if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
+  const skipBackup = document.getElementById('tbUpdateSkipBackup');
+  if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
   tbPickAnyDisplay = false;
   resetInstallState();
@@ -4630,7 +4635,7 @@ function initialToolboxMode() {
 }
 const TB_MODE_TEXT = {
   setup: { title: 'Set up your display', lead: 'Install and set up your display.', device: 'Which device do you have?', firmware: 'Install the firmware' },
-  update: { title: 'Update the firmware', lead: 'Install the latest firmware. Settings are kept.', device: 'Which device are you updating?', firmware: 'Install the latest firmware' },
+  update: { title: 'Update the firmware', lead: 'Install the latest firmware. Save the settings first; the update asks you to.', device: 'Which device are you updating?', firmware: 'Install the latest firmware' },
   edit: { title: 'Edit configuration', lead: 'Change every setting a display stores.' }
 };
 function setMode(mode, opts) {
@@ -5065,15 +5070,28 @@ function tbSyncKeyAfterWrite() {
   return key;
 }
 // ---- Keeping the settings on an ESP32 update ----
-// ESP Web Tools can't tell an update from a new install on OpenDisplay (no Improv), so with our manifests it
-// erases the whole flash first, settings and encryption key included. A new setup may start clean; an update
-// must not. Its manifest asks before erasing instead (see tbFirmwareSource), and the Toolbox answers "don't erase".
+// ESP Web Tools can't tell an update from a new install on OpenDisplay (no Improv). A manifest with
+// new_install_prompt_erase false makes it erase the whole flash first, settings and encryption key
+// included; the release's update manifests are published that way. So a usb-update is served from a
+// copy with the flag true (OpenDisplayV3.keepSettingsManifest, see tbApplyFirmwareChoice): the dialog
+// then asks before erasing, and the Toolbox answers "don't erase".
 function tbKeepsSettings() {
   return tbMode === 'update';
 }
-// Answers the dialog's "Erase device?" step. Without this the person sees it with "Erase device" unticked.
+let tbFwKeepSettingsManifest = false;   // the loaded ESP32 manifest is the settings-keeping copy
+let tbFwManifestBlob = null;
+// Answers the dialog's "Erase device?" step for that copy only. A new install's manifest is left alone.
 function tbKeepSettingsOnInstall(dialog) {
-  if (tbKeepsSettings() && dialog._state === 'ASK_ERASE' && typeof dialog._startInstall === 'function') dialog._startInstall(false);
+  if (tbFwKeepSettingsManifest && tbKeepsSettings() && dialog._state === 'ASK_ERASE' && typeof dialog._startInstall === 'function') dialog._startInstall(false);
+}
+/** The usb-update manifest, served with new_install_prompt_erase true from a blob: URL. */
+async function tbKeepSettingsManifestUrl(url) {
+  const abs = new URL(url, location.href).href;
+  const json = await tbFetchJson(abs, { cache: 'no-cache' });
+  if (!json) throw new Error('The update manifest could not be loaded.');
+  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
+  tbFwManifestBlob = URL.createObjectURL(new Blob([JSON.stringify(OpenDisplayV3.keepSettingsManifest(json, abs))], { type: 'application/json' }));
+  return tbFwManifestBlob;
 }
 // ---- Firmware versions ----
 // The Toolbox installs firmware 3 only (Firmware_Unified, bundled under v3/). Firmware 2.x is not
@@ -5197,7 +5215,22 @@ async function tbApplyFirmwareChoice(board) {
   tbInstallGenerationChosen = tbFwChoice != null;
   tbAnnotateDisplayOptions();
   tbRenderUpdateBackupStep();
-  if (cfg.type === 'esp32') document.getElementById('firmwareInstallButton').setAttribute('manifest', src.url);
+  if (cfg.type === 'esp32') {
+    let url = src.url;
+    tbFwKeepSettingsManifest = false;
+    if (src.keepsFor) {
+      try { url = await tbKeepSettingsManifestUrl(src.url); } catch (e) {
+        // Without the copy the update would erase: offer nothing rather than an erasing "update".
+        addLog('Update manifest: ' + e.message, 'error');
+        if (container) container.style.display = 'none';
+        tbFlash(e.message);
+        return;
+      }
+      if (gen !== tbFwGeneration) return;
+      tbFwKeepSettingsManifest = true;
+    }
+    document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
+  }
   else if (cfg.type === 'nrf52840' && nrfInstaller) nrfInstaller.zipPath = src.url;
   else if (nrf54Installer) nrf54Installer.setHex(src.url);
   const latest = src.version === options.latest;
@@ -5207,7 +5240,7 @@ async function tbApplyFirmwareChoice(board) {
   document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
     + ' (firmware 3). See the upgrade guide before installing.'
     + (down ? ' ' + down : '')
-    + (src.keepsFor ? ' It keeps the settings of ' + src.keepsFor + ': plug in that display, not another one.' : '') : '';
+    + (src.keepsFor ? ' It should keep the settings of ' + src.keepsFor + ' (not yet tried on a device): plug in that display, not another one.' : '') : '';
   if (down) addLog(down, 'warning');
   const select = document.getElementById('tbFwVersionSelect');
   select.innerHTML = '';
@@ -5255,11 +5288,11 @@ function renderFirmwareCard(board, latest) {
   const alwaysErases = target === 'nrf54';
   const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
   const keepNote = alwaysErases
-    ? 'Updating from this page erases the settings and the key; the update saves them first and writes them back.'
-    : 'Updating keeps the settings.';
+    ? 'Updating from this page erases the settings and the key; the update asks you to save them first, so you can restore them after.'
+    : 'Updating should keep the settings (not yet tried on a device); the update asks you to save them first.';
   if (on2x && latest) {
     text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
-      + (erases ? 'Installing it erases the settings; the update saves them first and writes them back.' : 'Updating keeps the settings.');
+      + (erases ? 'Installing it erases the settings; the update asks you to save them first, so you can restore them after.' : keepNote);
   } else if (on2x) {
     text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
   } else if (newer) {
