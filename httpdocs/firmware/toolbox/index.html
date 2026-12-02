@@ -3617,6 +3617,8 @@ function markToolboxFirmwareInstalled(opts) {
   updateSimpleConfigStatus();
   updateLeaveWarning();
   if (tbMode === 'update') {
+    // An update that erased the settings continues on the installer's close click (tbContinueSetup).
+    if (!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function') tbPlanReconfigAfterUpdate();
     showDone('update');
     return;
   }
@@ -3625,6 +3627,10 @@ function markToolboxFirmwareInstalled(opts) {
 }
 // Web Bluetooth only opens its device list in response to a click; the click that closes the installer counts.
 function tbContinueSetup() {
+  if (typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate && toolboxCanUseBluetooth()) {
+    tbReconfigureAfterUpdate();
+    return;
+  }
   if (!tbAutoSetupPending || !toolboxCanUseBluetooth()) return;
   tbAutoSetupPending = false;
   if (tbMode === 'setup' && tbScreen === 'settings' && !configureRunning) startSimpleAutoInstall();
@@ -3735,7 +3741,10 @@ function initToolboxInstallTracking() {
       tbFindNameOverUsb(false).then(name => { if (name) updateSettingsScreen(); });
     },
     onNext: tbContinueSetup,
-    nextLabel: function() { return tbMode === 'update' ? 'Done' : 'Continue setup'; }
+    nextLabel: function() {
+      if (tbMode !== 'update') return 'Continue setup';
+      return typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate ? 'Continue' : 'Done';
+    }
   };
 }
 function updateInstallStepForBoard(board) {

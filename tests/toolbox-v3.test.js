@@ -573,3 +573,61 @@ test('Low: a previous device\'s NEEDS_MIGRATION does not carry over to a device 
   await vm.runInContext('tbRefreshIdent()', w.ctx);
   assert.equal(w.ctx.bleLib.deviceNeedsMigration, false);
 });
+
+test('an update that erased the settings sets the display up again on the installer\'s close click', async () => {
+  const sys = [{ uid: 's', pid: '1', fields: { ic_type: '0x2' } }];
+  const world = (firmware, backupName) => {
+    const ids = {};
+    const calls = [];
+    const w = makeWorld({ packets: sys, firmware, page: {
+      setMode: m => calls.push('mode:' + m), showScreen: s => calls.push('screen:' + s),
+      startSimpleAutoInstall: async () => { calls.push('setup'); }
+    } });
+    w.ctx.document.getElementById = id => (ids[id] = ids[id] || { hidden: false, textContent: '' });
+    vm.runInContext("tbMode = 'update'; tbInstallGeneration = 'v3';", w.ctx);
+    if (backupName) vm.runInContext(`tbLastBackup = { bytes: new Uint8Array(4), meta: { name: '${backupName}' } }`, w.ctx);
+    vm.runInContext("tbRestoreConfig = async b => { __restored.push(b.meta.name); return __restoreResult; }", Object.assign(w.ctx, { __restored: calls, __restoreResult: 'done' }));
+    return { w, ids, calls, plan: () => vm.runInContext('tbPlanReconfigAfterUpdate()', w.ctx), run: () => vm.runInContext('tbReconfigureAfterUpdate()', w.ctx) };
+  };
+
+  // 2.x to 3.x on an ESP32 with no backup: the setup flow, as after a first install.
+  const fresh = world('2.27.0');
+  assert.equal(fresh.plan(), 'setup');
+  vm.runInContext('tbRenderUpdateRestoreStep()', fresh.w.ctx);
+  assert.match(fresh.ids.tbDoneText.textContent, /Close the installer and choose the display to set it up again/);
+  assert.equal(await fresh.run(), true);
+  assert.deepEqual(fresh.calls, ['mode:setup', 'screen:settings', 'setup']);
+  assert.equal(await fresh.run(), false, 'once');
+
+  // With this display's backup: connect and restore it.
+  const saved = world('2.27.0', 'OD123456');
+  assert.equal(saved.plan(), 'restore');
+  vm.runInContext('tbRenderUpdateRestoreStep()', saved.w.ctx);
+  assert.match(saved.ids.tbDoneText.textContent, /the saved settings are restored/);
+  assert.equal(await saved.run(), true);
+  assert.deepEqual(saved.calls, ['OD123456']);
+  assert.equal(saved.ids.tbDoneRestoreBtn.hidden, true);
+  assert.match(saved.ids.tbDoneText.textContent, /installed and the saved settings are restored/);
+
+  // The device list cancelled: the done screen keeps its Restore button.
+  const cancelled = world('2.27.0', 'OD123456');
+  cancelled.w.ctx.__restoreResult = 'cancelled';
+  cancelled.plan();
+  vm.runInContext('tbRenderUpdateRestoreStep()', cancelled.w.ctx);
+  await cancelled.run();
+  assert.equal(cancelled.ids.tbDoneRestoreBtn.hidden, false);
+  assert.match(cancelled.ids.tbDoneText.textContent, /Connect to restore the saved ones/);
+
+  // Another display's backup does not count; 3.x to 3.x on an ESP32 keeps the settings: nothing to do.
+  assert.equal(world('2.27.0', 'OD999999').plan(), 'setup');
+  const keep = world('3.2.0');
+  assert.equal(keep.plan(), null);
+  assert.equal(await keep.run(), false);
+  assert.deepEqual(keep.calls, []);
+});
+
+test('the Toolbox page hands the installer\'s close click to the reconfigure after an erasing update', () => {
+  const page = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  assert.match(page, /if \(!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function'\) tbPlanReconfigAfterUpdate\(\);\s*showDone\('update'\);/);
+  assert.match(page, /function tbContinueSetup\(\) \{\s*if \(typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate && toolboxCanUseBluetooth\(\)\) \{\s*tbReconfigureAfterUpdate\(\);/);
+});
