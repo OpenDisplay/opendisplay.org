@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.27.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.26.0...1.27.0) (2026-12-02)
+
+
+### Features
+
+* **frame-layout:** validity rules and the gate for firmware that honours a frame layout ([4385d80](https://github.com/OpenDisplay/opendisplay.org/commit/4385d807e61113799b07c1c7ccd724a6545aa5c4))
+* **toolbox:** third-party firmware and read-only configs (firmware_flags, banner, read-only editor, permission matrix) ([4385d80](https://github.com/OpenDisplay/opendisplay.org/commit/4385d807e61113799b07c1c7ccd724a6545aa5c4))
+* **uploader:** follow the OpenDisplay standard (PR [#241](https://github.com/OpenDisplay/opendisplay.org/issues/241)) ([4385d80](https://github.com/OpenDisplay/opendisplay.org/commit/4385d807e61113799b07c1c7ccd724a6545aa5c4))
+
+
+### Bug Fixes
+
+* **gray4:** use the 0xB1 code map only when panel_flags bit 2 is set ([4385d80](https://github.com/OpenDisplay/opendisplay.org/commit/4385d807e61113799b07c1c7ccd724a6545aa5c4))
+
+
+### Documentation
+
+* **protocol:** OpenDisplay standard page, frame-layout examples, phone layout and Home Assistant link fixes ([4385d80](https://github.com/OpenDisplay/opendisplay.org/commit/4385d807e61113799b07c1c7ccd724a6545aa5c4))
+
 ## [1.26.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.25.0...1.26.0) (2026-12-01)
 
 
