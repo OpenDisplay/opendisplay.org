@@ -136,13 +136,21 @@
       }
       // A pinned display never falls back to v1: mode 'refused' tells every login path (the
       // on-demand ones included) not to send the v1 login, whatever the probe did.
+      // The refusal carries the firmware version the display reports now (fw, or null), so a
+      // page can tell a 2.x reinstall apart and let the user release the pin (sec2-downgrade.js).
+      const refuse = async why => {
+        this.mode = 'refused';
+        let now = null;
+        try { now = await this.readFirmwareVersion(); } catch (e) { now = null; }
+        fail('downgrade_refused', 'seen_on_sec2', 'this display used SEC2 before and ' + why, { fw: now });
+      };
       let st;
       try { st = await this.readStatus(); } catch (e) {
-        if (pinned) { this.mode = 'refused'; fail('downgrade_refused', 'seen_on_sec2', 'this display used SEC2 before and its SEC_STATUS failed: ' + (e && e.message)); }
+        if (pinned) await refuse('its SEC_STATUS failed: ' + (e && e.message));
         throw e;
       }
       if (!st || st.secVer !== S.VERSION) {
-        if (pinned) { this.mode = 'refused'; fail('downgrade_refused', 'seen_on_sec2', 'this display used SEC2 before and did not answer SEC_STATUS now'); }
+        if (pinned) await refuse('did not answer SEC_STATUS now');
         this.mode = 'v1';
         return { mode: 'v1', status: null, fw };
       }

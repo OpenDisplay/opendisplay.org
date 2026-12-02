@@ -92,7 +92,7 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
     function getEncryptionKeyFromUrl() { return null; }
   `, Object.assign(ctx, { __logs: logs, __flashes: flashes }));
   for (const f of ['od-v3.js', 'od-sec2.js', 'od-sec2-policy.js', 'od-keystore.js', 'od-sec2-session.js', 'ble-sec2.js',
-    'od-texts.js', 'od-wizard.js', 'od-setup-url.js', 'toolbox-sec2.js']) run(f);
+    'od-texts.js', 'od-wizard.js', 'od-setup-url.js', 'sec2-downgrade.js', 'toolbox-sec2.js']) run(f);
 
   // A connected OpenDisplayBLE whose characteristic is the reference device.
   vm.runInContext('bleLib = new OpenDisplayBLE({}); bleLib.log = () => {}; bleLib.setStatus = () => {};', ctx);
@@ -551,6 +551,31 @@ test('M11: a display seen on SEC2 that answers like 2.x now is never sent the v1
   await assert.rejects(vm.runInContext('ensureAuthenticatedOnDemand()', w.ctx), /secure sessions/);
   await assert.rejects(w.ble.ensureAuthenticated(), /secure sessions/);
   assert.equal(w.v1Calls(), 0, 'no v1 login');
+});
+
+test('a display seen on SEC2 that runs firmware 2.x now: the warning; Cancel refuses, Ignore runs the 2.x login', async () => {
+  const run = async button => {
+    const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708') });
+    const w = world({ dev, answers: [() => ({ button: 'no_key' }), dlg => {
+      assert.match(dlg.text(), /no longer uses secure sessions/);
+      assert.match(dlg.text(), /firmware 2\.27\.0/);
+      return { button };
+    }] });
+    await w.connect();
+    dev.handlers = {};
+    dev._plaintext = async cmd => (cmd === 0x0043 ? [Uint8Array.of(0x00, 0x43, 2, 27, 0, 0)] : []);
+    dev.session = null;
+    await w.connect();
+    return w;
+  };
+  const c = await run('cancel');
+  assert.equal(c.ble.sec2Link.mode, 'refused');
+  assert.equal(c.TbSec2.keyStore().isPinned(NAME), true);
+  assert.equal(c.v1Calls(), 0, 'no v1 login');
+  const i = await run('ignore');
+  assert.equal(i.ble.sec2Link, null);
+  assert.equal(i.TbSec2.keyStore().isPinned(NAME), false);
+  assert.equal(i.v1Calls(), 1, 'the 2.x login runs');
 });
 
 test('Low: the Security button reports a failure instead of an unhandled rejection', async () => {

@@ -52,7 +52,10 @@ test('selection: firmware 2.x -> v1; 3.x with SEC_STATUS -> SEC2 and pinned; pin
   // The same name later stops answering SEC_STATUS (a v1 impostor, or a 2.x reflash): refused.
   const fake = new RefTransport({ receive: async f => (f[1] === 0x43 ? [Uint8Array.of(0x00, 0x43, 2, 7, 0, 0)] : []), closed: false });
   const s2 = new Sec2Session({ transport: fake, keyStore: r.store, name: NAME, sleep: noSleep });
-  await assert.rejects(s2.select(), e => e.code === 'downgrade_refused' && e.textKey === 'seen_on_sec2');
+  await assert.rejects(s2.select(), e => e.code === 'downgrade_refused' && e.textKey === 'seen_on_sec2' && e.fw && e.fw.text === '2.7.0');
+  // No FIRMWARE_VERSION answer either: still refused, with no version to offer a release on.
+  const mute = new Sec2Session({ transport: new RefTransport({ receive: async () => [], closed: false }), keyStore: r.store, name: NAME, sleep: noSleep });
+  await assert.rejects(mute.select(), e => e.code === 'downgrade_refused' && e.fw === null);
 });
 
 test('claim with the typed code, then a sealed config read-back', async () => {

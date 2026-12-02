@@ -1,6 +1,6 @@
 // SEC2 (firmware 3.0 security) for the pages that are not the Toolbox: the designer, the BLE
 // Tester and the battery page. Needs od-sec2.js, od-sec2-policy.js, od-keystore.js,
-// od-sec2-session.js, ble-sec2.js and od-texts.js, loaded after ble-common.js.
+// od-sec2-session.js, ble-sec2.js, od-texts.js and sec2-downgrade.js, loaded after ble-common.js.
 //
 // On every connect (OpenDisplayBLE.secureOnConnect, awaited before the page's onConnect):
 //   - 2.x devices: nothing changes ('v1'); the page's own v1 login still runs;
@@ -13,9 +13,9 @@
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./od-keystore.js'), require('./ble-sec2.js'), require('./od-texts.js'));
+    module.exports = factory(require('./od-keystore.js'), require('./ble-sec2.js'), require('./od-texts.js'), require('./sec2-downgrade.js'));
   } else {
-    root.OpenDisplaySec2Page = factory(root.OpenDisplayKeyStore, root.OpenDisplaySec2Link, root.OpenDisplayTexts);
+    root.OpenDisplaySec2Page = factory(root.OpenDisplayKeyStore, root.OpenDisplaySec2Link, root.OpenDisplayTexts, root.OpenDisplaySec2Downgrade);
     // ble-common.js declares OpenDisplayBLE as a top-level class: a global binding, not a
     // property of window.
     /* global OpenDisplayBLE */
@@ -23,7 +23,7 @@
       OpenDisplayBLE.secureOnConnect = ble => root.OpenDisplaySec2Page.secure(ble);
     }
   }
-})(typeof self !== 'undefined' ? self : this, function (KS, L, T) {
+})(typeof self !== 'undefined' ? self : this, function (KS, L, T, D) {
   if (!KS || !L || !T) return null;
   const txt = k => T.text(k);
   const g = typeof self !== 'undefined' ? self : globalThis;
@@ -64,7 +64,7 @@
    * (session open), 'open' (SEC2, not claimed: no session needed) or 'failed' (SEC2, but no
    * session: the link stays attached so nothing falls back to v1).
    * @param {object} ble OpenDisplayBLE
-   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, link?}} [o]
+   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
    */
   async function secure(ble, o = {}) {
     if (!ble || !ble.isConnected) return 'v1';
@@ -96,7 +96,19 @@
     if (ident && ident.claimMode && !ident.claimed) ble.log(CLAIM_MODE_NOTICE, 'warning');
     let sel;
     try { sel = await link.own(s => s.select()); } catch (e) {
-      if (e.code === 'downgrade_refused') { ble.log(txt('seen_on_sec2'), 'error'); return 'failed'; }
+      if (e.code === 'downgrade_refused') {
+        if (D && D.applies(e)) {
+          const confirm = o.confirmDowngrade || (x => D.ask(Object.assign({ doc: g.document }, x)));
+          if (await confirm({ name, fw: e.fw })) {
+            ks.unpin(name);
+            ble.log(name + ' runs firmware ' + e.fw.text + ' now: no longer treated as a secure-session display in this browser', 'warning');
+            ble.attachSec2(null);
+            return 'v1';
+          }
+        }
+        ble.log(txt('seen_on_sec2'), 'error');
+        return 'failed';
+      }
       ble.log('SEC2 probe failed: ' + e.message, 'warning');
       ble.attachSec2(null);
       return 'v1';

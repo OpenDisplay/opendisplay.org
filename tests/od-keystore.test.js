@@ -115,3 +115,14 @@ test('M1: a damaged or newer-format store is never overwritten', () => {
   assert.equal(fresh.unreadable(), false);
   assert.equal(fresh.addCandidate('OD1', '11'.repeat(16)), true, 'an empty store is still writable');
 });
+
+test('unpin: only on request; keeps the keys; a later SEC2 session pins again', () => {
+  const t = new KS.KeyStore({ storage: KS.memoryStorage() });
+  assert.equal(t.unpin('OD1'), false, 'nothing to release');
+  t.addCandidate('OD1', '42'.repeat(16)); t.pin('OD1', '0102030405060708');
+  t.unpin('OD1');
+  assert.equal(t.isPinned('OD1'), false);
+  assert.equal(t.hasAnyKey('OD1'), true);
+  t.pin('OD1');
+  assert.equal(t.isPinned('OD1'), true);
+});
