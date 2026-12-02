@@ -36,7 +36,15 @@
     "m5-paper": 33,
     "tlsr-tag-20-bwry": 34,
     "tlsr-tag-35-bwy": 35,
-    "solum-newton-lite-r23-01": 36
+    "solum-newton-lite-r23-01": 36,
+    "nrf52840-xiao-driver": 37,
+    "esp32s3-xiao-driver": 38,
+    "esp32c3-xiao-driver": 39,
+    "esp32c6-xiao-driver": 40,
+    "nrf54l15-xiao-driver": 41,
+    "paperlesspaper-openpaper-7": 42,
+    "paperlesspaper-openpaper-l": 43,
+    "heltec-wireless-paper": 44
   },
   "displays": {
     "ep154-200x200": 1,

@@ -1,6 +1,6 @@
 {
   "name": "OpenDisplay Firmware",
-  "version": "3.3.0",
+  "version": "3.3.2",
   "home_assistant_domain": "open_display",
   "new_install_prompt_erase": false,
   "new_install_improv_wait_time": 0,
