@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.27.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.0...1.27.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* sync OpenDisplay/Firmware_Unified 3.3.2 ([0feb3ed](https://github.com/OpenDisplay/opendisplay.org/commit/0feb3ed80671aa7f04c5425f38440bf68971a342))
+* sync OpenDisplay/Firmware_Unified 3.3.2 ([b6049bc](https://github.com/OpenDisplay/opendisplay.org/commit/b6049bcc919ce7ad18ccadc4fc205fd3c060ba7c))
+* **sync:** one PR per Firmware_Unified release; tests follow the synced data ([3111882](https://github.com/OpenDisplay/opendisplay.org/commit/3111882633a58b5cd8d88cd1b3e3af5636ffdb6d))
+* **sync:** one PR per Firmware_Unified release; tests follow the synced data ([4ef2c05](https://github.com/OpenDisplay/opendisplay.org/commit/4ef2c0568bd899259827aa8b48612538db614a73))
+
 ## [1.27.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.26.0...1.27.0) (2026-12-02)
 
 
