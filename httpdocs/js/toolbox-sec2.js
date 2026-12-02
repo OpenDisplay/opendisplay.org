@@ -259,6 +259,12 @@
     let sel;
     try { sel = await l.own(s => s.select()); } catch (e) {
       if (e.code === 'downgrade_refused') {
+        const D = root.OpenDisplaySec2Downgrade;
+        if (D && D.applies(e) && await D.ask({ doc: root.document, name: deviceName(), fw: e.fw })) {
+          keyStore().unpin(deviceName());
+          addLog(deviceName() + ' runs firmware ' + e.fw.text + ' now: no longer treated as a secure-session display in this browser', 'warning');
+          detachLink(); return 'v1';
+        }
         addLog(txt('seen_on_sec2'), 'error'); tbFlash(txt('seen_on_sec2'));
         return 'sec2';   // stay attached: no v1 to a pinned device
       }

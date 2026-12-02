@@ -983,7 +983,8 @@ async function reboot() {
 function displayTesterUrlForDevice() {
   const np = document.getElementById('namePrefix');
   let filter = (np && np.value.trim()) ? np.value.trim() : 'OD';
-  const name = toolboxDeviceName().trim();
+  // After an update the connection is gone; the updated display's name is still known.
+  const name = toolboxDeviceName().trim() || (typeof tbUpdatedName !== 'undefined' && tbUpdatedName) || tbInstalledName || '';
   if (name) filter = name;
   const params = new URLSearchParams();
   params.set('device', filter);
@@ -3617,6 +3618,8 @@ function markToolboxFirmwareInstalled(opts) {
   updateSimpleConfigStatus();
   updateLeaveWarning();
   if (tbMode === 'update') {
+    // An update that erased the settings continues on the installer's close click (tbContinueSetup).
+    if (!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function') tbPlanReconfigAfterUpdate();
     showDone('update');
     return;
   }
@@ -3625,6 +3628,10 @@ function markToolboxFirmwareInstalled(opts) {
 }
 // Web Bluetooth only opens its device list in response to a click; the click that closes the installer counts.
 function tbContinueSetup() {
+  if (typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate && toolboxCanUseBluetooth()) {
+    tbReconfigureAfterUpdate();
+    return;
+  }
   if (!tbAutoSetupPending || !toolboxCanUseBluetooth()) return;
   tbAutoSetupPending = false;
   if (tbMode === 'setup' && tbScreen === 'settings' && !configureRunning) startSimpleAutoInstall();
@@ -3683,9 +3690,13 @@ async function tbFindNameOverUsb(ask) {
   }
   return name;
 }
-// The name to filter the Bluetooth list by while setting up the display that was just installed.
+// The name to filter the Bluetooth list by while setting up the display that was just installed,
+// or reconnecting the one just updated (tbUpdatedName, toolbox-v3.js).
 function tbInstalledNameFilter() {
-  return tbInstalledName && tbMode === 'setup' && !tbPickAnyDisplay ? tbInstalledName : null;
+  if (tbPickAnyDisplay) return null;
+  const updated = typeof tbUpdatedName !== 'undefined' ? tbUpdatedName : null;
+  if (tbMode === 'setup') return tbInstalledName || updated || null;
+  return tbMode === 'update' ? updated || null : null;
 }
 function renderInstalledName() {
   const connected = !!(bleLib && bleLib.isConnected);
@@ -3735,7 +3746,10 @@ function initToolboxInstallTracking() {
       tbFindNameOverUsb(false).then(name => { if (name) updateSettingsScreen(); });
     },
     onNext: tbContinueSetup,
-    nextLabel: function() { return tbMode === 'update' ? 'Done' : 'Continue setup'; }
+    nextLabel: function() {
+      if (tbMode !== 'update') return 'Continue setup';
+      return typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate ? 'Continue' : 'Done';
+    }
   };
 }
 function updateInstallStepForBoard(board) {
@@ -3987,7 +4001,7 @@ function showDone(kind) {
     keyBox.hidden = true;
     tester.textContent = 'Test it in the BLE Tester';
     tester.className = 'bt-btn bt-btn--outline';
-    tester.href = '../display/index.html';
+    tester.href = displayTesterUrlForDevice();
     again.textContent = 'Update another device';
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
@@ -4015,6 +4029,7 @@ function resetSetupFlow() {
   const skipBackup = document.getElementById('tbUpdateSkipBackup');
   if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
+  if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
   tbPickAnyDisplay = false;
   resetInstallState();
   updateProgressBar(0);
@@ -5475,6 +5490,7 @@ tbWatchBluetooth();
 <script src="/js/od-texts.js"></script>
 <script src="/js/od-wizard.js"></script>
 <script src="/js/od-setup-url.js"></script>
+<script src="/js/sec2-downgrade.js"></script>
 <script src="/js/toolbox-sec2.js"></script>
 
     </div>

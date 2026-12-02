@@ -229,6 +229,15 @@
 
     pin(name, uid) { return this._update(name, rec => { rec.sec2 = true; if (uid) rec.uid = String(uid); return rec; }); }
     isPinned(name) { const r = this.get(name); return !!(r && r.sec2); }
+    /**
+     * Explicit user action only: the user confirmed that this display runs firmware 2.x now
+     * (sec2-downgrade.js). It is no longer held to SEC2; its stored keys stay. A later SEC2
+     * session pins it again.
+     */
+    unpin(name) {
+      if (!this.isPinned(name)) return false;
+      return this._update(name, rec => { rec.sec2 = false; return rec; });
+    }
     setDisplaySeen(name) { return this._update(name, rec => { rec.displaySeen = true; return rec; }); }
     displaySeen(name) { const r = this.get(name); return !!(r && r.displaySeen); }
     setNoRotate(name, on) { return this._update(name, rec => { rec.noRotate = !!on; return rec; }); }

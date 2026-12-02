@@ -19,7 +19,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'ble-common.js'), 'utf8') 
 
 const NAME = 'OD1A2B3C';
 const KEY = new Uint8Array(16).fill(0x42);
-function setup(devOpts, { keys = [], ask = null } = {}) {
+function setup(devOpts, { keys = [], ask = null, confirmDowngrade = null } = {}) {
   const dev = new RefDevice(Object.assign({ uid: S.hexToBytes('0102030405060708') }, devOpts));
   const ble = new ctx.OD({});
   const logs = [];
@@ -41,6 +41,7 @@ function setup(devOpts, { keys = [], ask = null } = {}) {
   for (const k of keys) keyStore.addCandidate(NAME, k);
   const asked = [];
   const opts = { keyStore, ask: async again => { asked.push(again); return ask ? ask(again) : null; } };
+  if (confirmDowngrade) opts.confirmDowngrade = confirmDowngrade;
   ctx.OD.secureOnConnect = b => Page.secure(b, opts);
   const v1Login = () => written.some(f => f[0] === 0x00 && f[1] === 0x50);
   return { dev, ble, keyStore, written, logs, asked, v1Login, secure: () => Page.secure(ble, opts) };
@@ -107,4 +108,57 @@ test('H4: the designer, BLE Tester and battery page load sec2-page.js and its de
     assert.ok(prev >= 0, p);
     for (const f of need) { const i = at(f); assert.ok(i > prev, p + ': ' + f + ' in order'); prev = i; }
   }
+});
+
+test('a display seen on SEC2 that runs firmware 2.x now: Cancel keeps refusing, Ignore releases it to the 2.x login', async () => {
+  const run = async answer => {
+    const warned = [];
+    const r = setup({ kDev: KEY }, { keys: [KEY], confirmDowngrade: async x => { warned.push(x); return answer; } });
+    assert.equal(await r.secure(), 'sec2');
+    assert.equal(r.keyStore.isPinned(NAME), true);
+    // Reflashed to 2.x: FIRMWARE_VERSION 2.27.0, no READ_IDENT, no SEC_STATUS.
+    r.dev.handlers = {};
+    r.dev.session = null;
+    r.dev._plaintext = async cmd => (cmd === 0x0043 ? [Uint8Array.of(0x00, 0x43, 2, 27, 0, 0)] : []);
+    r.ble.sec2Link.onDisconnect();
+    const res = await r.secure();
+    assert.equal(warned.length, 1);
+    assert.equal(warned[0].name, NAME);
+    assert.equal(warned[0].fw.text, '2.27.0');
+    return { r, res };
+  };
+  const cancel = await run(false);
+  assert.equal(cancel.res, 'failed');
+  assert.equal(cancel.r.keyStore.isPinned(NAME), true, 'Cancel keeps the pin');
+  assert.equal(cancel.r.ble.sec2Link.mode, 'refused');
+  await assert.rejects(cancel.r.ble.ensureAuthenticated(() => KEY), /secure sessions/);
+  assert.equal(cancel.r.v1Login(), false);
+
+  const ignore = await run(true);
+  assert.equal(ignore.res, 'v1');
+  assert.equal(ignore.r.keyStore.isPinned(NAME), false, 'Ignore releases the pin');
+  assert.equal(ignore.r.keyStore.hasAnyKey(NAME), true, 'the stored keys stay');
+  assert.equal(ignore.r.ble.sec2Link, null, 'the 2.x path runs');
+});
+
+test('the downgrade warning: a big Cancel first, a small Ignore; only offered for a 2.x answer', async () => {
+  const D = require('../httpdocs/js/sec2-downgrade.js');
+  assert.equal(D.applies({ code: 'downgrade_refused', fw: { major: 2, text: '2.27.0' } }), true);
+  assert.equal(D.applies({ code: 'downgrade_refused', fw: null }), false, 'no version: no release');
+  assert.equal(D.applies({ code: 'downgrade_refused', fw: { major: 3, text: '3.3.2' } }), false, 'a 3.x answer that refuses SEC2: no release');
+  assert.equal(D.applies({ code: 'busy', fw: { major: 2 } }), false);
+  const made = [];
+  const el = tag => { const e = { tag, dataset: {}, style: {}, children: [], appendChild(c) { e.children.push(c); return c; }, setAttribute() {}, remove() {}, close() {}, focus() {}, showModal() { e.shown = true; } }; made.push(e); return e; };
+  const doc = { body: el('body'), createElement: el };
+  const p = D.ask({ doc, name: 'OD505CD8', fw: { major: 2, text: '2.27.0' } });
+  const dlg = made.find(e => e.tag === 'dialog');
+  assert.ok(dlg.shown);
+  const btns = dlg.children.filter(e => e.tag === 'button');
+  assert.deepEqual(btns.map(b => b.dataset.id), ['cancel', 'ignore']);
+  assert.match(btns[0].style.cssText, /width:100%/);
+  assert.match(btns[1].style.cssText, /font-size:\.8rem/);
+  assert.match(dlg.children.map(c => c.textContent).join(' '), /OD505CD8 .*firmware 2\.27\.0/);
+  dlg.oncancel({ preventDefault() {} });
+  assert.equal(await p, false, 'Escape is Cancel');
+  assert.equal(await D.ask({ doc: null, name: 'X', fw: { major: 2, text: '2.0.0' } }), false);
 });

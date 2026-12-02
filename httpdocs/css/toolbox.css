@@ -613,11 +613,14 @@ input[type=file]{background:var(--card-background)!important;border:1.5px solid 
 /* Key dialog: replaces the browser prompt when a locked display needs its key */
 .tb-dialog{width:min(440px,calc(100vw - 32px));padding:16px;border:1px solid var(--od-paper-line);border-radius:14px;background:var(--od-paper);color:var(--fg1);box-shadow:0 20px 50px -12px rgba(11,15,18,.45)}
 .tb-dialog::backdrop{background:rgba(11,15,18,.45)}
+.tb-dialog .tb-dialog__field[hidden]{display:none!important}
 .page-inner.tool-ui .tb-dialog__field{display:flex;flex-direction:column;gap:6px;margin:0;font-family:var(--font-sans);font-size:.9rem;font-weight:600;color:var(--fg1)}
 .page-inner.tool-ui .tb-dialog__field input{width:100%;box-sizing:border-box;min-height:44px!important;font-family:var(--font-mono)!important;font-size:14px!important}
 .tb-dialog .tb-field__error{min-height:0;margin:6px 0 0}
 .page-inner.tool-ui .tb-dialog__remember{margin:14px 0 16px}
 .tb-dialog .tb-actions{grid-template-columns:1fr 1fr}
+.tb-dialog .tb-actions--stack{grid-template-columns:1fr}
+.tb-dialog .tb-actions > .bt-btn{white-space:normal;min-width:0}
 .tb-dialog__code{margin:4px 0 12px;padding:10px;border:1px solid var(--od-paper-line);border-radius:8px;white-space:pre-wrap;word-break:break-all;font-size:.82rem;user-select:all;-webkit-user-select:all}
 
 /* Busy feedback, as in the BLE Tester: a working button keeps its colour and says what's happening.
