@@ -1,8 +1,8 @@
 {
   "schema": "opendisplay-toolbox-v3/1",
   "repository": "OpenDisplay/Firmware_Unified",
-  "version": "3.3.0",
-  "tag": "3.3.0",
+  "version": "3.3.2",
+  "tag": "3.3.2",
   "generation": "v3",
   "boards": {
     "bg22": {
@@ -1044,6 +1044,54 @@
         "ble-ota": {
           "files": [
             "opendisplay-s3-n4r2-app.bin"
+          ],
+          "types": [
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "protocol": "mcumgr-smp",
+          "hosted": false
+        }
+      }
+    },
+    "s3-n8": {
+      "board": "s3-n8",
+      "target": "esp32-idf",
+      "chip": "esp32s3",
+      "flows": {
+        "usb-install": {
+          "files": [
+            "opendisplay-s3-n8-merged.bin"
+          ],
+          "types": [
+            "merged"
+          ],
+          "erasesConfig": true,
+          "webManifest": "opendisplay-s3-n8-install-manifest.json",
+          "hosted": true
+        },
+        "usb-update": {
+          "files": [
+            "opendisplay-s3-n8-bootloader.bin",
+            "opendisplay-s3-n8-partition-table.bin",
+            "opendisplay-s3-n8-ota-data.bin",
+            "opendisplay-s3-n8-app.bin"
+          ],
+          "types": [
+            "bootloader",
+            "partition-table",
+            "ota-data",
+            "app"
+          ],
+          "erasesConfig": false,
+          "requires": "device runs 3.x",
+          "webManifest": "opendisplay-s3-n8-manifest.json",
+          "hosted": true
+        },
+        "ble-ota": {
+          "files": [
+            "opendisplay-s3-n8-app.bin"
           ],
           "types": [
             "app"
