@@ -1,10 +1,14 @@
-name: Sync Presets
+name: Sync Firmware_Unified release
 
-# Device, display and power presets and the panel drive database come from
-# OpenDisplay/Firmware_Unified (presets/generated/, panels/generated/). New devices
-# are added there, never here. This vendors the latest published release (the same release the
-# firmware sync takes the binaries from, so presets and firmware match) and opens a PR when
-# anything changed.
+# Everything this site vendors from OpenDisplay/Firmware_Unified, the source of truth, comes from
+# one published release, in one PR, copied as it is:
+#   - firmware 3 binaries and manifests -> httpdocs/firmware/toolbox/v3/ (sync-firmware-unified-release.js)
+#   - device, display and power presets -> simple_config_presets.json + simple-config-id-registry.json
+#   - panel drive data                   -> drive-presets.json, drive-presets-nrf52811.json
+# They belong together: a new board preset names a firmware build that is only in the same
+# release. The tests check that this site's code handles the release, not the release's content.
+# New devices are added in Firmware_Unified, never here. 2.x firmware is not synced; the 2.x files
+# in bin/ and firmware/ are frozen.
 
 on:
   schedule:
@@ -23,7 +27,7 @@ jobs:
   sync:
     if: github.repository == 'OpenDisplay/opendisplay.org'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -53,17 +57,26 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Vendor presets and drive data
+      - name: Unit tests for the firmware sync
+        run: node --test tests/unified-release.test.js
+
+      - name: Vendor firmware, presets and drive data
         id: sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
+          # The firmware script writes changed=/tag= to $GITHUB_OUTPUT itself; keep that out of this step.
+          GITHUB_OUTPUT=/dev/null node .github/scripts/sync-firmware-unified-release.js --tag "$TAG"
           python3 .github/scripts/sync-simple-config-presets.py .fu
           python3 .github/scripts/sync-drive-presets.py .fu
           python3 .github/scripts/sync-drive-presets.py \
             --src .fu/panels/generated/drive_presets_nrf52811.json \
             --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json
           echo "commit=$(git -C .fu rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          if git diff --quiet -- httpdocs/firmware/toolbox; then
+          # New files (a new board's firmware) count as a change too.
+          if [ -z "$(git status --porcelain -- httpdocs/firmware/toolbox)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -86,8 +99,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for pr_number in $(gh pr list --repo "${{ github.repository }}" --head "automated/presets-sync" --state open --json number --jq '.[].number'); do
-            gh pr close "$pr_number" --repo "${{ github.repository }}" --comment "Superseded by a newer preset sync."
+          # automated/firmware-unified-sync: the separate firmware sync this workflow replaces.
+          for head in automated/presets-sync automated/firmware-unified-sync; do
+            for pr_number in $(gh pr list --repo "${{ github.repository }}" --head "$head" --state open --json number --jq '.[].number'); do
+              gh pr close "$pr_number" --repo "${{ github.repository }}" --comment "Superseded by a newer Firmware_Unified sync."
+            done
           done
 
       - name: Create Pull Request
@@ -96,17 +112,18 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           add-paths: |
+            httpdocs/firmware/toolbox/v3
             httpdocs/firmware/toolbox/simple_config_presets.json
             httpdocs/firmware/toolbox/simple-config-id-registry.json
             httpdocs/firmware/toolbox/drive-presets.json
             httpdocs/firmware/toolbox/drive-presets-nrf52811.json
-          commit-message: 'fix: sync presets from OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
-          title: 'fix: sync presets from OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
+          commit-message: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
+          title: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
           body: |
-            Presets and drive data changed in [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) release ${{ steps.release.outputs.tag }}.
+            Firmware, presets and drive data from [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) release ${{ steps.release.outputs.tag }}.
 
             - Release: **${{ steps.release.outputs.tag }}** (commit ${{ steps.sync.outputs.commit }})
-            - Updated: `simple_config_presets.json`, `simple-config-id-registry.json`, `drive-presets.json`, `drive-presets-nrf52811.json`
+            - Updated: `httpdocs/firmware/toolbox/v3/`, `simple_config_presets.json`, `simple-config-id-registry.json`, `drive-presets.json`, `drive-presets-nrf52811.json`
 
             Merge this PR, then publish a GitHub Release on opendisplay.org to deploy to production.
 

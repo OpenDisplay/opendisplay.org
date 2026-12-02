@@ -293,7 +293,11 @@ test('checkDrivePacketsFit: the pre-write gate per class (128 steps, WINDOW/FILL
 test('syncDrivePackets: switching panels removes the previous panel\'s packets', () => {
   const base = [{ pid: '32', fields: { panel_ic_type: '30' } }, { pid: '178', raw: 'aabb' }, { pid: '46', rawLegacy: '00' }];
   const after29 = V3.syncDrivePackets(base, db.get(30), 'v3', null, 'default');
-  assert.equal(after29.filter(p => V3.isDrivePid(p.pid)).length, 7);  // 0xB1, 2 x 0xAE, 2 x 0xAF, 2 x 0xB0
+  // 0xB1 plus 0xAE/0xAF/0xB0 per mode: as many as the vendored drive data has for panel 0x1E (the
+  // mode count grows with Firmware_Unified releases, e.g. 3.3.2 adds full_quick and partial_bw).
+  const want30 = db.get(30).packets.filter(p => V3.isDrivePid(p.pid)).length;
+  assert.ok(want30 >= 7, 'panel 0x1E has at least full and colour16');
+  assert.equal(after29.filter(p => V3.isDrivePid(p.pid)).length, want30);
   assert.ok(after29.some(p => p.pid === '178'), '0xB2 kept');
   assert.ok(!after29.some(p => p.pid === '46'), 'burned dropped on v3');
   const afterMono = V3.syncDrivePackets(after29, db.get(2), 'v3', null, 'default');
@@ -333,7 +337,10 @@ test('planMigration / applyMigration: adds drive data, keeps everything else', (
   assert.equal(plan.needed, true);
   assert.equal(plan.blocked, false);
   assert.equal(plan.panelIcType, 30);
-  assert.equal(plan.add.length, 7);
+  // Everything the bg22 view of panel 0x1E carries (its mode count follows the vendored data).
+  const bg22Panel30 = V3.driveEntryFor(db, 30, 'bg22').packets.filter(p => V3.isDrivePid(p.pid));
+  assert.ok(bg22Panel30.length >= 7);
+  assert.equal(plan.add.length, bg22Panel30.length);
   assert.equal(plan.remove.length, 1);
   assert.ok(V3.describePlan(plan).some(l => /colour16/.test(l)));
   const out = V3.applyMigration(pk, plan);
@@ -486,8 +493,14 @@ test('glass BWRY panels carry the identity code_map, in the database and the web
 
 test('decodeDrivePacket summaries', () => {
   const ae = db.get(30).packets.filter(p => p.pid === '174').map(p => V3.decodeDrivePacket(p.pid, p.raw));
-  assert.deepEqual(ae.map(m => m.modeName), ['full', 'colour16']);
-  assert.equal(ae[1].passes, 3);
+  // The names as the vendored 0xAE bodies spell them (bytes 2-13, NUL padded), in order.
+  const names = generated.panels['0x001E'].packets.filter(p => p.id === 0xAE)
+    .map(p => Buffer.from(p.body_hex.slice(4, 28), 'hex').toString('latin1').replace(/\0+$/, ''));
+  assert.deepEqual(ae.map(m => m.modeName), names);
+  assert.equal(ae[0].modeName, 'full');
+  const c16 = ae.find(m => m.modeName === 'colour16');
+  assert.ok(c16, 'colour16 is listed');
+  assert.equal(c16.passes, 3);
 });
 
 test('parseReadIdent: records and the optional flags byte', () => {
