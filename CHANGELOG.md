@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.28.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.1...1.28.0) (2026-12-02)
+
+
+### Features
+
+* **sec2:** warn when a display seen on secure sessions runs firmware 2.x now ([7b1a1a9](https://github.com/OpenDisplay/opendisplay.org/commit/7b1a1a9c5d1afff8a0eb86f472d32a4fa9cda70c))
+
+
+### Bug Fixes
+
+* **toolbox:** an update that erased the settings sets the display up again at once ([5040a73](https://github.com/OpenDisplay/opendisplay.org/commit/5040a73fe45a1b5fca6a0fa3f96873f439dccd76))
+* **toolbox:** release a display downgraded to 2.x; reconfigure after an erasing update ([caf3f28](https://github.com/OpenDisplay/opendisplay.org/commit/caf3f28b5e3a973c90efc4d5ba8b8dae4b53507e))
+* **toolbox:** the reconnect after an update finds the display; tidier restore ([f535501](https://github.com/OpenDisplay/opendisplay.org/commit/f53550152a731c6a7e7d8ac62f15aad70f764725))
+
 ## [1.27.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.0...1.27.1) (2026-12-02)
 
 
