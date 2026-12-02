@@ -14,8 +14,7 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 |---|---|---|
 | `release-please` | Push to `main`, manual | Maintain the release PR; on release, call `deploy-ftp` |
 | `deploy-ftp` | Called by `release-please`, release published, manual | Upload `httpdocs/` to production FTP |
-| `sync-firmware-unified` | Daily 04:30 UTC, manual | Open a PR when [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) (3.x) has a new release; writes `httpdocs/firmware/toolbox/v3/` only |
-| `sync-presets` | Daily 04:45 UTC, manual | Open a PR when the latest Firmware_Unified release changed the presets or drive data (the vendored files below); the same release `sync-firmware-unified` takes the binaries from |
+| `sync-presets` | Daily 04:45 UTC, manual | Open one PR when the latest [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) release changed anything this site vendors: firmware 3 (`httpdocs/firmware/toolbox/v3/`), presets and drive data (the files below). One PR, because a new board preset names a firmware build of the same release |
 | `tests` | PR, push to `main`, manual | `node --test tests/*.test.js` and the simple-config validator |
 | `validate-simple-config` | PR/push touching toolbox presets | Keep simple-config board/display/battery ids & indexes stable |
 

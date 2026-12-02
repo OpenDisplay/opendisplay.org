@@ -13,8 +13,8 @@ vendors the generated files:
 - `httpdocs/firmware/toolbox/simple_config_presets.json` and new ids of `simple-config-id-registry.json`
 - `httpdocs/firmware/toolbox/drive-presets.json` and `drive-presets-nrf52811.json`
 
-The `sync-presets` workflow opens a PR here when Firmware_Unified main changes them; firmware 3
-binaries come in through `sync-firmware-unified` (`httpdocs/firmware/toolbox/v3/`). Never edit
+The `sync-presets` workflow opens one PR here when the latest Firmware_Unified release changes them
+or the firmware 3 binaries (`httpdocs/firmware/toolbox/v3/`), all from that release. Never edit
 these files by hand. Firmware 2.x is no longer synced; the 2.x files in `toolbox/bin/` and
 `toolbox/firmware/` are frozen.
 

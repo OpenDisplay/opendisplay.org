@@ -5116,7 +5116,7 @@ function tbFetchJson(url, opts) {
 function tbSameOriginUrl(url) {
   return String(url || '').replace(/^https:\/\/opendisplay\.org\/firmware\/toolbox\//, '');
 }
-// ---- Firmware 3.x (Firmware_Unified), bundled under v3/ by sync-firmware-unified-release.js ----
+// ---- Firmware 3.x (Firmware_Unified), bundled under v3/ by sync-firmware-unified-release.js (sync-presets workflow) ----
 // Kept apart from the 2.x files and names on purpose: a 2.x path never resolves to a 3.x image.
 const TB_V3_INDEX_FILE = 'v3/index.json';
 let tbV3IndexPromise = null;
