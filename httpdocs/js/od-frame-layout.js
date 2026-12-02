@@ -97,6 +97,7 @@
     }
     if (l.row_order === ROW_INTERLEAVE) {
       if (bits !== 2) throw new FrameLayoutError(`row_order INTERLEAVE is for 2-bit codes, not ${bits}-bit`);
+      if (l.pixel_pack === PACK_NIBBLE) throw new FrameLayoutError('row_order INTERLEAVE cannot be combined with pixel_pack NIBBLE');
       if (height % 2) throw new FrameLayoutError(`row_order INTERLEAVE needs an even height, not ${height}`);
       if (l.frame_scan & SCAN.COLUMN_MAJOR) throw new FrameLayoutError('row_order INTERLEAVE cannot be combined with frame_scan COLUMN_MAJOR');
     }
@@ -111,7 +112,15 @@
       partStride = l.part_stride || partWidth;
       if (partWidth <= 0) throw new FrameLayoutError(`part_width resolves to ${partWidth} on a ${width}-column panel`);
       if ((partWidth * cellBits) % 8) throw new FrameLayoutError(`part_width ${partWidth} at ${cellBits} bits per pixel does not end on a byte boundary`);
-      if ((partStride * bits) % 8) throw new FrameLayoutError(`part_stride ${partStride} at ${bits} bits per pixel does not start on a byte boundary`);
+      if ((partStride * cellBits) % 8) throw new FrameLayoutError(`part_stride ${partStride} at ${cellBits} bits per pixel does not start on a byte boundary`);
+      if (partStride >= width) throw new FrameLayoutError(`part_stride ${partStride} must be less than the panel width ${width}`);
+    }
+    // OpenDisplay § 11.5: these rows must end on a byte, or firmware and hosts disagree on the bytes.
+    if (l.row_order === ROW_INTERLEAVE && (partWidth * 2) % 8) {
+      throw new FrameLayoutError(`row_order INTERLEAVE needs a part width that is a multiple of 4, not ${partWidth}`);
+    }
+    if ((l.frame_scan & SCAN.COLUMN_MAJOR) && (partWidth * cellBits) % 8) {
+      throw new FrameLayoutError(`frame_scan COLUMN_MAJOR needs rows that end on a byte boundary; ${partWidth} pixels at ${cellBits} bits do not`);
     }
     const streamRows = l.row_order === ROW_INTERLEAVE ? height / 2 : height;
     const streamCells = l.row_order === ROW_INTERLEAVE ? 2 * partWidth : partWidth;

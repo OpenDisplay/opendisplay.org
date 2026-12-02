@@ -8,7 +8,7 @@
 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OpenDisplay protocol documentation: the core spec, Flex configuration extension for reference firmware, and Flex-only developer tools.">
+  <meta name="description" content="OpenDisplay protocol documentation: the OpenDisplay standard, the Flex configuration format of OpenDisplay firmware, and Flex-only developer tools.">
   <link rel="canonical" href="https://opendisplay.org/protocol/">
   <meta property="og:title" content="Protocol Documentation - OpenDisplay">
   <meta property="og:description" content="OpenDisplay spec, Flex configuration extension, and Flex tools for reference firmware.">
@@ -109,7 +109,7 @@
     <div class="container">
 <h1>Protocol Documentation</h1>
   <p style="color: var(--muted-foreground); margin-top: -12px; margin-bottom: 24px;">
-    Three layers: the <strong>OpenDisplay</strong> spec, the <strong>Flex</strong> configuration extension for reference firmware, and optional <strong>Flex tools</strong>.
+    Three layers: the <strong>OpenDisplay</strong> standard, the <strong>Flex</strong> configuration format of OpenDisplay firmware, and optional <strong>Flex tools</strong>.
   </p>
 
   <div class="col panel">
@@ -162,9 +162,9 @@
       <h3>Devices & Protocols</h3>
       <ul style="margin: 16px 0; padding-left: 20px; color: var(--muted-foreground); line-height: 1.8;">
         <li><strong>Client Devices:</strong> Computers, smartphones, tablets, web browsers, or Home Assistant running client applications. A Python module is available for easy integration.</li>
-        <li><strong>Display Devices:</strong> E-paper displays that implement the OpenDisplay BLE or OpenDisplay WiFi standard. This includes devices running OpenDisplay firmware on ESP32-S3, ESP32-C3, ESP32-C6, or nRF52840 microcontrollers, as well as other firmware implementations that speak the protocol.</li>
+        <li><strong>Display Devices:</strong> E-paper displays that implement the <a href="standard.html" style="color: var(--accent);">OpenDisplay standard</a>. This includes devices running OpenDisplay firmware (ESP32, nRF52 and nRF54, Silicon Labs BG22), as well as third-party firmware that follows the standard.</li>
         <li><strong>Communication:</strong> BLE GATT (service <code>0x2446</code>) plus optional Wi‑Fi LAN on reference firmware — see the <a href="ble-flow.html" style="color: var(--accent);">communication protocol</a>.</li>
-        <li><strong>Configuration:</strong> Fixed-product implementations use a minimal announcement; reference firmware stores a Flex YAML blob — see <a href="flex-standard.html" style="color: var(--accent);">OpenDisplay Flex</a>.</li>
+        <li><strong>Configuration:</strong> Every display answers a config read with packets 0x01, 0x02, 0x04 and 0x20 (<a href="standard.html#display" style="color: var(--accent);">the standard</a>); OpenDisplay firmware stores a full Flex configuration — see <a href="flex-standard.html" style="color: var(--accent);">OpenDisplay Flex</a>.</li>
         <li><strong>Image format:</strong> Shared pixel encoding — see <a href="display-data-format.html" style="color: var(--accent);">display data format</a> and <a href="open-display-language.html" style="color: var(--accent);">OpenDisplay Language</a>.</li>
       </ul>
     </div>
@@ -172,20 +172,20 @@
 
   <div class="col panel">
     <div class="tool-card">
-      <h2>1. OpenDisplay — the spec</h2>
+      <h2>1. OpenDisplay — the standard</h2>
       <p class="tool-description">
-        The protocol any sender or product implementation should follow: BLE advertising, configuration read/write, 
-        image transfer, encryption, optional LAN transport, display data encoding, and OpenDisplay Language. 
-        Start here for manufacturers and client authors.
+        What every display and every client must do: discovery over BLE and LAN, READ_IDENT, config read, the plain 
+        image upload, frame layout and colour schemes, plus the list of optional extensions and the rules for 
+        third-party firmware. Start here for device makers and app authors.
       </p>
       <p class="tool-description" style="margin-top: 12px;">
-        <a href="basic-standard.html" style="color: var(--accent);">OpenDisplay specification</a> · 
+        <a href="standard.html" style="color: var(--accent);">The OpenDisplay standard</a> · 
         <a href="ble-flow.html" style="color: var(--accent);">Communication protocol (BLE &amp; LAN)</a> · 
         <a href="reference-firmware-variants.html" style="color: var(--accent);">Firmware variants</a> · 
         <a href="display-data-format.html" style="color: var(--accent);">Display data format</a> · 
         <a href="open-display-language.html" style="color: var(--accent);">OpenDisplay Language</a>
       </p>
-      <a href="basic-standard.html" class="tool-link">Read the spec</a>
+      <a href="standard.html" class="tool-link">Read the standard</a>
     </div>
   </div>
 
@@ -202,7 +202,7 @@
 
   <div class="col panel">
     <div class="tool-card">
-      <h2>2. OpenDisplay Flex — configuration extension</h2>
+      <h2>2. OpenDisplay Flex — configuration format</h2>
       <p class="tool-description">
         A YAML schema compiled to a binary TLV blob. Used by the reference firmware on development boards so one 
         firmware binary can support many panels and pinouts. Flex is <em>not</em> a separate wire protocol — clients 

@@ -47,15 +47,202 @@ function tbDeviceSaysNeedsMigration() {
   return !!(bleLib && bleLib.deviceNeedsMigration);
 }
 
-/** Read READ_IDENT (3.x only; 2.x devices never wait on a silent opcode). Cleared on every call. */
+/**
+ * Read READ_IDENT. Cleared on every call. Asked for 3.x and for an unknown version (a vendor
+ * firmware's 0x0043 means nothing, OpenDisplay § 11.7); only a device known to run 2.x is skipped.
+ * FF 46 or 2 s of silence = no IDENT (old firmware).
+ */
 async function tbRefreshIdent() {
   tbDeviceIdent = null;
   // Never the previous device's verdict: unknown until this device's READ_IDENT says so.
   if (bleLib) bleLib.deviceNeedsMigration = false;
-  if (!V3.isConfigDriven(tbDeviceGeneration())) return null;
-  try { tbDeviceIdent = V3.parseReadIdent(await bleLib.readIdent(1500)); } catch (e) { tbDeviceIdent = null; }
+  if (tbDeviceGeneration() === 'v2') { tbApplyStandardUi(); return null; }
+  try { tbDeviceIdent = V3.parseReadIdent(await bleLib.readIdent()); } catch (e) { tbDeviceIdent = null; }
   if (tbDeviceIdent) bleLib.deviceNeedsMigration = tbDeviceIdent.needsMigration;
+  tbApplyStandardUi();
   return tbDeviceIdent;
+}
+
+// ---- OpenDisplay standard: third-party firmware and locked configs (§ 11.7) ----------
+let tbReadFirmwareFlags = null;    // 0x02 firmware_flags as read from the connected device (null = not read)
+let tbClearStaleThirdParty = false; // the user chose to clear a copied THIRD_PARTY bit on OpenDisplay firmware
+let tbThirdPartyWriteConfirmed = false;
+let tbReadOnlyLogged = '';
+function tbConnected() { return !!(bleLib && bleLib.isConnected); }
+/** firmware_flags of the 0x02 packet in the editor model (0 when absent). */
+function tbModelFirmwareFlags() {
+  const p = instances && instances.packets ? instances.packets.find(x => String(x.pid) === '2') : null;
+  return p && p.fields ? (V3.num(p.fields.firmware_flags) || 0) : 0;
+}
+/** Called after a config was read from the device into the editor model. */
+function tbNoteDeviceConfigRead() {
+  tbReadFirmwareFlags = tbModelFirmwareFlags();
+  tbClearStaleThirdParty = false;
+  tbThirdPartyWriteConfirmed = false;
+  tbApplyStandardUi();
+}
+function tbStandardKind() {
+  if (!tbConnected() || tbReadFirmwareFlags == null && !tbDeviceIdent) return null;
+  return V3.firmwareKind({ ident: tbDeviceIdent, firmwareFlags: tbReadFirmwareFlags || 0 });
+}
+/** § 11.7 matrix for the connected device; everything allowed when no device is connected. */
+function tbStandardPermissions() {
+  const k = tbStandardKind();
+  return k ? V3.standardPermissions(k) : V3.standardPermissions({});
+}
+function tbManufacturer() {
+  const p = instances && instances.packets ? instances.packets.find(x => String(x.pid) === '2') : null;
+  return V3.manufacturerInfo(schema, p && p.fields ? p.fields.manufacturer_id : null);
+}
+/**
+ * Before the editor model is serialised for a write: byte 16 of 0x02 stays as the device
+ * reported it (§ 11.1 MUST 13), unless the user cleared a copied THIRD_PARTY bit on OpenDisplay
+ * firmware. Presets and imports cannot change it.
+ */
+function tbPreserveFirmwareFlags() {
+  if (!tbConnected() || tbReadFirmwareFlags == null || !instances || !instances.packets) return;
+  const p = instances.packets.find(x => String(x.pid) === '2');
+  if (!p) return;
+  let v = tbReadFirmwareFlags;
+  if (tbClearStaleThirdParty) v &= ~V3.FW_FLAG.THIRD_PARTY;
+  p.fields = p.fields || {};
+  p.fields.firmware_flags = String(v);
+}
+/** Throw (tbFriendly) when the § 11.7 matrix forbids a config write; ask once for a third-party write. */
+function tbAssertStandardWrite() {
+  const k = tbStandardKind();
+  if (!k) return;
+  const perm = V3.standardPermissions(k);
+  if (!perm.configWrite) {
+    const err = new Error(k.thirdParty
+      ? 'This display runs firmware from ' + tbManufacturer().label + '. Its configuration is read-only.'
+      : 'This display\u2019s configuration is locked (read-only). A factory reset or a firmware install clears the lock.');
+    err.tbFriendly = true;
+    throw err;
+  }
+  if (perm.warnConfigWrite && !tbThirdPartyWriteConfirmed) {
+    const m = tbManufacturer();
+    const ok = typeof window === 'undefined' || typeof window.confirm !== 'function' || window.confirm(
+      'This display runs firmware from ' + m.label + ', not OpenDisplay firmware. Only plain settings are written; '
+      + 'presets and panel drive data do not apply to it. Write anyway?');
+    if (!ok) { const err = new Error('Write cancelled.'); err.tbFriendly = true; throw err; }
+    tbThirdPartyWriteConfirmed = true;
+  }
+  // OpenDisplay firmware: warn before a write that locks the configuration (§ 11.7).
+  if (k.openDisplayFirmware && !k.configReadOnly && (tbModelFirmwareFlags() & V3.FW_FLAG.CONFIG_READ_ONLY)
+      && typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('This configuration sets CONFIG_READ_ONLY: after writing it the display refuses every '
+        + 'further config write until a factory reset or a firmware install. Write it?')) {
+    const err = new Error('Write cancelled.'); err.tbFriendly = true; throw err;
+  }
+}
+function tbStandardBanner() {
+  let el = document.getElementById('tbStandardBanner');
+  if (el) return el;
+  const anchor = document.getElementById('tbBrowserNotice');
+  if (!anchor || !anchor.parentNode) return null;
+  el = document.createElement('div');
+  el.id = 'tbStandardBanner';
+  el.className = 'bt-notice';
+  el.setAttribute('role', 'status');
+  el.hidden = true;
+  anchor.parentNode.insertBefore(el, anchor);
+  return el;
+}
+function tbSetHidden(id, hidden) { const e = document.getElementById(id); if (e) e.hidden = !!hidden; }
+/**
+ * Banner, read-only editor and the actions the § 11.7 matrix allows. Safe to call any time;
+ * restores everything when the device is OpenDisplay firmware with an open config.
+ */
+function tbApplyStandardUi() {
+  if (typeof document === 'undefined') return;
+  const k = tbStandardKind();
+  const perm = tbStandardPermissions();
+  const banner = tbStandardBanner();
+  if (banner) {
+    banner.hidden = true;
+    banner.textContent = '';
+    if (k && k.thirdParty) {
+      const m = tbManufacturer();
+      const p = document.createElement('p');
+      p.appendChild(document.createTextNode('This display runs firmware from '));
+      const b = document.createElement('strong');
+      b.textContent = m.label;
+      p.appendChild(b);
+      p.appendChild(document.createTextNode(' (version ' + (tbFirmwareVersion || 'unknown') + '), not OpenDisplay firmware. '
+        + 'It accepts images from OpenDisplay apps, but its settings are managed by ' + m.label + '.'));
+      if (m.url) {
+        p.appendChild(document.createTextNode(' '));
+        const a = document.createElement('a');
+        a.href = m.url; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = 'Open ' + m.url.replace(/^https?:\/\//, '');
+        p.appendChild(a);
+      }
+      banner.appendChild(p);
+      banner.hidden = false;
+    } else if (k && k.configReadOnly) {
+      const p = document.createElement('p');
+      p.textContent = 'This display\u2019s configuration is locked (read-only).';
+      banner.appendChild(p);
+      banner.hidden = false;
+    }
+    if (k && k.staleThirdPartyFlag) {
+      const p = document.createElement('p');
+      p.textContent = 'This configuration marks the display as third-party, but it runs OpenDisplay firmware (probably a copied configuration). ';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tb-link';
+      btn.textContent = tbClearStaleThirdParty ? 'The mark is cleared on the next write' : 'Clear it on the next write';
+      btn.disabled = tbClearStaleThirdParty;
+      btn.onclick = () => { tbClearStaleThirdParty = true; tbApplyStandardUi(); };
+      p.appendChild(btn);
+      banner.appendChild(p);
+      banner.hidden = false;
+    }
+  }
+  // Logged once the config (and so the manufacturer) has been read.
+  const line = tbReadFirmwareFlags == null ? '' : k && k.thirdParty ? 'Firmware: ' + tbManufacturer().label + ' ' + (tbFirmwareVersion || 'version unknown') + ' (third-party)'
+    : k && k.configReadOnly ? 'Configuration locked (read-only)' : '';
+  if (line && line !== tbReadOnlyLogged) addLog(line, 'info');
+  if (line || !tbConnected()) tbReadOnlyLogged = line;
+  // Presets / setup again, migration and firmware install.
+  tbSetHidden('tbHomeResetupBtn', !perm.presets);
+  tbSetHidden('tbHomeRestoreBtn', !perm.configWrite);
+  tbSetHidden('editorRestoreBtn', !perm.configWrite);
+  const presetLabel = document.getElementById('editorPresetSelect');
+  if (presetLabel) {
+    presetLabel.disabled = !perm.presets;
+    // The label is display:flex in the stylesheet, which wins over [hidden].
+    if (presetLabel.parentNode && presetLabel.parentNode.style) presetLabel.parentNode.style.display = perm.presets ? '' : 'none';
+  }
+  tbSetHidden('tbHomeUpdateBtn', !perm.firmwareUpdate);
+  const fwText = document.getElementById('tbHomeFwText');
+  if (fwText && !perm.firmwareUpdate) fwText.textContent = 'Firmware updates come from ' + tbManufacturer().label + '.';
+  const edit = document.getElementById('tbHomeEditBtn');
+  if (edit) edit.textContent = perm.configWrite ? 'Change settings' : 'View settings (read-only)';
+  const write = document.getElementById('editorWriteBtn');
+  if (write && !perm.configWrite) { write.disabled = true; write.title = 'The configuration is read-only'; }
+  tbLockEditor(!perm.configWrite);
+}
+/** Every field disabled and labelled read-only (the config stays readable and exportable). */
+function tbLockEditor(locked) {
+  const c = document.getElementById('builderUI');
+  if (!c || !c.classList) return;
+  const was = c.classList.contains('is-read-only');
+  c.classList.toggle('is-read-only', !!locked);
+  if (!locked) {
+    // Unlocked again (disconnected, or another device): rebuild the enabled controls.
+    if (was && typeof renderEditor === 'function') renderEditor();
+    return;
+  }
+  c.querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = true; });
+  c.querySelectorAll('.tb-packet__name').forEach(h => {
+    if (h.querySelector('.tb-read-only')) return;
+    const tag = document.createElement('span');
+    tag.className = 'tb-read-only';
+    tag.textContent = ' (read-only)';
+    h.appendChild(tag);
+  });
 }
 /**
  * Drive class of the device the config is for (od-v3.js deviceTargetClass): READ_IDENT fw_target
@@ -254,6 +441,7 @@ function tbCheckSecrets() {
  */
 function tbAssertConfigurable() {
   if (!(bleLib && bleLib.isConnected)) return;
+  tbAssertStandardWrite();
   const why = V3.configWriteBlock(tbDeviceGeneration());
   if (!why) return;
   const err = new Error(why);
@@ -573,6 +761,8 @@ async function tbOfferCurrentPreset(ident, opts) {
 
 async function tbMigrateIfNeeded(opts = {}) {
   if (tbMigrationInFlight) return 'none';
+  // § 11.7: no presets / drive data for third-party firmware or a locked config.
+  if (!tbStandardPermissions().presets) return 'none';
   const gen = tbDeviceGeneration();
   if (!V3.isConfigDriven(gen) || !instances || !instances.packets) return 'none';
   if (!tbDriveDb) await tbLoadDriveDb();

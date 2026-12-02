@@ -27,15 +27,25 @@ const CONFIG_WRITE_ACK_TIMEOUT_MS = 15000;
 
 // Timeout (ms) to wait for each direct-write ack (start 0x70/0x76, chunk 0x71,
 // end 0x72) from the device. A stalled transfer that never gets a response aborts
-// the upload instead of leaving the UI stuck at "Uploading N%" forever. The
-// display-refresh phase (waiting for 0x73) is bounded by the firmware's own
-// refresh timeout (0x74), so the ack timer is cleared once the end command acks.
+// the upload instead of leaving the UI stuck at "Uploading N%" forever.
+// OpenDisplay § 11.2 MUST 3 sets the minimum waits: START 10 s, each DATA 30 s, END 90 s,
+// and 130 s for the refresh result (00 73 / 00 74) after END.
 const DIRECT_WRITE_ACK_TIMEOUT_MS = 15000;
+const DIRECT_WRITE_CHUNK_ACK_TIMEOUT_MS = 30000;
 
 // Some firmware (seen on v2.3.0 with a 2.6" BWRY panel) only acks the end command
 // (0x72) after the display refresh finishes, which takes ~20 s on color e-paper.
 // Give that one step a longer bound so a successful upload isn't reported as a timeout.
-const DIRECT_WRITE_END_ACK_TIMEOUT_MS = 60000;
+const DIRECT_WRITE_END_ACK_TIMEOUT_MS = 90000;
+// After END is acked: wait this long for 00 73 (refresh done) or 00 74 (BUSY never released).
+// A display must answer within 120 s of END; the client allows 130 s (decision 8).
+const DIRECT_WRITE_REFRESH_TIMEOUT_MS = 130000;
+// The config read (0x0040): bound the wait for each chunk, so a silent device cannot hang it.
+const CONFIG_READ_CHUNK_TIMEOUT_MS = 5000;
+// READ_IDENT (0x0046): old firmware answers FF 46 or nothing; 2 s of silence = no IDENT.
+const READ_IDENT_TIMEOUT_MS = 2000;
+// Firmware version (0x0043): never wait forever.
+const FIRMWARE_VERSION_TIMEOUT_MS = 5000;
 // A multi-pass frame boundary blocks the device for a full panel refresh before
 // it can ack. Measured worst case on a 2.9in BWRY colour16 pass 0: 20637 ms.
 const DIRECT_WRITE_PASS_ACK_TIMEOUT_MS = 90000;
@@ -1193,6 +1203,7 @@ class OpenDisplayBLE {
   abortInFlightOperations(err) {
     // Config read ("Read Toolbox").
     if (this.configReadState.active) {
+      this._clearConfigReadTimer();
       const onComplete = this.configReadState.onComplete;
       this.configReadState.active = false;
       this.configReadState.onComplete = null;
@@ -2459,12 +2470,12 @@ class OpenDisplayBLE {
       return;
     }
 
-    // READ_IDENT (0x00 0x46 ...) reply
-    if (this.identState.active && bytes.length >= 2 && bytes[0] === 0x00 && bytes[1] === 0x46) {
+    // READ_IDENT (0x00 0x46 ...) reply; FF 46 = old firmware without IDENT (resolves null).
+    if (this.identState.active && bytes.length >= 2 && (bytes[0] === 0x00 || bytes[0] === 0xFF) && bytes[1] === 0x46) {
       const st = this.identState;
       clearTimeout(st.timer);
       st.active = false;
-      if (st.resolve) st.resolve(Uint8Array.from(bytes));
+      if (st.resolve) st.resolve(bytes[0] === 0x00 ? Uint8Array.from(bytes) : null);
       st.resolve = null;
       return;
     }
@@ -2519,20 +2530,15 @@ class OpenDisplayBLE {
     // Authentication required error (0x00 0x40 0xFE) - check this first before length check
     if (responseType === 0x00 && command === 0x40 && bytes.length >= 3 && bytes[2] === 0xFE) {
       this.log('Config read requires authentication (0xFE)', 'error');
-      this.configReadState.active = false;
-      if (this.configReadState.onComplete) {
-        this.configReadState.onComplete(null, new Error('Authentication required (0xFE)'));
-      }
+      this._finishConfigRead(null, new Error('Authentication required (0xFE)'));
       return true;
     }
     
-    // Config read error (0xFF 0x40)
+    // Config read error (0xFF 0x40). FF 40 00 00 = no stored config (OpenDisplay § 11.1 MUST 5).
     if (responseType === 0xFF && command === 0x40) {
-      this.log('Config read failed on device', 'error');
-      this.configReadState.active = false;
-      if (this.configReadState.onComplete) {
-        this.configReadState.onComplete(null, new Error('Config read failed'));
-      }
+      const noConfig = bytes.length === 4 && bytes[2] === 0x00 && bytes[3] === 0x00;
+      this.log(noConfig ? 'The device has no stored configuration' : 'Config read failed on device', noConfig ? 'warning' : 'error');
+      this._finishConfigRead(null, OpenDisplayBLE.configReadError(noConfig));
       return true;
     }
     
@@ -2543,6 +2549,21 @@ class OpenDisplayBLE {
     if (responseType === 0x00 && command === 0x40) {
       const chunkNumber = bytes[2] | (bytes[3] << 8);
       
+      if (chunkNumber === 0 && bytes.length >= 6 && (bytes[4] | (bytes[5] << 8)) === 0) {
+        // total = 0: an empty config. Same meaning as FF 40 00 00 (OpenDisplay § 11.2 MUST 6).
+        this.log('The device has no stored configuration (total 0)', 'warning');
+        this._finishConfigRead(null, OpenDisplayBLE.configReadError(true));
+        return true;
+      }
+      const dataStart = chunkNumber === 0 ? 6 : 4;
+      const chunkData = Array.from(bytes.slice(dataStart));
+      const prev = this.configReadState.chunks[chunkNumber];
+      if (prev && prev.length === chunkData.length && prev.every((v, i) => v === chunkData[i])) {
+        // An exact repeat (a retransmitted notification): drop it, do not count it twice.
+        this.log(`Config read: chunk ${chunkNumber} repeated, ignored`, 'info');
+        this._armConfigReadTimer();
+        return true;
+      }
       if (chunkNumber === 0) {
         // First chunk contains total length
         if (bytes.length >= 6) {
@@ -2555,17 +2576,13 @@ class OpenDisplayBLE {
           this.configReadState.expectedChunks = 1 + Math.ceil(remainingData / subsequentChunkDataSize);
           this.log(`Config read: ${this.configReadState.totalLength} bytes expected in ${this.configReadState.expectedChunks} chunks`, 'info');
         }
-        const dataStart = 6;
-        const chunkData = Array.from(bytes.slice(dataStart));
-        this.configReadState.chunks[0] = chunkData;
-        this.configReadState.receivedLength = chunkData.length;
-      } else {
-        // Subsequent chunks
-        const dataStart = 4;
-        const chunkData = Array.from(bytes.slice(dataStart));
-        this.configReadState.chunks[chunkNumber] = chunkData;
-        this.configReadState.receivedLength += chunkData.length;
       }
+      this.configReadState.chunks[chunkNumber] = chunkData;
+      // Received = the bytes of the distinct chunks held, so a repeat or a replaced chunk
+      // cannot finish the read early.
+      this.configReadState.receivedLength = Object.values(this.configReadState.chunks)
+        .reduce((n, c) => n + (c ? c.length : 0), 0);
+      this._armConfigReadTimer();
       
       this.log(`Received chunk ${chunkNumber} (${bytes.length - (chunkNumber === 0 ? 6 : 4)} bytes)`, 'info');
       this.log(`Progress: ${this.configReadState.receivedLength}/${this.configReadState.totalLength} bytes`, 'info');
@@ -2575,8 +2592,8 @@ class OpenDisplayBLE {
         this.configReadState.onProgress(this.configReadState.receivedLength, this.configReadState.totalLength);
       }
       
-      // Check if complete
-      if (this.configReadState.receivedLength >= this.configReadState.totalLength) {
+      // Check if complete (chunk 0 carries the total, so nothing is complete without it)
+      if (this.configReadState.chunks[0] && this.configReadState.receivedLength >= this.configReadState.totalLength) {
         this.log('All config chunks received, reconstructing...', 'info');
         this.reconstructConfig();
       }
@@ -2684,11 +2701,14 @@ class OpenDisplayBLE {
     if (responseType === 0xFF) {
       // 3.0 NACK bytes: 0x01 busy drawing (retry), 0x10 secrets need a claim, 0x11 other key.
       const code = bytes.length >= 3 ? bytes[2] : null;
-      const why = { 0x01: ' (display busy drawing; retry)', 0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
+      // 0x02 OD_ERR_CONFIG_READ_ONLY (OpenDisplay § 11.2 MUST 12): the configuration is read-only.
+      const why = { 0x01: ' (display busy drawing; retry)', 0x02: ' (the configuration is read-only)',
+        0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
         0xFE: ' (frame too long for the display)' }[code] || '';
       this.log('Config write failed on device' + why, 'error');
       const err = new Error('Config write failed' + why);
       err.nackFrame = Uint8Array.from(bytes);
+      if (code === 0x02) err.configReadOnly = true;
       if (reject) reject(err);
       return true;
     }
@@ -3116,6 +3136,7 @@ class OpenDisplayBLE {
    * Reconstruct config from chunks
    */
   reconstructConfig() {
+    this._clearConfigReadTimer();
     const configBytes = [];
     // Get all chunk numbers and sort them
     const chunkNumbers = Object.keys(this.configReadState.chunks).map(Number).sort((a, b) => a - b);
@@ -3159,6 +3180,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     
+    this._clearConfigReadTimer();
     this.configReadState = {
       active: true,
       totalLength: 0,
@@ -3166,11 +3188,46 @@ class OpenDisplayBLE {
       chunks: {},
       expectedChunks: 0,
       onComplete: onComplete,
-      onProgress: onProgress
+      onProgress: onProgress,
+      timer: null
     };
     
     this.log('Reading current config from device...', 'info');
+    this._armConfigReadTimer();
     await this.sendHexCommand('0040');
+  }
+
+  /** (Re)arm the config-read timer: each chunk must arrive within CONFIG_READ_CHUNK_TIMEOUT_MS. */
+  _armConfigReadTimer() {
+    const st = this.configReadState;
+    if (!st || !st.active) return;
+    if (st.timer) clearTimeout(st.timer);
+    st.timer = setTimeout(() => {
+      if (this.configReadState !== st || !st.active) return;
+      this.log('Config read timed out (no reply from the device)', 'error');
+      this._finishConfigRead(null, new Error('Config read timed out'));
+    }, CONFIG_READ_CHUNK_TIMEOUT_MS);
+  }
+  _clearConfigReadTimer() {
+    const st = this.configReadState;
+    if (st && st.timer) { clearTimeout(st.timer); st.timer = null; }
+  }
+  /** End a config read with an error (or null bytes) and drop its state. */
+  _finishConfigRead(bytes, err) {
+    this._clearConfigReadTimer();
+    const st = this.configReadState;
+    st.active = false;
+    const cb = st.onComplete;
+    st.chunks = {};
+    st.receivedLength = 0;
+    st.totalLength = 0;
+    if (cb) cb(bytes, err || null);
+  }
+  /** The error a config read ends with: `noConfig` marks "the device stores no config" (FF 40 00 00 or total 0). */
+  static configReadError(noConfig) {
+    const e = new Error(noConfig ? 'The device has no stored configuration' : 'Config read failed');
+    if (noConfig) e.noConfig = true;
+    return e;
   }
   
   /**
@@ -3516,7 +3573,7 @@ class OpenDisplayBLE {
    * opcode stays silent, so this resolves null after timeoutMs -- only ask 3.x devices.
    * Resolves the raw reply bytes; parse with OpenDisplayV3.parseReadIdent().
    */
-  readIdent(timeoutMs = 1500) {
+  readIdent(timeoutMs = READ_IDENT_TIMEOUT_MS) {
     if (!this.isConnected) return Promise.resolve(null);
     // One reply slot: a second caller while a read is in flight shares it instead of
     // overwriting the first caller's resolver (which would then only time out).
@@ -3542,8 +3599,24 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     
-    this.firmwareVersionState.active = true;
-    this.firmwareVersionState.onComplete = onComplete || null;
+    const st = this.firmwareVersionState;
+    if (st.timer) clearTimeout(st.timer);
+    let settled = false;
+    const done = (info, err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(st.timer);
+      st.timer = null;
+      if (onComplete) onComplete(info, err);
+    };
+    st.active = true;
+    st.onComplete = done;
+    // Never wait forever (OpenDisplay § 11.2 MUST 3): a silent or refusing device ends the read.
+    st.timer = setTimeout(() => {
+      if (st.onComplete !== done || !st.active) return;
+      st.active = false;
+      done(null, new Error('No firmware version reply'));
+    }, FIRMWARE_VERSION_TIMEOUT_MS);
     
     await this.sendHexCommand('0043');
   }
@@ -4003,6 +4076,22 @@ class OpenDisplayBLE {
       }
       return codes;
     }
+    // GRAY4 (scheme 5) with a code map on the wire (OpenDisplay § 11.6): codeMap4[level] is the
+    // 2-bit code of grey level 0 (black) .. 3 (white). Callers pass it for scheme 5 only when
+    // 0xB1 panel_flags bit 2 (OD_PANEL_FLAG_GRAY4_MAP) is set; otherwise the fallback tables
+    // below apply ((3,2,1,0) for panel_ic 0x0028/0x0048, (3,1,2,0) for every other panel).
+    if (colorScheme === 5 && codeMap4 && codeMap4.length === 4) {
+      if (ditherIndices && ditherIndices.length === count) {
+        for (let i = 0; i < count; i++) codes[i] = codeMap4[ditherIndices[i] & 3] ?? 0;
+        return codes;
+      }
+      for (let i = 0; i < count; i++) {
+        const p = i * 4;
+        const gray = (pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3;
+        codes[i] = codeMap4[gray < 64 ? 0 : gray < 128 ? 1 : gray < 192 ? 2 : 3];
+      }
+      return codes;
+    }
     if (ditherIndices && ditherWireMap && ditherIndices.length === count) {
       for (let i = 0; i < count; i++) codes[i] = ditherWireMap[ditherIndices[i]] ?? 0;
       return codes;
@@ -4191,7 +4280,7 @@ class OpenDisplayBLE {
    * @returns {{modes: Array, codeMap: number[]|null}}
    */
   extractDriveModes(parsedConfig) {
-    const out = { modes: [], codeMap: null };
+    const out = { modes: [], codeMap: null, panelFlags: null, gray4Map: null };
     if (!parsedConfig || !Array.isArray(parsedConfig.packets)) return out;
     const calByMode = new Map();
 
@@ -4199,6 +4288,9 @@ class OpenDisplayBLE {
       const d = pkt.data;
       if (pkt.id === 0xB1 && d.length >= 11) {
         out.codeMap = d.slice(7, 11);
+        // panel_flags bit 2 OD_PANEL_FLAG_GRAY4_MAP: code_map is also the GRAY4 level map.
+        out.panelFlags = d[1];
+        out.gray4Map = (d[1] & 0x04) ? Array.from(d.slice(7, 11)) : null;
       } else if (pkt.id === 0xB0 && d.length >= 4) {
         // 4-byte head [inst, mode_index, cal_flags, entry_count] + 8 B/entry:
         // codes:u16 LE (pass p in bits [2p+1:2p], LSB-first -- structs 2.2; with cal_flags
@@ -4863,7 +4955,11 @@ class OpenDisplayBLE {
       // Which mode 0x0085 was told to use, so the ACK handler can warn when
       // the device substitutes a different, temperature-legal one. Null on a
       // legacy 0x0070 upload, where no mode was ever requested.
-      requestedDriveMode: prepared.requestedDriveMode ?? null
+      requestedDriveMode: prepared.requestedDriveMode ?? null,
+      // OpenDisplay § 11.2: a client that compresses retries once uncompressed on FF 70.
+      prepared,
+      startAcked: false,
+      retriedUncompressed: !!prepared.retriedUncompressed
     };
     this.directWriteState = state;
     if (prepared.onStatusChange) {
@@ -5391,7 +5487,7 @@ class OpenDisplayBLE {
         }
         this._armDirectWriteAckTimer('chunk (multi-pass)', DIRECT_WRITE_PASS_ACK_TIMEOUT_MS);
       } else {
-        this._armDirectWriteAckTimer('chunk');
+        this._armDirectWriteAckTimer('chunk', DIRECT_WRITE_CHUNK_ACK_TIMEOUT_MS);
       }
     }
 
@@ -5422,11 +5518,12 @@ class OpenDisplayBLE {
       } else if (state.useFastRefresh) {
         this.sendHexCommand('007201');
       } else {
-        this.sendHexCommand('0072');
+        // OpenDisplay § 11.2 MUST 10: END is 00 72 00 (refresh byte 0 = the default full refresh).
+        this.sendHexCommand('007200');
       }
-      // Bound the wait for the end-command ack (0x72). Once it arrives the timer
-      // is cleared and the refresh phase (0x73) is bounded by the firmware's own
-      // refresh timeout (0x74). Some firmware acks only after refreshing, hence the longer bound.
+      // Bound the wait for the end-command ack (0x72). Once it arrives the refresh phase
+      // gets its own timer (0x73/0x74 within DIRECT_WRITE_REFRESH_TIMEOUT_MS). Some firmware
+      // acks only after refreshing, hence the longer bound.
       //
       // A multi-pass upload can owe MORE THAN ONE refresh at this point. When
       // the whole (compressed) payload fit in the START command there were no
@@ -5468,6 +5565,36 @@ class OpenDisplayBLE {
       }
       this._abortDirectWrite(new Error(`Direct write ack timeout (${label})`));
     }, timeoutMs);
+  }
+
+  /**
+   * A compressed 0x0070 START was refused (FF 70): send the same frame once more, uncompressed
+   * (OpenDisplay § 11.2, compression extension). Not for the claim-mode refusal FF 70 FD, which an
+   * uncompressed START draws as well. Returns true when the retry was started.
+   */
+  _retryDirectWriteUncompressed(err) {
+    const state = this.directWriteState;
+    if (!state || !state.active || !state.compressed || state.startAcked || state.retriedUncompressed) return false;
+    const p = state.prepared;
+    if (!p || !p.rawUncompressed || !/^0070/i.test(p.startCommandHex || '')) return false;
+    if (err === 0xFD) return false;
+    this.log(`Device refused the compressed START (FF 70${err ? ' ' + err.toString(16).padStart(2, '0') : ''}); retrying once uncompressed`, 'warning');
+    this._clearDirectWriteAckTimer();
+    state.active = false;
+    this.directWriteState = null;
+    const retry = Object.assign({}, p, {
+      compressed: false,
+      useCompressed: false,
+      chunks: this._prepareDirectWriteChunks(Array.from(p.rawUncompressed), p.chunkSize),
+      chunkIndex: 0,
+      startCommandHex: '0070',
+      startCarriesData: false,
+      rawData: p.rawUncompressed,
+      retriedUncompressed: true,
+      statusMessage: 'Compressed upload refused, sending uncompressed...'
+    });
+    this._activateFullDirectWrite(retry).catch(e => this._abortDirectWrite(e));
+    return true;
   }
 
   /**
@@ -5523,6 +5650,9 @@ class OpenDisplayBLE {
       if (reason) {
         this.log(`Direct write NACK opcode 0x${opcode.toString(16)} err 0x${err.toString(16)}: ${reason}`, 'error');
         this._abortDirectWrite(new Error(reason));
+        return true;
+      }
+      if (opcode === 0x70 && this._retryDirectWriteUncompressed(err)) {
         return true;
       }
       if (opcode === 0x76 && this.directWriteState.awaitingPartialStart) {
@@ -5634,6 +5764,7 @@ class OpenDisplayBLE {
     if (responseType === 0x70) {
       // Direct write started - device acknowledged the start command
       this.log('Direct write started, sending data chunks...', 'success');
+      this.directWriteState.startAcked = true;
       this.directWriteState.pendingAcks = 0;
       // Now send chunks (or end command if all data was in start payload)
       this.sendNextDirectWriteChunk();
@@ -5653,12 +5784,18 @@ class OpenDisplayBLE {
         return true;
       }
     } else if (responseType === 0x72) {
-      // End command ACK - upload fully delivered; the ack timer no longer applies
-      // (the refresh phase is bounded by the firmware's 0x74 refresh timeout).
-      this._clearDirectWriteAckTimer();
-      if (!this.directWriteState.refreshStartTime) {
-        this.directWriteState.refreshStartTime = Date.now();
+      // End command ACK (or an auto-END from old firmware, in place of the last 0x71): the
+      // upload is delivered. Wait for 0x73/0x74, bounded on the client side too (OpenDisplay
+      // § 11.2 MUST 3): never wait forever on a display that drops the result.
+      const st = this.directWriteState;
+      if (!st.refreshStartTime) {
+        st.refreshStartTime = Date.now();
         this.log('Display is refreshing...', 'info');
+      }
+      if (!st.refreshTimerArmed) {
+        st.refreshTimerArmed = true;
+        this._armDirectWriteAckTimer('refresh result',
+          Math.max(DIRECT_WRITE_REFRESH_TIMEOUT_MS, (st.passes || 1) * PANEL_REFRESH_BUDGET_MS));
       }
       return true;
     } else if (responseType === 0x73) {
@@ -6038,6 +6175,10 @@ class OpenDisplayBLE {
         'warning'
       );
       this._fallbackToLegacyFromPipe(true);
+      return;
+    }
+    if (state.phase === 'refresh') {
+      this._abortPipeWrite(new Error('No refresh result (0x73/0x74) from the display'));
       return;
     }
     // Data/end stall: dup-probe the oldest unacked chunk (fresh nonce) to draw an
@@ -6505,7 +6646,8 @@ class OpenDisplayBLE {
     if (state.onStatusChange) {
       state.onStatusChange(`Upload complete (${uploadTime}s), refreshing display...`);
     }
-    // The refresh phase (0x73) is bounded by the firmware's own 0x74 timeout.
+    // The refresh phase (0x73/0x74) is bounded on the client too (OpenDisplay § 11.2 MUST 3).
+    this._armPipeTimer('refresh', DIRECT_WRITE_REFRESH_TIMEOUT_MS);
   }
 
   /** 0x73 refresh-complete during a pipe transfer: finish and settle onComplete. */

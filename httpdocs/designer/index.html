@@ -679,7 +679,10 @@
       return p;
     }
     // Firmware 3.x: 4-colour codes from the device's 0xB1 code_map; 2.x: null (unchanged path).
-    function deviceCodeMap4() {
+    // GRAY4 (scheme 5): the code_map only with 0xB1 panel_flags bit 2, else null = the fallback
+    // tables (OpenDisplay § 11.6).
+    function deviceCodeMap4(scheme) {
+      if (Number(scheme) === 5) return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.gray4Map) || null;
       if (!OpenDisplayV3.deviceIsConfigDriven(designerFirmwareVersion, deviceDriveModes)) return null;
       return OpenDisplayV3.wireMapFromCodeMap(deviceDriveModes.codeMap) || [0, 1, 2, 3];
     }
@@ -4285,7 +4288,7 @@
           rotation: 0,
           useFastRefresh: false,
           panelIcType: displayConfig.panelIcType,
-          codeMap4: deviceCodeMap4(),
+          codeMap4: deviceCodeMap4(colorScheme),
           // 3.x: the device's frame layout (identity when it has none); 2.x: null.
           frameLayout: deviceCodeMap4() ? (displayConfig.frameLayout || OpenDisplayFrameLayout.IDENTITY) : null,
           ...extra,

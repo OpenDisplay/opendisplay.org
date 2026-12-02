@@ -156,6 +156,23 @@
   width: 100%;
 }
 
+/* Phones: wide tables scroll inside themselves, byte diagrams wrap, so the page never scrolls sideways. */
+@media (max-width: 640px) {
+  .page-inner.doc-page table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .page-inner.doc-page .byte-visual {
+    flex-wrap: wrap;
+  }
+
+  .page-inner.doc-page :not(pre) > code {
+    overflow-wrap: anywhere;
+  }
+}
+
 .page-inner.doc-page th,
 .page-inner.doc-page td {
   border: 1px solid var(--od-paper-line);

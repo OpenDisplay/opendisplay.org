@@ -8,13 +8,13 @@
 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="OpenDisplay - Simplified protocol standard for easy manufacturer integration. Minimal configuration, single-page specification.">
+  <meta name="description" content="An earlier, pull-based OpenDisplay draft (display requests images). Superseded: the OpenDisplay standard is at protocol/standard.html.">
   <link rel="canonical" href="https://opendisplay.org/protocol/basic-standard.html">
   <meta property="og:title" content="OpenDisplay - OpenDisplay">
   <meta property="og:description" content="Simplified protocol standard for easy manufacturer integration.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://opendisplay.org/protocol/basic-standard.html">
-<title>OpenDisplay - OpenDisplay</title>
+<title>Pull profile (earlier draft) - OpenDisplay</title>
   <style>
     * {
       box-sizing: border-box;
@@ -440,13 +440,13 @@
     <div class="breadcrumb">
       <a href="../index.html">Home</a><span class="breadcrumb-separator">/</span>
       <a href="index.html">Protocol</a><span class="breadcrumb-separator">/</span>
-      <span>OpenDisplay</span>
+      <span>Pull profile (earlier draft)</span>
     </div>
   </div>
-  <h1>OpenDisplay Standard</h1>
+  <h1>Pull profile (earlier draft)</h1>
 
   <div class="highlight-box" style="max-width: 1200px; margin: 20px auto;">
-    <p><strong>⚠️ Work in Progress:</strong> This specification is still under development and may change. Please use with caution and check for updates regularly.</p>
+    <p><strong>Superseded:</strong> this page describes an earlier draft in which the display asks a server for images (packets 0x01, 0x02, 0x81-0x83). It is <strong>not</strong> the OpenDisplay standard. Displays and apps should follow <a href="standard.html">the OpenDisplay standard</a> instead. The colour-scheme examples below are kept for reference; <a href="display-data-format.html">Display data format</a> is the maintained version.</p>
   </div>
 
   <div class="col panel">
@@ -1175,16 +1175,15 @@ Offset 8 to (8+image_length-1): image_data (variable)</code>
   </div>
 
   <div class="col panel">
-    <h2>OpenDisplay vs Flex configuration</h2>
+    <h2>This draft vs Flex configuration</h2>
     <p class="intro-text">
-      OpenDisplay is the wire protocol and product profile. Flex is an optional YAML configuration extension used by 
-      reference firmware on dev boards. Both use the same image encoding:
+      Historical comparison from when this draft was current. Today every display follows <a href="standard.html">the OpenDisplay standard</a>, and Flex is the configuration format of OpenDisplay firmware.
     </p>
     <table>
       <thead>
         <tr>
           <th>Feature</th>
-          <th>OpenDisplay (spec)</th>
+          <th>This draft</th>
           <th>Flex (reference firmware)</th>
         </tr>
       </thead>

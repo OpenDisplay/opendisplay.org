@@ -28,6 +28,17 @@
   const txt = k => T.text(k);
   const g = typeof self !== 'undefined' ? self : globalThis;
   const OPEN_IN_TOOLBOX = 'To set up or claim this display, open it in the Toolbox.';
+  const CLAIM_MODE_NOTICE = 'This display is in setup (claim mode) and refuses images until setup ends. Try again later.';
+  /** parseReadIdent() from od-v3.js when loaded; else the few fields this page needs. */
+  function parseIdent(raw) {
+    const V3 = g.OpenDisplayV3 || (typeof require === 'function' ? (() => { try { return require('./od-v3.js'); } catch (e) { return null; } })() : null);
+    if (V3 && V3.parseReadIdent) return V3.parseReadIdent(raw);
+    const b = raw ? Uint8Array.from(raw) : null;
+    if (!b || b.length < 5 || b[0] !== 0x00 || b[1] !== 0x46) return null;
+    const o = 5 + 7 * b[4];
+    const f = o < b.length ? b[o] : null;
+    return { protoMinor: b[2], target: b[3], flags: f, sec2: !!(f & 0x08), claimed: !!(f & 0x10), claimMode: !!(f & 0x20) };
+  }
 
   let store = null;
   function defaultStore() {
@@ -65,6 +76,24 @@
       link = o.link || new L.Sec2Link(ble, { keyStore: ks, name, onError: (e, x) => ble._onSec2Error(e, x) });
       ble.attachSec2(link);
     }
+    // OpenDisplay § 11.2 MUST 4/5: READ_IDENT decides. Its flags say whether the display has
+    // security (0x08 SEC_V2), is claimed (0x10) or is in claim mode (0x20). Old firmware answers
+    // FF 46 or nothing within 2 s: carry on as a display without security, unless this browser
+    // saw it on SEC2 before (then select() refuses the downgrade).
+    const pinned = !!(ks && typeof ks.isPinned === 'function' && ks.isPinned(name));
+    let ident = null;
+    try {
+      const raw = await link.own(s => s.readIdent());
+      ident = parseIdent(raw);
+    } catch (e) { ident = null; }
+    ble.ident = ident;
+    ble.identAnswered = !!ident;
+    if (!pinned && (!ident || (ident.flags != null && !ident.sec2))) {
+      if (!ident) ble.log('No READ_IDENT answer (old firmware): the display is treated as having no security', 'info');
+      ble.attachSec2(null);
+      return 'v1';
+    }
+    if (ident && ident.claimMode && !ident.claimed) ble.log(CLAIM_MODE_NOTICE, 'warning');
     let sel;
     try { sel = await link.own(s => s.select()); } catch (e) {
       if (e.code === 'downgrade_refused') { ble.log(txt('seen_on_sec2'), 'error'); return 'failed'; }
@@ -103,5 +132,5 @@
     return 'failed';
   }
 
-  return { secure, OPEN_IN_TOOLBOX };
+  return { secure, OPEN_IN_TOOLBOX, CLAIM_MODE_NOTICE };
 });

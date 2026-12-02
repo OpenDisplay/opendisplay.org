@@ -52,8 +52,13 @@ test('undefined values, reserved bits and impossible geometries are refused, nam
     [{ frame_split: 1 }, 1, /one-plane schemes/],
     [{ pixel_pack: 1 }, 0, /NIBBLE is for 2-bit/],
     [{ frame_split: 1, part_width: 396 }, 0, /byte boundary/],
+    // OpenDisplay § 1.4 (protocol 2.9): the four former py/web/firmware mismatches.
+    [{ row_order: 2 }, 3, /INTERLEAVE needs a part width that is a multiple of 4/, 790],
+    [{ row_order: 2, pixel_pack: 1 }, 3, /INTERLEAVE cannot be combined with pixel_pack NIBBLE/],
+    [{ frame_scan: 1 }, 0, /COLUMN_MAJOR needs rows that end on a byte boundary/, 791],
+    [{ frame_split: 1, part_width: 400, part_stride: 792 }, 0, /must be less than the panel width/],
   ];
-  for (const [l, scheme, re] of bad) assert.throws(() => FL.frameSize(FL.fromFields(l), scheme, 792, 272), re, JSON.stringify(l));
+  for (const [l, scheme, re, w = 792] of bad) assert.throws(() => FL.frameSize(FL.fromFields(l), scheme, w, 272), re, JSON.stringify(l));
   assert.throws(() => FL.frameSize(Object.assign(FL.fromFields({}), { reserved: [0, 1, 0, 0] }), 3, 8, 8), /reserved bytes/);
   assert.throws(() => FL.frameSize(FL.IDENTITY, 8, 16, 4), /retired/);
 });
