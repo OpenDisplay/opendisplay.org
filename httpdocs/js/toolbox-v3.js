@@ -549,9 +549,10 @@ function tbMigrateDialog() {
     + '<label class="tb-dialog__field" id="tbMigratePickWrap" hidden>Which display is it?'
     + '<select id="tbMigratePick"></select></label>'
     + '<p class="tb-field__error" id="tbMigrateError" role="alert"></p>'
-    + '<div class="tb-actions"><button type="button" class="bt-btn bt-btn--outline" id="tbMigrateCancel">Not now</button>'
+    // One column, the recommended choice first: the labels are too long for buttons side by side.
+    + '<div class="tb-actions tb-actions--stack"><button type="submit" class="bt-btn bt-btn--primary" id="tbMigrateOk">Add and write</button>'
     + '<button type="button" class="bt-btn bt-btn--outline" id="tbMigrateAlt" hidden></button>'
-    + '<button type="submit" class="bt-btn bt-btn--primary" id="tbMigrateOk">Add and write</button></div></form>';
+    + '<button type="button" class="bt-btn bt-btn--outline" id="tbMigrateCancel">Not now</button></div></form>';
   document.body.appendChild(d);
   return d;
 }
@@ -998,8 +999,14 @@ function tbInstalledLabel() { return tbInstallGeneration === 'v3' ? '3.x' : '2.x
 // was saved: connect and restore it) or 'setup' (none: the setup flow with this hardware), or null.
 // Decided when the install finishes, while the version read before it is still known.
 let tbReconfigAfterUpdate = null;
+// The display just updated: filters the Bluetooth list for the reconnect and names it in the BLE
+// Tester link. Cleared when the next device starts (resetSetupFlow).
+let tbUpdatedName = null;
 function tbPlanReconfigAfterUpdate() {
-  tbReconfigAfterUpdate = tbMode === 'update' && tbUpdateLosesConfig() ? (tbBackupForConnected() ? 'restore' : 'setup') : null;
+  const backup = tbBackupForConnected();
+  tbReconfigAfterUpdate = tbMode === 'update' && tbUpdateLosesConfig() ? (backup ? 'restore' : 'setup') : null;
+  const installed = typeof tbInstalledName !== 'undefined' ? tbInstalledName : null;
+  tbUpdatedName = (backup && backup.meta && backup.meta.name) || toolboxDeviceName() || installed || null;
   return tbReconfigAfterUpdate;
 }
 /**
@@ -1017,13 +1024,22 @@ async function tbReconfigureAfterUpdate() {
     await startSimpleAutoInstall();
     return true;
   }
+  // While it runs the done screen says what is happening, without its buttons.
+  const title = document.getElementById('tbDoneTitle');
+  const text = document.getElementById('tbDoneText');
+  const buttons = ['tbDoneTesterLink', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  const wasHidden = buttons.map(b => b.hidden);
+  title.textContent = 'Restoring the settings';
+  text.textContent = 'Choose ' + (tbUpdatedName || 'the display') + ' in the Bluetooth list. If the list is empty, wait a moment: it is restarting.';
+  buttons.forEach(b => { b.hidden = true; });
   let r;
   try { r = await tbRestoreConfig(tbLastBackup); } catch (e) {
     const msg = e && e.message ? e.message : String(e);
     if (!/no device selected|cancel/i.test(msg)) tbFlash('Restoring failed: ' + msg);
     r = 'failed';
   }
-  const text = document.getElementById('tbDoneText');
+  title.textContent = 'Firmware updated';
+  buttons.forEach((b, i) => { b.hidden = wasHidden[i]; });
   if (r === 'done') {
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed and the saved settings are restored.';

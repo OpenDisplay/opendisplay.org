@@ -586,7 +586,7 @@ test('an update that erased the settings sets the display up again on the instal
     w.ctx.document.getElementById = id => (ids[id] = ids[id] || { hidden: false, textContent: '' });
     vm.runInContext("tbMode = 'update'; tbInstallGeneration = 'v3';", w.ctx);
     if (backupName) vm.runInContext(`tbLastBackup = { bytes: new Uint8Array(4), meta: { name: '${backupName}' } }`, w.ctx);
-    vm.runInContext("tbRestoreConfig = async b => { __restored.push(b.meta.name); return __restoreResult; }", Object.assign(w.ctx, { __restored: calls, __restoreResult: 'done' }));
+    vm.runInContext("tbRestoreConfig = async b => { __restored.push(b.meta.name, ids.tbDoneTitle.textContent, ids.tbDoneAgainBtn.hidden); return __restoreResult; }", Object.assign(w.ctx, { __restored: calls, __restoreResult: 'done', ids }));
     return { w, ids, calls, plan: () => vm.runInContext('tbPlanReconfigAfterUpdate()', w.ctx), run: () => vm.runInContext('tbReconfigureAfterUpdate()', w.ctx) };
   };
 
@@ -605,7 +605,10 @@ test('an update that erased the settings sets the display up again on the instal
   vm.runInContext('tbRenderUpdateRestoreStep()', saved.w.ctx);
   assert.match(saved.ids.tbDoneText.textContent, /the saved settings are restored/);
   assert.equal(await saved.run(), true);
-  assert.deepEqual(saved.calls, ['OD123456']);
+  assert.equal(vm.runInContext('tbUpdatedName', saved.w.ctx), 'OD123456', 'the reconnect is filtered to the updated display');
+  assert.deepEqual(saved.calls, ['OD123456', 'Restoring the settings', true], 'while restoring: its own title, no buttons');
+  assert.equal(saved.ids.tbDoneTitle.textContent, 'Firmware updated');
+  assert.equal(saved.ids.tbDoneAgainBtn.hidden, false);
   assert.equal(saved.ids.tbDoneRestoreBtn.hidden, true);
   assert.match(saved.ids.tbDoneText.textContent, /installed and the saved settings are restored/);
 
@@ -629,5 +632,8 @@ test('an update that erased the settings sets the display up again on the instal
 test('the Toolbox page hands the installer\'s close click to the reconfigure after an erasing update', () => {
   const page = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
   assert.match(page, /if \(!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function'\) tbPlanReconfigAfterUpdate\(\);\s*showDone\('update'\);/);
+  assert.match(page, /if \(tbMode === 'setup'\) return tbInstalledName \|\| updated \|\| null;\s*return tbMode === 'update' \? updated \|\| null : null;/, 'the reconnect after an update is filtered');
+  assert.match(page, /tester\.textContent = 'Test it in the BLE Tester';[\s\S]{0,120}tester\.href = displayTesterUrlForDevice\(\);/, 'the BLE Tester link names the display');
+  assert.match(page, /toolboxDeviceName\(\)\.trim\(\) \|\| \(typeof tbUpdatedName !== 'undefined' && tbUpdatedName\)/);
   assert.match(page, /function tbContinueSetup\(\) \{\s*if \(typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate && toolboxCanUseBluetooth\(\)\) \{\s*tbReconfigureAfterUpdate\(\);/);
 });
