@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.29.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.29.0...1.29.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **rollback:** a board with its own wiring is matched by its chip ([b9f36a6](https://github.com/OpenDisplay/opendisplay.org/commit/b9f36a6ffec7aaeee6a4c652dc78a1512092a266))
+* **rollback:** a restored settings file is written back byte for byte ([32e35ac](https://github.com/OpenDisplay/opendisplay.org/commit/32e35aca771a90bc8da8505d9e14b9c63ec51cf2))
+* **rollback:** recognise the board from the file, ask only for the board, drop nRF cards, edit 2.x over Bluetooth ([9a1e163](https://github.com/OpenDisplay/opendisplay.org/commit/9a1e1634ad443b2babcc2c69bfedb583d5b41756))
+* **rollback:** restore any 3.0-upgrade settings file; ask only for the board; edit 2.x over Bluetooth ([a0fcf80](https://github.com/OpenDisplay/opendisplay.org/commit/a0fcf801f8dee770a356fe9034927a029834dc2f))
+
 ## [1.29.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.28.0...1.29.0) (2026-12-08)
 
 
