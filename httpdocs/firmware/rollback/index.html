@@ -2580,7 +2580,9 @@ async function writeConfigToDevice() {
   if (!bleLib || !bleLib.isConnected) {
     throw new Error('Not connected to device');
   }
-  const packetBytes = collectPacketBytes();
+  // Rollback: a saved settings file goes back exactly as it was saved (its CRC is checked on loading);
+  // rebuilding it from the editor could drop what the editor doesn't know or cut a full-length name.
+  const packetBytes = rbRestored && tbSharedConfig ? Array.from(tbSharedConfig) : collectPacketBytes();
   if (!packetBytes) {
     throw new Error('No packet built');
   }
@@ -5189,6 +5191,7 @@ function rbRefusal(parsed) {
   if (fw && V3.firmwareGeneration(fw) === 'v3') {
     return 'These settings were saved on firmware ' + fw + ', and firmware 2.x can’t use them. Choose the file saved before the upgrade, or set the display up without a file.';
   }
+  if (!schema) return 'The page is still loading. Choose the file again in a moment.';
   try { parseRawBytes(parsed.bytes); } catch (e) { return 'That file can’t be read as firmware 2.x settings.'; }
   const pids = (instances.packets || []).map(p => Number(p.pid));
   if (!pids.includes(1)) return 'That file has no system settings, so it can’t be restored.';

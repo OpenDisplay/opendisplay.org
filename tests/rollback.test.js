@@ -80,7 +80,7 @@ function rollbackWorld() {
       body: { classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }
     },
     tbSharedConfig: null, rbRestored: false, rbBoardHint: '', instances: { packets: [] }, editorBaseline: null, tbDeviceFromLink: false,
-    simpleConfigPresets: presets,
+    simpleConfigPresets: presets, schema: {},
     parseValueToNumber: Number,
     parseRawBytes(bytes) {
       const w = V3.walkConfig(bytes, id => (id in SIZES ? SIZES[id] : null));
@@ -212,4 +212,49 @@ test('rollback: a board with its own wiring is matched by chip when that chip ha
   assert.match(await c3.choose(backup([sys(3), { type: 32, body: own }], '2.27.0')), /Choose the board on the next step/);
   const open = c3.boardOptions.filter(o => o.value && !o.disabled).map(o => o.value).sort();
   assert.deepEqual(open, ['esp32c3-xiao', 'x4', 'xiao-75-c3']);
+});
+
+test('rollback: a restored file is written back byte for byte, not rebuilt by the editor', async () => {
+  const m = /\nasync function writeConfigToDevice\(\) \{[\s\S]*?\n\}\n/.exec(page);
+  assert.ok(m, 'writeConfigToDevice');
+  const written = [];
+  const file = Uint8Array.from([7, 0, 1, 0, 0x50, 0xaa, 0xbb]);   // what the editor would drop
+  const ctx = {
+    Uint8Array, Array, Error,
+    bleLib: { isConnected: true, writeConfig: async b => written.push(Array.from(b)), delay: async () => {} },
+    addLog() {}, isAuthError: () => false,
+    collectPacketBytes: () => { throw new Error('rebuilt'); },
+    rbRestored: true, tbSharedConfig: file
+  };
+  vm.createContext(ctx);
+  vm.runInContext(m[0], ctx);
+  await vm.runInContext('writeConfigToDevice()', ctx);
+  assert.deepEqual(written, [Array.from(file)]);
+  // Without a file (the Bluetooth editor), the editor's bytes are written.
+  ctx.rbRestored = false;
+  ctx.collectPacketBytes = () => [1, 2, 3];
+  await vm.runInContext('writeConfigToDevice()', ctx);
+  assert.deepEqual(written[1], [1, 2, 3]);
+});
+
+test('rollback: a file chosen before the page has loaded is not refused as broken', async () => {
+  const w = rollbackWorld();
+  w.ctx.schema = null;
+  assert.match(await w.choose(backup([sys(2)], '2.27.0')), /still loading/);
+});
+
+test('rollback: a dump from any ESP32 board ends in its own firmware, chosen or offered', async () => {
+  for (const b of presets.driverBoards) {
+    const w = rollbackWorld();
+    const ic = Number(b.systemConfig.ic_type);
+    const body = b.displayPins ? pinsOf(b.id) : null;
+    const status = await w.choose(backup(body ? [sys(ic), { type: 32, body }] : [sys(ic)], '2.27.0'));
+    assert.match(status, /written back after the install/, b.id);
+    if (w.ctx.tbDeviceFromLink) {
+      const chosen = presets.driverBoards.find(x => x.id === w.applied[0]);
+      assert.equal(chosen.installConfig.manifest, b.installConfig.manifest, b.id + ' gets its own firmware');
+    } else {
+      assert.ok(w.boardOptions.some(o => o.value === b.id && !o.disabled), b.id + ' can be chosen');
+    }
+  }
 });
