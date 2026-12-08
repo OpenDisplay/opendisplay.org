@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.29.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.28.0...1.29.0) (2026-12-08)
+
+
+### Features
+
+* **rollback:** a page that rolls an ESP32 display back to firmware 2.27.1 ([2aa38d4](https://github.com/OpenDisplay/opendisplay.org/commit/2aa38d4cf717c596b8ede6606e22591cad5b34a4))
+* **rollback:** a test-only page to roll an ESP32 display back to firmware 2.27.1 ([5eb060d](https://github.com/OpenDisplay/opendisplay.org/commit/5eb060dcb210060ab0132232301a3957dbc85704))
+
+
+### Bug Fixes
+
+* **rollback:** one page title; hide the editor, Bluetooth and other-mode links ([499dedd](https://github.com/OpenDisplay/opendisplay.org/commit/499dedda8ad86efddf21a3e113ceff6a80e1ce12))
+
 ## [1.28.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.1...1.28.0) (2026-12-08)
 
 
