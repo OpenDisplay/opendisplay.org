@@ -48,7 +48,7 @@ test('rollback: the warning says testing only, asks for 3.x reports and excludes
   assert.match(page, /<strong>Rollback does not work for nRF52840 boards<\/strong>/);
   assert.match(page, /<meta name="robots" content="noindex">/);
   assert.match(page, /document\.title = 'Roll back to firmware 2\.x · OpenDisplay';/);
-  assert.match(page, /#tbSharedEditBtn, #toolboxStart \.tb-other, #tbStartBleOption \{ display: none !important; \}/);
+  assert.match(page, /#tbSharedEditBtn, #toolboxStart \.tb-other \{ display: none !important; \}/);
 });
 
 test('rollback: setup only, the bundled firmware only, its own 2.x BLE library and schema', () => {
@@ -67,21 +67,34 @@ function rollbackWorld() {
   const src = page.match(/<script>\n(\/\/ Rollback: the settings file[\s\S]*?)<\/script>/)[1];
   const els = new Map();
   const el = () => ({ textContent: '', className: '', hidden: false, value: '', onclick: null, onchange: null, files: null, querySelector() { return el(); } });
-  const SIZES = { 1: 22, 2: 22, 0xae: null };
+  // The board list on the parts screen: one option per ESP32 board.
+  const boardOptions = [{ value: '', disabled: false }].concat(presets.driverBoards.map(b => ({ value: b.id, disabled: false })));
+  els.set('driverBoardSelect', Object.assign(el(), { options: boardOptions }));
+  const applied = [];
+  const bodyClasses = new Set();
+  const SIZES = { 1: 22, 2: 22, 32: 6, 0xae: null };
   const ctx = {
     window: {}, console, Uint8Array,   // one realm: parseBackup checks instanceof Uint8Array
-    document: { getElementById: id => { if (!els.has(id)) els.set(id, el()); return els.get(id); } },
-    tbSharedConfig: null, rbRestored: false, instances: { packets: [] }, editorBaseline: null, tbDeviceFromLink: false,
+    document: {
+      getElementById: id => { if (!els.has(id)) els.set(id, el()); return els.get(id); },
+      body: { classList: { toggle: (c, on) => (on ? bodyClasses.add(c) : bodyClasses.delete(c)) } }
+    },
+    tbSharedConfig: null, rbRestored: false, rbBoardHint: '', instances: { packets: [] }, editorBaseline: null, tbDeviceFromLink: false,
+    simpleConfigPresets: presets,
     parseValueToNumber: Number,
     parseRawBytes(bytes) {
       const w = V3.walkConfig(bytes, id => (id in SIZES ? SIZES[id] : null));
       if (!w.ok) throw new Error(w.error);
       ctx.instances.packets = w.packets.map(p => {
         const body = V3.hexToBytes(p.body);
-        return { pid: String(p.id), fields: p.id === 1 ? { ic_type: String(body[0] | (body[1] << 8)) } : {} };
+        // Stand-in layouts: 0x01 starts with ic_type; 0x20 here carries reset, busy, dc, cs, data, clk pins.
+        if (p.id === 1) return { pid: '1', fields: { ic_type: String(body[0] | (body[1] << 8)) } };
+        if (p.id === 32) return { pid: '32', fields: { reset_pin: body[0], busy_pin: body[1], dc_pin: body[2], cs_pin: body[3], data_pin: body[4], clk_pin: body[5] } };
+        return { pid: String(p.id), fields: {} };
       });
     },
-    presetSelectionFromConfig: () => null, applySimpleSelection() {}, renderSharedCard() {}, updateStartScreen() {}, updateSimpleConfigStatus() {}
+    presetSelectionFromConfig: () => null, applySimpleSelection: t => applied.push(t.driverBoardId),
+    renderSharedCard() {}, updateStartScreen() {}, updateSimpleConfigStatus() {}
   };
   ctx.window.OpenDisplayV3 = V3;
   vm.createContext(ctx);
@@ -91,7 +104,7 @@ function rollbackWorld() {
     await ctx.rbChooseFile({ arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) });
     return els.get('rbRestoreStatus').textContent;
   };
-  return { ctx, choose };
+  return { ctx, choose, applied, bodyClasses, boardOptions };
 }
 const sys = ic => { const b = new Uint8Array(22); b[0] = ic; return { type: 1, body: b }; };
 // A config file: [length LE][version 1] then [number][id][body] per packet (0xAE+ length-prefixed), then the CRC.
@@ -131,4 +144,58 @@ test('rollback: settings from firmware 3.x, with 3.x data, or for nRF52840 are r
   assert.equal(nrf.ctx.tbSharedConfig, null);
   const junk = rollbackWorld();
   assert.match(await junk.choose('{"hello":1}'), /not an OpenDisplay config backup/);
+});
+
+// A 2.x config set up without the wizard: no preset numbers, but the chip and display pins.
+const pinsOf = id => {
+  const b = presets.driverBoards.find(x => x.id === id);
+  return Uint8Array.from(['reset', 'busy', 'dc', 'cs', 'data', 'clk'].map(k => Number(b.displayPins[k])));
+};
+const s3 = () => sys(2);
+
+test('rollback: a file without preset numbers is matched to its board by chip and pins', async () => {
+  const e1003 = rollbackWorld();
+  assert.match(await e1003.choose(backup([s3(), { type: 32, body: pinsOf('reterminal-e1003') }], '2.27.0')), /written back after the install\.$/);
+  assert.equal(e1003.ctx.tbDeviceFromLink, true, 'no hardware to choose');
+  assert.deepEqual(e1003.applied, ['reterminal-e1003']);
+  assert.match(e1003.ctx.rbBoardHint, /^Seeed reTerminal E1003\b[^,]*$/);
+  // E1001 and E1002 share their pins and their firmware image: either is fine, both are named.
+  const e1001 = rollbackWorld();
+  await e1001.choose(backup([s3(), { type: 32, body: pinsOf('reterminal-e1001') }], '2.27.0'));
+  assert.equal(e1001.ctx.tbDeviceFromLink, true);
+  assert.match(e1001.ctx.rbBoardHint, /reTerminal E1001.* or .*reTerminal E1002/);
+});
+
+test('rollback: when the file fits boards with different firmware, only the board is asked, from those that fit', async () => {
+  const w = rollbackWorld();
+  assert.match(await w.choose(backup([s3()], '2.27.0')), /Choose the board on the next step/);
+  assert.equal(w.ctx.tbDeviceFromLink, false);
+  assert.ok(w.bodyClasses.has('rb-restoring'), 'display and power are hidden');
+  const open = w.boardOptions.filter(o => o.value && !o.disabled).map(o => o.value);
+  assert.ok(open.includes('reterminal-e1003') && open.includes('reterminal-sticky'));
+  assert.ok(!open.includes('esp32c3-xiao'), 'another chip is not offered');
+  w.ctx.rbClear();
+  assert.ok(!w.bodyClasses.has('rb-restoring'));
+  assert.ok(w.boardOptions.every(o => !o.disabled));
+});
+
+test('rollback: the device cards are ESP32 boards of this page, with their pictures', () => {
+  const ble = fs.readFileSync(path.join(DIR, 'js', 'ble-common.js'), 'utf8');
+  const cards = [...page.match(/const TOOLBOX_PRESET_CARDS = \[([\s\S]*?)\n\];/)[1].matchAll(/stem: '([^']+)'.*?img: '([^']+)'/g)];
+  assert.ok(cards.length >= 5);
+  for (const [, stem, img] of cards) {
+    const m = ble.match(new RegExp("stem: '" + stem + "'[^\\n]*driverBoardId: '([^']+)'"));
+    assert.ok(m, stem + ' has a preset');
+    assert.ok(presets.driverBoards.some(b => b.id === m[1]), stem + ' -> ' + m[1] + ' is an ESP32 board here');
+    assert.ok(fs.existsSync(path.join(DIR, img)), img);
+  }
+});
+
+test('rollback: change the settings of a display on 2.x; a display on 3.x is sent to the Toolbox', () => {
+  assert.match(page, /<div class="tb-start__option" id="tbStartBleOption">/);
+  assert.match(page, /'Change the settings of a display on 2\.x'/);
+  assert.match(page, /if \(parseInt\(tbFirmwareVersion, 10\) >= 3\) \{[\s\S]{0,200}bleLib\.disconnect\(\);[\s\S]{0,120}Change its settings in the Toolbox/);
+  assert.match(page, /btn\.disabled = !b\.driverBoard \|\| \(tbMode !== 'update' && !rbRestored && \(!b\.display \|\| !b\.power\)\);/);
+  assert.match(page, /showScreen\(tbDeviceFromLink \? 'firmware' : rbRestored \? 'parts' : 'device'\);/);
+  assert.match(V3.configWriteBlock('v2'), /opendisplay\.org\/firmware\/rollback\//);
 });

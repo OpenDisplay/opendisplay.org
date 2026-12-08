@@ -140,7 +140,8 @@
     if (isConfigDriven(gen)) return '';
     if (gen === 'v2') {
       return 'This display runs firmware 2.x. The Toolbox sets up firmware 3.x only: update the firmware to 3.x first '
-        + '(Update firmware, or the upgrade guide), then set the display up again.';
+        + '(Update firmware, or the upgrade guide), then set the display up again. To change the settings of a display '
+        + 'that stays on 2.x (for testing only), use opendisplay.org/firmware/rollback/.';
     }
     return 'The firmware version of this display could not be read, so nothing was written. Reconnect and try again; '
       + 'a display on firmware 2.x must be updated to 3.x first.';
