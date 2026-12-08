@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.28.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.1...1.28.0) (2026-12-08)
+
+
+### Features
+
+* **sec2:** warn when a display seen on secure sessions runs firmware 2.x now ([7b1a1a9](https://github.com/OpenDisplay/opendisplay.org/commit/7b1a1a9c5d1afff8a0eb86f472d32a4fa9cda70c))
+
+
+### Bug Fixes
+
+* sync OpenDisplay/Firmware_Unified 3.3.2 + presets-v1.3.0 ([c49f73f](https://github.com/OpenDisplay/opendisplay.org/commit/c49f73f1700f7eddaf7a802177433e219a6dfb1b))
+* sync OpenDisplay/Firmware_Unified 3.3.2 + presets-v1.3.0 ([31870e8](https://github.com/OpenDisplay/opendisplay.org/commit/31870e88f6781baa3dc1372d54d156bccb2608d0))
+* **sync:** take preset files from a newer presets-v release ([4f5c88a](https://github.com/OpenDisplay/opendisplay.org/commit/4f5c88a1fcfdc75923f6065697eb934ac544d02f))
+* **sync:** take preset files from a newer presets-v release ([712a3c7](https://github.com/OpenDisplay/opendisplay.org/commit/712a3c735916b8d5482cdf2b06c801d2202e4ce6))
+* **toolbox:** an update that erased the settings sets the display up again at once ([5040a73](https://github.com/OpenDisplay/opendisplay.org/commit/5040a73fe45a1b5fca6a0fa3f96873f439dccd76))
+* **toolbox:** release a display downgraded to 2.x; reconfigure after an erasing update ([caf3f28](https://github.com/OpenDisplay/opendisplay.org/commit/caf3f28b5e3a973c90efc4d5ba8b8dae4b53507e))
+* **toolbox:** the reconnect after an update finds the display; tidier restore ([f535501](https://github.com/OpenDisplay/opendisplay.org/commit/f53550152a731c6a7e7d8ac62f15aad70f764725))
+
 ## [1.27.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.27.0...1.27.1) (2026-12-02)
 
 
