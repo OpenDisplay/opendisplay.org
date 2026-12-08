@@ -47,6 +47,8 @@ test('rollback: the warning says testing only, asks for 3.x reports and excludes
   assert.match(page, /href="https:\/\/github\.com\/OpenDisplay\/Firmware_Unified\/issues"/);
   assert.match(page, /<strong>Rollback does not work for nRF52840 boards<\/strong>/);
   assert.match(page, /<meta name="robots" content="noindex">/);
+  assert.match(page, /document\.title = 'Roll back to firmware 2\.x · OpenDisplay';/);
+  assert.match(page, /#tbSharedEditBtn, #toolboxStart \.tb-other, #tbStartBleOption \{ display: none !important; \}/);
 });
 
 test('rollback: setup only, the bundled firmware only, its own 2.x BLE library and schema', () => {

@@ -20,6 +20,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Roll back to firmware 2.x · OpenDisplay</title>
   <meta name="robots" content="noindex">
+  <style>
+    /* Rollback: setup over USB only; the site CSS would show these despite [hidden]. */
+    #tbSharedEditBtn, #toolboxStart .tb-other, #tbStartBleOption { display: none !important; }
+    #rbRestoreClear[hidden] { display: none !important; }
+    .rb-warning { border-left-color: #c0392b; }
+    .rb-warning p { margin: 0 0 8px; }
+    .rb-warning p:last-child { margin-bottom: 0; }
+  </style>
   <script src="/js/js-yaml.min.js"></script>
   <!-- nRF Web Tools with Android support -->
   <script src="/js/jszip.min.js"></script>
@@ -4362,7 +4370,7 @@ function setMode(mode, opts) {
   simpleConfigMode = mode !== 'edit';
   const text = TB_MODE_TEXT[mode];
   document.getElementById('tbLead').textContent = text.lead;
-  document.title = text.title + ' · OpenDisplay Toolbox';
+  document.title = 'Roll back to firmware 2.x · OpenDisplay';  // Rollback: one title
   document.body.dataset.tbMode = mode;
   document.getElementById('editorBackBtn').hidden = mode !== 'edit';
   document.getElementById('statusDisplay').hidden = mode !== 'edit' && !tbShowLog;
