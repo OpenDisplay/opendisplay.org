@@ -22,7 +22,10 @@
   <meta name="robots" content="noindex">
   <style>
     /* Rollback: setup over USB only; the site CSS would show these despite [hidden]. */
-    #tbSharedEditBtn, #toolboxStart .tb-other, #tbStartBleOption { display: none !important; }
+    #tbSharedEditBtn, #toolboxStart .tb-other { display: none !important; }
+    #tbStartBleOption[hidden], .rb-restoring .rb-not-for-file { display: none !important; }
+    .rb-file-only { display: none !important; }
+    .rb-restoring .rb-file-only:not([hidden]) { display: block !important; }
     #rbRestoreClear[hidden] { display: none !important; }
     .rb-warning { border-left-color: #c0392b; }
     .rb-warning p { margin: 0 0 8px; }
@@ -204,7 +207,7 @@
             <button type="button" class="bt-btn bt-btn--primary bt-btn--block" id="tbStartUsbBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v14M8 6l4-4 4 4M7 11v2a2 2 0 002 2h6a2 2 0 002-2v-2M12 16v3"/><circle cx="12" cy="20.5" r="1.5"/></svg>Install firmware 2.27.1 over USB</button>
             <p class="bt-hint" id="tbStartUsbSub">For new displays.</p>
           </div>
-          <div class="tb-start__option" id="tbStartBleOption" hidden>
+          <div class="tb-start__option" id="tbStartBleOption">
             <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbStartBleBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg><span id="tbStartBleLabel" class="tb-btn-label">Connect over Bluetooth</span></button>
             <p class="bt-hint" id="tbStartBleSub">Already runs OpenDisplay.</p>
           </div>
@@ -253,15 +256,15 @@
       </section>
 
       <section class="tb-screen panel bt-card" data-screen="parts" id="toolboxParts" hidden>
-        <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2 class="tb-screen__title">Choose the parts</h2></div>
+        <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><h2 class="tb-screen__title" id="tbPartsTitle">Choose the parts</h2><p class="rb-file-only" id="rbPartsHint" hidden>The settings come from your file; the board only decides which firmware is installed.</p></div>
         <div class="tb-parts">
           <label class="tb-parts__field" for="driverBoardSelect">Driver board
             <select id="driverBoardSelect"><option value="">Choose a board&hellip;</option></select>
           </label>
-          <label class="tb-parts__field" for="displaySelect">Display
+          <label class="tb-parts__field rb-not-for-file" for="displaySelect">Display
             <select id="displaySelect" disabled><option value="">Choose a display&hellip;</option></select>
           </label>
-          <label class="tb-parts__field" for="powerSelect">Power
+          <label class="tb-parts__field rb-not-for-file" for="powerSelect">Power
             <select id="powerSelect"><option value="">Choose the power source&hellip;</option></select>
           </label>
         </div>
@@ -2116,16 +2119,15 @@ document.getElementById('shareConfigBtn').onclick = ()=>{
 // Preset cards. Board/display/power come from the shared table in ble-common.js
 // (PREMADE_SIMPLE_PRESETS), so ?config=<name> links and these cards always agree.
 const TOOLBOX_PRESET_CARDS = [
-  { stem: 'reterminal-e1001', label: 'reTerminal E1001', sub: '7.5\u2033 black and white', img: 'img/RTE1001.jpg' },
-  { stem: 'reterminal-e1002', label: 'reTerminal E1002', sub: '7.3\u2033 color (Spectra 6)', img: 'img/RTE1002.jpg' },
-  { stem: 'reterminal-e1003', label: 'reTerminal E1003', sub: '10.3\u2033 black and white', img: 'img/RTE1003.jpg' },
-  { stem: 'reterminal-e1004', label: 'reTerminal E1004', sub: '13.3\u2033 color (Spectra 6)', img: 'img/RTE1004.jpg' },
-  { stem: 'reterminal-sticky', label: 'reTerminal Sticky', sub: '3.97\u2033 black and white', img: 'img/RTsticky.jpg' },
-  { stem: '426kit', label: 'OpenDisplay 4.26\u2033 Mono Kit', sub: '4.26\u2033 black and white', img: 'img/426kit.jpg' },
-  { stem: '73kit', label: 'OpenDisplay 7.3\u2033 Color Kit', sub: '7.3\u2033 color (Spectra 6)', img: 'img/73kit.jpg' },
-  { stem: 'esp32-s3-wspp', label: 'Waveshare PhotoPainter', sub: '7.3\u2033 color (Spectra 6), ESP32-S3', img: 'img/WSPPS3.jpg' },
-  { stem: 'xiao-75-c3', label: 'Seeed XIAO 7.5\u2033 kit', sub: '7.5\u2033 black and white, XIAO C3 breakout', img: 'img/75.jpg' },
-  { stem: 'xiao-75-s3-og', label: 'Seeed 7.5\u2033 DIY kit', sub: '7.5\u2033 black and white, EE04 board', img: 'img/75og.jpg' }
+  { stem: 'reterminal-e1001', label: 'reTerminal E1001', sub: '7.5\u2033 black and white', img: '../toolbox/img/RTE1001.jpg' },
+  { stem: 'reterminal-e1002', label: 'reTerminal E1002', sub: '7.3\u2033 color (Spectra 6)', img: '../toolbox/img/RTE1002.jpg' },
+  { stem: 'reterminal-e1003', label: 'reTerminal E1003', sub: '10.3\u2033 black and white', img: '../toolbox/img/RTE1003.jpg' },
+  { stem: 'reterminal-e1004', label: 'reTerminal E1004', sub: '13.3\u2033 color (Spectra 6)', img: '../toolbox/img/RTE1004.jpg' },
+  { stem: 'reterminal-sticky', label: 'reTerminal Sticky', sub: '3.97\u2033 black and white', img: '../toolbox/img/RTsticky.jpg' },
+  // Rollback: the OpenDisplay 4.26" and 7.3" kits (nRF52840) are left out; they cannot go back to 2.x.
+  { stem: 'esp32-s3-wspp', label: 'Waveshare PhotoPainter', sub: '7.3\u2033 color (Spectra 6), ESP32-S3', img: '../toolbox/img/WSPPS3.jpg' },
+  { stem: 'xiao-75-c3', label: 'Seeed XIAO 7.5\u2033 kit', sub: '7.5\u2033 black and white, XIAO C3 breakout', img: '../toolbox/img/75.jpg' },
+  { stem: 'xiao-75-s3-og', label: 'Seeed 7.5\u2033 DIY kit', sub: '7.5\u2033 black and white, EE04 board', img: '../toolbox/img/75og.jpg' }
 ];
 function presetTriple(stem) {
   return typeof getPremadeLegacySimpleTriple === 'function' ? getPremadeLegacySimpleTriple(stem) : null;
@@ -2578,7 +2580,9 @@ async function writeConfigToDevice() {
   if (!bleLib || !bleLib.isConnected) {
     throw new Error('Not connected to device');
   }
-  const packetBytes = collectPacketBytes();
+  // Rollback: a saved settings file goes back exactly as it was saved (its CRC is checked on loading);
+  // rebuilding it from the editor could drop what the editor doesn't know or cut a full-length name.
+  const packetBytes = rbRestored && tbSharedConfig ? Array.from(tbSharedConfig) : collectPacketBytes();
   if (!packetBytes) {
     throw new Error('No packet built');
   }
@@ -4421,7 +4425,8 @@ let tbFirmwareVersion = '';
 let tbStepLabel = '';
 // A ready-made configuration from a shared link (?config=<code>): set up applies it as it is.
 let tbSharedConfig = null;
-let rbRestored = false;                // Rollback: tbSharedConfig is the settings file saved before the 3.x upgrade (keeps its key)
+let rbRestored = false;
+let rbBoardHint = '';                  // Rollback: the board(s) the file can be for, when it does not name one                // Rollback: tbSharedConfig is the settings file saved before the 3.x upgrade (keeps its key)
 let tbLinkDeviceKnown = false;         // the link said which device, so "Set up another" can skip the choice again
 let tbShowLog = false;
 // Install and set-up are one step for the user: the click that closes the installer opens the Bluetooth list.
@@ -4536,7 +4541,7 @@ function updatePartsContinue() {
   const btn = document.getElementById('tbPartsContinueBtn');
   if (!btn) return;
   const b = simpleConfigSelections;
-  btn.disabled = !b.driverBoard || (tbMode !== 'update' && (!b.display || !b.power));
+  btn.disabled = !b.driverBoard || (tbMode !== 'update' && !rbRestored && (!b.display || !b.power));
 }
 // Where a deep link (?driver=, ?config=<preset>) lands: past the device choice when it's complete.
 function initialScreen() {
@@ -4587,8 +4592,8 @@ function updateStartScreen() {
   usb.classList.toggle('bt-btn--outline', !usbFirst);
   ble.classList.toggle('bt-btn--primary', !usbFirst);
   ble.classList.toggle('bt-btn--outline', usbFirst);
-  document.getElementById('tbStartBleLabel').textContent = 'Connect over Bluetooth';
-  document.getElementById('tbStartBleSub').textContent = bleOk ? 'Already runs OpenDisplay.'
+  document.getElementById('tbStartBleLabel').textContent = 'Change the settings of a display on 2.x';
+  document.getElementById('tbStartBleSub').textContent = bleOk ? 'Already runs firmware 2.x: connect over Bluetooth.'
     : tbBluetoothOff ? 'Turn on Bluetooth to connect.' : 'This browser can\u2019t use Bluetooth.';
   document.getElementById('tbStartUsbSub').textContent = usbOk ? 'Erases the display, then sets it up for 2.x.' : 'Needs Chrome or Edge on a computer.';
 }
@@ -4693,7 +4698,7 @@ function renderSharedCard() {
   const ext = instances.packets.find(p => String(p.pid) === '44');
   const model = ext && ext.fields.model_name ? String(ext.fields.model_name).trim() : '';
   const b = simpleConfigSelections.driverBoard;
-  const device = knownDeviceLabel() || model || (b && b.name) || '';
+  const device = (rbRestored && rbBoardHint) || knownDeviceLabel() || model || (b && b.name) || '';
   renderFacts(document.getElementById('tbSharedFacts'), (device ? [['Device', device]] : []).concat(tbConfigFacts()));
 }
 
@@ -4728,6 +4733,14 @@ async function tbConnectBluetooth() {
   }
   tbSetBusy(row, 'Reading its settings\u2026', 0);
   tbFirmwareVersion = await tbReadFirmwareVersion();
+  // Rollback: this page writes 2.x settings; a display on firmware 3.x is changed in the Toolbox.
+  if (parseInt(tbFirmwareVersion, 10) >= 3) {
+    tbClearBusy(row);
+    updateStartScreen();
+    if (bleLib && bleLib.isConnected) bleLib.disconnect();
+    say('This display runs firmware ' + tbFirmwareVersion + '. Change its settings in the Toolbox; this page is for displays on firmware 2.x.', 'error');
+    return;
+  }
   const result = await readDeviceConfig(p => tbSetBusy(row, 'Reading its settings\u2026', p));
   tbClearBusy(row);
   updateStartScreen();
@@ -5078,7 +5091,8 @@ function initToolboxUi() {
   document.getElementById('tbStartUsbBtn').onclick = () => {
     document.getElementById('tbStartStatus').textContent = '';
     tbPath = 'usb';
-    showScreen(tbDeviceFromLink ? 'firmware' : 'device');
+    // Rollback: with a settings file whose board is not known, only the board is asked for.
+    showScreen(tbDeviceFromLink ? 'firmware' : rbRestored ? 'parts' : 'device');
   };
   document.getElementById('tbHomeEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('tbHomeDisconnectBtn').onclick = () => showScreen('start');
@@ -5177,6 +5191,7 @@ function rbRefusal(parsed) {
   if (fw && V3.firmwareGeneration(fw) === 'v3') {
     return 'These settings were saved on firmware ' + fw + ', and firmware 2.x can’t use them. Choose the file saved before the upgrade, or set the display up without a file.';
   }
+  if (!schema) return 'The page is still loading. Choose the file again in a moment.';
   try { parseRawBytes(parsed.bytes); } catch (e) { return 'That file can’t be read as firmware 2.x settings.'; }
   const pids = (instances.packets || []).map(p => Number(p.pid));
   if (!pids.includes(1)) return 'That file has no system settings, so it can’t be restored.';
@@ -5189,9 +5204,37 @@ function rbRefusal(parsed) {
   }
   return '';
 }
+// The ESP32 boards whose chip and display pins match the config in the editor model. A config set
+// up without the 2.x wizard has no preset numbers, but its chip and pins still name the board, and
+// the board only decides the firmware image.
+const RB_PIN_FIELDS = { reset: 'reset_pin', busy: 'busy_pin', dc: 'dc_pin', cs: 'cs_pin', data: 'data_pin', clk: 'clk_pin' };
+const RB_CHIPS = { 2: 'ESP32-S3', 3: 'ESP32-C3', 4: 'ESP32-C6', 9: 'ESP32' };
+/** The boards of the file's chip; narrowed to those with the file's display pins when any have them. */
+function rbBoardsForConfig() {
+  const sys = instances.packets.find(p => String(p.pid) === '1');
+  const disp = instances.packets.find(p => String(p.pid) === '32');
+  if (!sys || !simpleConfigPresets) return { boards: [], byPins: false, chip: '' };
+  const ic = parseValueToNumber(sys.fields.ic_type);
+  const chip = RB_CHIPS[ic] || '';
+  const sameChip = simpleConfigPresets.driverBoards.filter(b => parseValueToNumber(b.systemConfig && b.systemConfig.ic_type) === ic);
+  if (!disp) return { boards: sameChip, byPins: false, chip };
+  const samePins = sameChip.filter(b => b.displayPins && Object.entries(RB_PIN_FIELDS).every(([k, f]) => b.displayPins[k] == null
+    || disp.fields[f] == null || parseValueToNumber(b.displayPins[k]) === parseValueToNumber(disp.fields[f])));
+  return samePins.length ? { boards: samePins, byPins: true, chip } : { boards: sameChip, byPins: false, chip };
+}
+/** Show or hide what only matters without a settings file; limit the board list to `ids` (all when empty). */
+function rbShowFileMode(on, ids) {
+  document.body.classList.toggle('rb-restoring', !!on);
+  document.getElementById('rbPartsHint').hidden = !on;
+  document.getElementById('tbPartsTitle').textContent = on ? 'Which board is it?' : 'Choose the parts';
+  const sel = document.getElementById('driverBoardSelect');
+  for (const o of sel.options) o.disabled = !!(on && ids && ids.length && o.value && !ids.includes(o.value));
+}
 function rbClear() {
   tbSharedConfig = null;
   rbRestored = false;
+  rbBoardHint = '';
+  rbShowFileMode(false);
   instances = { packets: [] };
   editorBaseline = null;
   tbDeviceFromLink = false;
@@ -5209,13 +5252,27 @@ async function rbChooseFile(file) {
   if (why) { rbClear(); rbStatus(why, 'error'); return; }
   tbSharedConfig = parsed.bytes;
   rbRestored = true;
-  // Knowing the board means the right firmware is offered without asking.
+  // Knowing the board means the right firmware is offered without asking: from the 2.x wizard's
+  // preset numbers, else from the chip and pins when every matching board takes the same image.
   const sel = presetSelectionFromConfig();
+  const match = sel ? { boards: [], byPins: false, chip: '' } : rbBoardsForConfig();
+  const boards = match.boards;
+  const images = new Set(boards.map(b => b.installConfig.manifest));
+  const guess = !sel && boards.length && images.size === 1 ? boards[0] : null;
+  // Matched by pins: name the boards. Matched by chip alone (own wiring): any board of that chip takes the same firmware.
+  rbBoardHint = !guess ? '' : match.byPins
+    ? boards.slice(0, 3).map(b => b.name).join(' or ') + (boards.length > 3 ? ' or a similar board' : '')
+    : (match.chip ? 'Your ' + match.chip + ' board' : '');
   if (sel) {
     applySimpleSelection({ driverBoardId: sel.driverBoard.id, displayId: sel.display && sel.display.id, powerId: sel.power && sel.power.id });
-    parseRawBytes(tbSharedConfig);
+  } else if (guess) {
+    applySimpleSelection({ driverBoardId: guess.id });
+  } else {
+    applySimpleSelection({ driverBoardId: '' });
   }
-  tbDeviceFromLink = !!sel;
+  parseRawBytes(tbSharedConfig);
+  tbDeviceFromLink = !!(sel || guess);
+  rbShowFileMode(true, boards.map(b => b.id));
   editorBaseline = null;
   renderSharedCard();
   const card = document.getElementById('tbSharedCard');
@@ -5224,7 +5281,7 @@ async function rbChooseFile(file) {
   card.querySelector('.bt-card__head p').textContent = [meta.name ? 'From ' + meta.name : '', meta.firmware ? 'firmware ' + meta.firmware : '',
     meta.createdAt ? 'saved ' + String(meta.createdAt).slice(0, 10) : ''].filter(Boolean).join(', ') || 'From the file you chose.';
   document.getElementById('rbRestoreClear').hidden = false;
-  rbStatus(sel ? 'They are written back after the install.' : 'They are written back after the install. Choose the board on the next step.', 'success');
+  rbStatus(tbDeviceFromLink ? 'They are written back after the install.' : 'They are written back after the install. Choose the board on the next step.', 'success');
   updateStartScreen();
   updateSimpleConfigStatus();
 }
