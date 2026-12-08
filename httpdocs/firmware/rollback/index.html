@@ -5205,17 +5205,19 @@ function rbRefusal(parsed) {
 // up without the 2.x wizard has no preset numbers, but its chip and pins still name the board, and
 // the board only decides the firmware image.
 const RB_PIN_FIELDS = { reset: 'reset_pin', busy: 'busy_pin', dc: 'dc_pin', cs: 'cs_pin', data: 'data_pin', clk: 'clk_pin' };
+const RB_CHIPS = { 2: 'ESP32-S3', 3: 'ESP32-C3', 4: 'ESP32-C6', 9: 'ESP32' };
+/** The boards of the file's chip; narrowed to those with the file's display pins when any have them. */
 function rbBoardsForConfig() {
   const sys = instances.packets.find(p => String(p.pid) === '1');
   const disp = instances.packets.find(p => String(p.pid) === '32');
-  if (!sys || !simpleConfigPresets) return [];
+  if (!sys || !simpleConfigPresets) return { boards: [], byPins: false, chip: '' };
   const ic = parseValueToNumber(sys.fields.ic_type);
-  return simpleConfigPresets.driverBoards.filter(b => {
-    if (parseValueToNumber(b.systemConfig && b.systemConfig.ic_type) !== ic) return false;
-    if (!disp || !b.displayPins) return true;
-    return Object.entries(RB_PIN_FIELDS).every(([k, f]) => b.displayPins[k] == null || disp.fields[f] == null
-      || parseValueToNumber(b.displayPins[k]) === parseValueToNumber(disp.fields[f]));
-  });
+  const chip = RB_CHIPS[ic] || '';
+  const sameChip = simpleConfigPresets.driverBoards.filter(b => parseValueToNumber(b.systemConfig && b.systemConfig.ic_type) === ic);
+  if (!disp) return { boards: sameChip, byPins: false, chip };
+  const samePins = sameChip.filter(b => b.displayPins && Object.entries(RB_PIN_FIELDS).every(([k, f]) => b.displayPins[k] == null
+    || disp.fields[f] == null || parseValueToNumber(b.displayPins[k]) === parseValueToNumber(disp.fields[f])));
+  return samePins.length ? { boards: samePins, byPins: true, chip } : { boards: sameChip, byPins: false, chip };
 }
 /** Show or hide what only matters without a settings file; limit the board list to `ids` (all when empty). */
 function rbShowFileMode(on, ids) {
@@ -5250,10 +5252,14 @@ async function rbChooseFile(file) {
   // Knowing the board means the right firmware is offered without asking: from the 2.x wizard's
   // preset numbers, else from the chip and pins when every matching board takes the same image.
   const sel = presetSelectionFromConfig();
-  const boards = sel ? [] : rbBoardsForConfig();
+  const match = sel ? { boards: [], byPins: false, chip: '' } : rbBoardsForConfig();
+  const boards = match.boards;
   const images = new Set(boards.map(b => b.installConfig.manifest));
   const guess = !sel && boards.length && images.size === 1 ? boards[0] : null;
-  rbBoardHint = guess ? boards.slice(0, 3).map(b => b.name).join(' or ') + (boards.length > 3 ? ' or a similar board' : '') : '';
+  // Matched by pins: name the boards. Matched by chip alone (own wiring): any board of that chip takes the same firmware.
+  rbBoardHint = !guess ? '' : match.byPins
+    ? boards.slice(0, 3).map(b => b.name).join(' or ') + (boards.length > 3 ? ' or a similar board' : '')
+    : (match.chip ? 'Your ' + match.chip + ' board' : '');
   if (sel) {
     applySimpleSelection({ driverBoardId: sel.driverBoard.id, displayId: sel.display && sel.display.id, powerId: sel.power && sel.power.id });
   } else if (guess) {

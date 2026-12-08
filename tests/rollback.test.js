@@ -199,3 +199,17 @@ test('rollback: change the settings of a display on 2.x; a display on 3.x is sen
   assert.match(page, /showScreen\(tbDeviceFromLink \? 'firmware' : rbRestored \? 'parts' : 'device'\);/);
   assert.match(V3.configWriteBlock('v2'), /opendisplay\.org\/firmware\/rollback\//);
 });
+
+test('rollback: a board with its own wiring is matched by chip when that chip has one firmware', async () => {
+  const own = Uint8Array.from([2, 21, 22, 3, 4, 5]); // no preset has these display pins
+  const c6 = rollbackWorld();
+  assert.match(await c6.choose(backup([sys(4), { type: 32, body: own }], '2.27.0')), /written back after the install\.$/);
+  assert.equal(c6.ctx.tbDeviceFromLink, true, 'every ESP32-C6 board takes the same firmware');
+  assert.deepEqual(c6.applied, ['esp32c6-xiao']);
+  assert.equal(c6.ctx.rbBoardHint, 'Your ESP32-C6 board');
+  // ESP32-C3 boards come with 4 MB and 16 MB flash: ask, from the C3 boards only.
+  const c3 = rollbackWorld();
+  assert.match(await c3.choose(backup([sys(3), { type: 32, body: own }], '2.27.0')), /Choose the board on the next step/);
+  const open = c3.boardOptions.filter(o => o.value && !o.disabled).map(o => o.value).sort();
+  assert.deepEqual(open, ['esp32c3-xiao', 'x4', 'xiao-75-c3']);
+});
