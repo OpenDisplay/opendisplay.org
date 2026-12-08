@@ -6,7 +6,10 @@ name: Sync Firmware_Unified release
 #   - device, display and power presets -> simple_config_presets.json + simple-config-id-registry.json
 #   - panel drive data                   -> drive-presets.json, drive-presets-nrf52811.json
 # They belong together: a new board preset names a firmware build that is only in the same
-# release. The tests check that this site's code handles the release, not the release's content.
+# release. The one exception is a preset-only release (tag presets-v*): when one is newer than the
+# firmware release (its commit descends from the firmware tag), its preset and drive data files
+# replace the firmware tag's; tests/simple-config-presets.test.js still requires every board's
+# install.board to be in the vendored firmware. The tests check that this site's code handles the release, not the release's content.
 # New devices are added in Firmware_Unified, never here. 2.x firmware is not synced; the 2.x files
 # in bin/ and firmware/ are frozen.
 
@@ -17,6 +20,9 @@ on:
     inputs:
       tag:
         description: 'Firmware_Unified release tag to vendor (default: latest published)'
+        required: false
+      presets_tag:
+        description: 'presets-v* release to take the preset files from (default: the newest one newer than the firmware release; "none" to skip)'
         required: false
 
 permissions:
@@ -52,6 +58,31 @@ jobs:
           repository: OpenDisplay/Firmware_Unified
           ref: refs/tags/${{ steps.release.outputs.tag }}
           path: .fu
+          fetch-depth: 0
+
+      - name: Take the preset files from a newer preset-only release
+        id: presets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.release.outputs.tag }}
+          PTAG: ${{ github.event.inputs.presets_tag }}
+        run: |
+          set -euo pipefail
+          if [ "$PTAG" = "none" ]; then echo "tag=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$PTAG" ]; then
+            PTAG=$(gh release list --repo OpenDisplay/Firmware_Unified --exclude-drafts --limit 100 \
+              --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("presets-v"))] | sort_by(.createdAt) | last | .tagName // ""')
+          fi
+          case "$PTAG" in presets-v*) ;; '') echo "tag=" >> "$GITHUB_OUTPUT"; exit 0;; *) echo "not a presets tag: $PTAG" >&2; exit 1;; esac
+          case "$PTAG" in *[!A-Za-z0-9._-]*) echo "bad tag: $PTAG" >&2; exit 1;; esac
+          if [ "$(git -C .fu rev-parse "refs/tags/$PTAG^{commit}")" = "$(git -C .fu rev-parse HEAD)" ] \
+             || ! git -C .fu merge-base --is-ancestor HEAD "refs/tags/$PTAG"; then
+            echo "$PTAG is not newer than $TAG; using $TAG's presets"
+            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git -C .fu checkout -q "refs/tags/$PTAG" -- presets/generated presets/simple_config/index_registry.json panels/generated
+          echo "presets from $PTAG ($(git -C .fu rev-parse --short "refs/tags/$PTAG^{commit}")), firmware from $TAG"
+          echo "tag=$PTAG" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         with:
@@ -75,6 +106,11 @@ jobs:
             --src .fu/panels/generated/drive_presets_nrf52811.json \
             --out httpdocs/firmware/toolbox/drive-presets-nrf52811.json
           echo "commit=$(git -C .fu rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          if [ -n "${{ steps.presets.outputs.tag }}" ]; then
+            echo "label=$TAG + ${{ steps.presets.outputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "label=$TAG" >> "$GITHUB_OUTPUT"
+          fi
           # New files (a new board's firmware) count as a change too.
           if [ -z "$(git status --porcelain -- httpdocs/firmware/toolbox)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -117,12 +153,13 @@ jobs:
             httpdocs/firmware/toolbox/simple-config-id-registry.json
             httpdocs/firmware/toolbox/drive-presets.json
             httpdocs/firmware/toolbox/drive-presets-nrf52811.json
-          commit-message: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
-          title: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.release.outputs.tag }}'
+          commit-message: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.sync.outputs.label }}'
+          title: 'fix: sync OpenDisplay/Firmware_Unified ${{ steps.sync.outputs.label }}'
           body: |
             Firmware, presets and drive data from [OpenDisplay/Firmware_Unified](https://github.com/OpenDisplay/Firmware_Unified) release ${{ steps.release.outputs.tag }}.
 
             - Release: **${{ steps.release.outputs.tag }}** (commit ${{ steps.sync.outputs.commit }})
+            - Presets and drive data: **${{ steps.presets.outputs.tag || steps.release.outputs.tag }}**
             - Updated: `httpdocs/firmware/toolbox/v3/`, `simple_config_presets.json`, `simple-config-id-registry.json`, `drive-presets.json`, `drive-presets-nrf52811.json`
 
             Merge this PR, then publish a GitHub Release on opendisplay.org to deploy to production.
