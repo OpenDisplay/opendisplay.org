@@ -4804,7 +4804,7 @@ class OpenDisplayBLE {
       ? ` works between ${info.min} and ${info.max} °C` : ' has a temperature range';
     const now = tempC != null ? ` (it last read ${tempC} °C)` : '';
     return `${name}${range}, and the display is outside it${now}. `
-      + (substituted ? 'It switched to its standard mode, which takes one frame, so nothing was drawn. ' : 'Nothing was drawn. ')
+      + (substituted ? 'It would run its standard mode instead, which takes one frame, so it refused the upload and nothing was drawn. ' : 'Nothing was drawn. ')
       + 'Choose the standard drive mode, or send again when the display is in range.';
   }
 
@@ -5855,13 +5855,18 @@ class OpenDisplayBLE {
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
       const err = bytes.length > 2 ? bytes[2] : 0;
-      // A drive mode the device does not run at its temperature. 0x06 TEMP_RANGE (temp_policy
-      // REJECT, or SUBSTITUTE where mode 0 does not cover it either); 0x04 BAD_SIZE on a compressed
-      // multi-pass write: under SUBSTITUTE the device switched to mode 0, one frame, and refused
-      // the size this START declared for every pass (Firmware_Unified od_epd_cfg_stream_init).
-      if (opcode === 0x85 && (err === 0x06
-          || (err === 0x04 && this.directWriteState.compressed && (this.directWriteState.passes || 1) > 1))) {
-        const e = new Error(OpenDisplayBLE.driveTempRefusal(this.directWriteState.driveModeInfo, this.lastPanelTempC, err === 0x04));
+      // A drive mode the device does not run at its temperature. 0x06 TEMP_RANGE naming the
+      // requested mode: temp_policy REJECT, or SUBSTITUTE where mode 0 does not cover it either.
+      // 0x06 naming another mode (Firmware_Unified #172): under SUBSTITUTE the device would run
+      // that mode, but a compressed START declared the requested mode's size, so it refused.
+      // Older firmware answered that case 0x04 BAD_SIZE (od_epd_cfg_stream_init), recognised
+      // here on a compressed multi-pass write.
+      const requested = this.directWriteState.requestedDriveMode;
+      const substituted = opcode === 0x85 && ((err === 0x06 && bytes.length >= 4 && requested != null
+          && bytes[3] !== (requested & 0xFF))
+        || (err === 0x04 && this.directWriteState.compressed && (this.directWriteState.passes || 1) > 1));
+      if (opcode === 0x85 && (err === 0x06 || substituted)) {
+        const e = new Error(OpenDisplayBLE.driveTempRefusal(this.directWriteState.driveModeInfo, this.lastPanelTempC, substituted));
         e.code = 'drive_temp_substituted';
         this.log(`Direct write NACK opcode 0x85 err 0x${err.toString(16)}: ${e.message}`, 'error');
         this._abortDirectWrite(e);

@@ -37,6 +37,18 @@ test('BAD_SIZE on a compressed multi-pass write names the temperature window', (
   assert.match(d.err.message, /standard mode/);
 });
 
+test('TEMP_RANGE naming another mode (Firmware_Unified #172) is the substitution', () => {
+  const d = nack({ compressed: true, passes: 3, requestedDriveMode: 9, driveModeInfo: colour24 }, [0xff, 0x85, 0x06, 0x00], 21);
+  assert.equal(d.err.code, 'drive_temp_substituted');
+  assert.match(d.err.message, /"colour24" works between 25 and 30 °C/);
+  assert.match(d.err.message, /would run its standard mode instead/);
+  // Naming the requested mode: refused outright, no substitution.
+  const r = nack({ compressed: true, passes: 3, requestedDriveMode: 9, driveModeInfo: colour24 }, [0xff, 0x85, 0x06, 0x09], 21);
+  assert.equal(r.err.code, 'drive_temp_substituted');
+  assert.doesNotMatch(r.err.message, /standard mode instead/);
+  assert.match(r.err.message, /Nothing was drawn/);
+});
+
 test('TEMP_RANGE (0x06) is explained the same way; an unknown window or temperature still reads', () => {
   const d = nack({ compressed: false, passes: 1, driveModeInfo: null }, [0xff, 0x85, 0x06, 0x07]);
   assert.equal(d.err.code, 'drive_temp_substituted');
