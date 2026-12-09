@@ -4442,8 +4442,24 @@ class OpenDisplayBLE {
       }
     }
 
-    // Pack one 2bpp frame per pass. NO code map: a palette entry's per-pass
-    // values are ALREADY panel 2-bit codes. code_map (0xB1) turns a LOGICAL
+    return this.packMultipassFrames(idx, w, h, palette, codeMap, rotation, frameLayout, frameScheme);
+  }
+
+  /**
+   * The pass frames of a multi-pass mode, concatenated, from one palette entry per pixel
+   * (`idx`, w x h in canvas order). Shared by encodeCanvasMultipass and the raw test swatches.
+   */
+  packMultipassFrames(idx, w, h, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null) {
+    if (palette.codeBits === 4) {
+      throw new Error('This mode\'s palette has 4-bit panel codes; multi-pass frames are encoded with 2- or 3-bit codes only.');
+    }
+    const threeBit = palette.codeBits === 3;
+    if (threeBit && !(frameScheme != null && OpenDisplayBLE.frameLayoutLib().SCHEME_BITS[Number(frameScheme)] >= 3)) {
+      throw new Error('A mode with 3-bit panel codes needs the display\'s colour scheme (4 bits per pixel) for its pass frames.');
+    }
+    const passes = palette.codes[0].length;
+    // Pack one frame per pass. NO code map: a palette entry's per-pass
+    // values are ALREADY panel codes. code_map (0xB1) turns a LOGICAL
     // BWRY colour into a panel code for the 4-colour path; applying it to codes
     // that are already panel codes would remap them a second time.
     const out = [];
@@ -4754,6 +4770,27 @@ class OpenDisplayBLE {
   resetPartialState() {
     this.partialState = { etag: 0, lastPalette: null, width: 0, height: 0 };
     this.driveFrameState = null;
+  }
+
+  /**
+   * The test-swatch grid: one entry index per pixel (w x h, row-major), entries in a
+   * ceil(sqrt(n))-column grid of equal cells. The edge remainder takes the nearest cell's
+   * entry; empty cells of the last row are entry 0.
+   */
+  static swatchGrid(w, h, entries) {
+    const n = Math.max(1, entries | 0);
+    const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    const cw = Math.max(1, Math.floor(w / cols)), ch = Math.max(1, Math.floor(h / rows));
+    const idx = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const r = Math.min(Math.floor(y / ch), rows - 1);
+      for (let x = 0; x < w; x++) {
+        const c = Math.min(Math.floor(x / cw), cols - 1);
+        const e = r * cols + c;
+        idx[y * w + x] = e < n ? e : 0;
+      }
+    }
+    return idx;
   }
 
   /** What a single-pass drive frame is packed as: two frames compare code for code only when equal. */
