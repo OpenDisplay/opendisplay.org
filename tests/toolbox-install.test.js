@@ -161,7 +161,7 @@ test('factory config: burned in only for what an unclaimed display may store', (
   assert.equal(run({ tbSharedConfig: Uint8Array.of(1) }), null);
   assert.equal(run({ tbFwFactory: null }), null, 'a release without the region');
   // Prepared on the install click, before ESP Web Tools reads the manifest; done screen without Bluetooth.
-  assert.match(tbV3, /e\.composedPath\(\)\.includes\(esp\)\) tbPrepareFactoryInstall\(\);\n  \}, true\);/, 'only the ESP32 button, not the nRF installers');
+  assert.match(tbV3, /if \(hit\('firmwareInstallButton'\)\) tbPrepareFactoryInstall\('esp32'\);\n\s+else if \(hit\('installNrfBtn'\)\) tbPrepareFactoryInstall\('nrf52840'\);\n\s+else if \(hit\('installNrf54Btn'\)\) tbPrepareFactoryInstall\('nrf54'\);/);
   // The dialog keeps what it carries; the done screen follows that dialog, not the last click.
   assert.match(page, /node\.__tbBurned = typeof tbFactoryBurned !== 'undefined' \? tbFactoryBurned : null;/);
   assert.match(page, /markToolboxFirmwareInstalled\(\{ burned: node\.__tbBurned \}\)/);
@@ -185,4 +185,41 @@ test('install: with nothing to follow, the installer closes itself after the fla
   assert.equal(closing(world({ tbMode: 'update', tbUpdateLosesConfig: () => false }), {}).closed, 1, 'an update that kept the settings');
   assert.equal(closing(world({ tbMode: 'update', tbUpdateLosesConfig: () => true }), {}).closed, 0, 'restore follows');
   assert.match(page, /tbAutoCloseInstall\(node\);/);
+});
+
+test('factory config (nRF52840): the install image is padded to the record, init packet CRC follows', () => {
+  const region = V3.factoryConfigRegion({ factoryConfig: { offset: 0x7b000, size: 8192, imageBase: 0x1000 } });
+  assert.deepEqual(region, { offset: 0x7b000, size: 8192, imageBase: 0x1000 });
+  assert.equal(V3.factoryConfigRegion({ factoryConfig: { offset: 0x7b000, size: 8192, imageBase: 0x7b000 } }), null, 'base below the record');
+  const cfg = Uint8Array.from([7, 0, 1, 0, 1, 0, 0]);
+  const record = V3.factoryConfigRecord(cfg, 8192);
+  const bin = new Uint8Array(1000).map((_, i) => i & 0xff);
+  const dat = Uint8Array.from([0x52, 0, 255, 255, 255, 255, 255, 255, 1, 0, 0xfe, 0xff, 0x12, 0x34]);
+  const out = V3.nrfDfuWithRecord(bin, dat, region, record);
+  const at = 0x7b000 - 0x1000;
+  assert.equal(out.bin.length, at + 16, 'header + 7 bytes, rounded to a word');
+  assert.deepEqual(Array.from(out.bin.slice(0, 1000)), Array.from(bin));
+  assert.ok(out.bin.slice(1000, at).every(b => b === 0xff), 'erased up to the record');
+  assert.deepEqual(Array.from(out.bin.slice(at, at + 8)), [0x5a, 0x0a, 0xc7, 0xfa, 7, 0, 0, 0]);
+  const crc = V3.crc16ccitt(out.bin);
+  assert.deepEqual(Array.from(out.dat), [0x52, 0, 255, 255, 255, 255, 255, 255, 1, 0, 0xfe, 0xff, crc & 0xff, crc >> 8]);
+  assert.deepEqual(Array.from(dat.slice(12)), [0x12, 0x34], 'the loaded init packet is not changed');
+  assert.throws(() => V3.nrfDfuWithRecord(new Uint8Array(at + 1), dat, region, record), /reaches past/);
+  assert.throws(() => V3.nrfDfuWithRecord(bin, dat, { offset: 0x7b000, size: 8192 }, record), /image base/);
+});
+
+test('factory config (nRF54): the record goes into the hex before its end', () => {
+  const record = V3.factoryConfigRecord(Uint8Array.from([7, 0, 1, 0, 1, 0, 0]), 8192);
+  const hex = V3.hexWithRecord(':020000040000FA\n:00000001FF\n', 0xb8000, record);
+  assert.equal(hex, ':020000040000FA\n:02000004000BEF\n:108000005A0AC7FA0700000007000100010000FF3C\n:00000001FF\n');
+  assert.throws(() => V3.hexWithRecord(':020000040000FA\n', 0xb8000, record), /end-of-file/);
+});
+
+test('nRF installers: Nordic installs offer the burn-in, nRF52840 3.x over USB', () => {
+  assert.match(page, /if \(cfg\.type === 'nrf52840'\) return inst\.files\.length >= 1 && inst\.types\.length === inst\.files\.length && inst\.types\.every\(t => t === 'nrfutil-dfu-zip'\);/);
+  assert.match(page, /factory: factory && factory\.imageBase !== undefined \? factory : null/);
+  assert.match(page, /markToolboxFirmwareInstalled\(\{ burned \}\);/);
+  const nrf = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'nrf_web_tools.js'), 'utf8');
+  assert.match(nrf, /await this\.loadPackages\(this\.zipPath\);/);
+  assert.match(nrf, /const nextPackage = hasMoreFirmware && this\.firmwareQueue\[i \+ 1\]\.pkg !== fw\.pkg;/);
 });

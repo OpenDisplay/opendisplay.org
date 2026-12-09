@@ -1055,7 +1055,8 @@ async function tbReconfigureAfterUpdate() {
 // and the Bluetooth step is skipped. Only for what an unclaimed display may store: no key, no
 // Wi-Fi (it needs the key), no Find My, and drive data that was seen working on glass. Anything
 // else, or a release without the region, keeps the Bluetooth setup after the install.
-let tbFwFactory = null;      // { region, json, url, plain } for the ESP32 install loaded now
+let tbFwFactory = null;      // the install loaded now: { kind: 'esp32', region, json, url, plain } | { kind: 'nrf52840', region } | { kind: 'nrf54', region, hexText, plain }
+let tbNrfBurned = null;      // the config the nRF install clicked last carries, or null
 let tbFactoryBurned = null;  // the config put into the install clicked last, or null (copied onto its dialog)
 let tbFactoryBlobs = [];
 /** The config to burn in now, or null (then the Bluetooth setup follows the install). */
@@ -1081,27 +1082,42 @@ function tbFactoryConfigBytes() {
  * Run on the install click, before ESP Web Tools reads the manifest: points the button at a copy
  * that also writes the factory-config region, or back at the plain manifest.
  */
-function tbPrepareFactoryInstall() {
+function tbPrepareFactoryInstall(kind) {
   tbFactoryBurned = null;
-  if (!tbFwFactory) return;
+  if (kind !== 'esp32') tbNrfBurned = null;
+  const f = tbFwFactory && tbFwFactory.kind === kind ? tbFwFactory : null;
   const btn = document.getElementById('firmwareInstallButton');
-  btn.setAttribute('manifest', tbFwFactory.plain);
+  // Back to the plain install first; the record is added below only when it can be.
+  if (kind === 'esp32' && f) btn.setAttribute('manifest', f.plain);
+  if (kind === 'nrf52840' && nrfInstaller) nrfInstaller.transformFirmware = null;
+  if (kind === 'nrf54' && nrf54Installer && f) nrf54Installer.setHex(f.plain);
+  if (!f) return;
   let bytes = null, record = null;
   try {
     bytes = tbFactoryConfigBytes();
-    record = bytes && V3.factoryConfigRecord(bytes, tbFwFactory.region.size);
+    record = bytes && V3.factoryConfigRecord(bytes, f.region.size);
+    if (record && kind === 'nrf54') nrf54Installer.setHex(V3.hexWithRecord(f.hexText, f.region.offset, record));
   } catch (e) {
     addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+    if (kind === 'nrf54' && nrf54Installer) nrf54Installer.setHex(f.plain);
     return;
   }
   if (!record) return;
-  tbFactoryBlobs.forEach(u => URL.revokeObjectURL(u));
-  const recordUrl = URL.createObjectURL(new Blob([record], { type: 'application/octet-stream' }));
-  const manifest = V3.factoryInstallManifest(tbFwFactory.json, tbFwFactory.url, recordUrl, tbFwFactory.region);
-  const manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
-  tbFactoryBlobs = [recordUrl, manifestUrl];
-  btn.setAttribute('manifest', manifestUrl);
-  tbFactoryBurned = bytes;
+  if (kind === 'esp32') {
+    tbFactoryBlobs.forEach(u => URL.revokeObjectURL(u));
+    const recordUrl = URL.createObjectURL(new Blob([record], { type: 'application/octet-stream' }));
+    const manifest = V3.factoryInstallManifest(f.json, f.url, recordUrl, f.region);
+    const manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
+    tbFactoryBlobs = [recordUrl, manifestUrl];
+    btn.setAttribute('manifest', manifestUrl);
+    tbFactoryBurned = bytes;
+  } else if (kind === 'nrf52840') {
+    // The last package is the install image; the ones before it (SoftDevice erase) stay as they are.
+    nrfInstaller.transformFirmware = (fw, i, n) => (i === n - 1 && fw.type === 'application') ? V3.nrfDfuWithRecord(fw.bin, fw.dat, f.region, record) : null;
+    tbNrfBurned = bytes;
+  } else {
+    tbNrfBurned = bytes;
+  }
   addLog('The settings (' + bytes.length + ' bytes) are installed with the firmware.', 'info');
 }
 
@@ -1111,8 +1127,11 @@ function tbInitV3() {
   // Only for the ESP32 install button: the box also holds the nRF installers and the version choice.
   const installBox = document.getElementById('installButtonContainer');
   if (installBox && installBox.addEventListener) installBox.addEventListener('click', e => {
-    const esp = document.getElementById('firmwareInstallButton');
-    if (esp && e.composedPath && e.composedPath().includes(esp)) tbPrepareFactoryInstall();
+    const path = e.composedPath ? e.composedPath() : [];
+    const hit = id => { const el = document.getElementById(id); return !!el && path.includes(el); };
+    if (hit('firmwareInstallButton')) tbPrepareFactoryInstall('esp32');
+    else if (hit('installNrfBtn')) tbPrepareFactoryInstall('nrf52840');
+    else if (hit('installNrf54Btn')) tbPrepareFactoryInstall('nrf54');
   }, true);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const guard = fn => async () => {

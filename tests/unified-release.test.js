@@ -177,3 +177,14 @@ test('plan: the ESP32 factory-config partition reaches the Toolbox index as fact
   // Without the key (firmware without the partition): nothing.
   assert.equal(R.planSync(manifest()).outputs['index.json'].boards['s3-n16r8'].flows['usb-install'].factoryConfig, undefined);
 });
+
+test('plan: a Nordic serial-DFU install carries where its image starts', () => {
+  const m = manifest();
+  const s3 = m.boards.find(b => b.board === 's3-n16r8');
+  s3.flows['usb-install'].factory_config = { offset: 0x7b000, size: 8192, image_base: 0x1000 };
+  const c3 = m.boards.find(b => b.board === 'c3-n4');
+  c3.flows['usb-install'].factory_config = { offset: 0x7b000, size: 8192, image_base: 0x7b000 };
+  const p = R.planSync(m);
+  assert.deepEqual(p.outputs['index.json'].boards['s3-n16r8'].flows['usb-install'].factoryConfig, { offset: 0x7b000, size: 8192, imageBase: 0x1000 });
+  assert.equal(p.outputs['index.json'].boards['c3-n4'].flows['usb-install'].factoryConfig, undefined, 'image_base must be below offset');
+});

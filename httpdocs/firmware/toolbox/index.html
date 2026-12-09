@@ -3803,13 +3803,19 @@ function initToolboxInstallTracking() {
     onSuccess: function() {
       tbInstalledName = null;
       tbPickAnyDisplay = false;
-      markToolboxFirmwareInstalled();
+      const burned = typeof tbNrfBurned !== 'undefined' ? tbNrfBurned : null;
+      markToolboxFirmwareInstalled({ burned });
+      // Nothing follows a burned-in setup: close the installer instead of its "complete" page.
+      if (burned && tbInstallBurned) {
+        if (nrfInstaller && nrfInstaller.modal && typeof nrfInstaller.closeModal === 'function') nrfInstaller.closeModal();
+        if (nrf54Installer && typeof nrf54Installer.closeModal === 'function') nrf54Installer.closeModal();
+      }
       // A board allowed over USB before gives its name without asking.
       tbFindNameOverUsb(false).then(name => { if (name) updateSettingsScreen(); });
     },
     onNext: tbContinueSetup,
     nextLabel: function() {
-      if (tbMode !== 'update') return 'Continue setup';
+      if (tbMode !== 'update') return typeof tbNrfBurned !== 'undefined' && tbNrfBurned ? 'Done' : 'Continue setup';
       return typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate ? 'Continue' : 'Done';
     }
   };
@@ -5242,15 +5248,15 @@ async function tbFirmwareOptions(board) {
 // there is not offered, and nothing falls back to another flow.
 //   ESP32:    usb-install through its esp-web-tools manifest (erases the config).
 //   nRF54:    usb-install with one merged .hex (web DAP, as for 2.x).
-//   nRF52840: NOT offered here. Its usb-install is two serial-DFU packages applied in order
-//             (SoftDevice erase, then MCUboot + app); NrfWebTools runs one package, and the
-//             two-step web flow is unbuilt and untested. upgrade-3.html#nrf52840 has the steps.
+//   nRF52840: usb-install is serial-DFU packages applied in order (SoftDevice erase, then MCUboot
+//             + app); NrfWebTools runs them as one install and reopens the bootloader between them.
 //   BG22:     not a USB board here; 3.x arrives by BLE OTA plus a config migration (HA).
 function tbV3Installable(cfg, e) {
   const inst = e && e.flows && e.flows['usb-install'];
   if (!inst || !inst.hosted) return false;
   if (cfg.type === 'esp32') return !!inst.webManifest;
   if (cfg.type === 'nrf54l15' || cfg.type === 'nrf54lm20') return inst.files.length === 1 && inst.types[0] === 'merged-hex';
+  if (cfg.type === 'nrf52840') return inst.files.length >= 1 && inst.types.length === inst.files.length && inst.types.every(t => t === 'nrfutil-dfu-zip');
   return false;
 }
 function tbV3Source(options, v) {
@@ -5266,7 +5272,13 @@ function tbV3Source(options, v) {
       factory: key === 'usb-install' ? OpenDisplayV3.factoryConfigRegion(flow) : null };
   }
   const inst = flows['usb-install'];
-  return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
+  const factory = OpenDisplayV3.factoryConfigRegion(inst);
+  if (cfg.type === 'nrf52840') {
+    // The record rides at the end of the last package's image, so the release must say where it starts.
+    return { version: v.tag, url: inst.files.map(f => 'v3/' + f), bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig,
+      factory: factory && factory.imageBase !== undefined ? factory : null };
+  }
+  return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig, factory };
 }
 // Where the chosen version comes from: { version, url, generation: 'v3' }, or null (no firmware 3 here).
 function tbFirmwareSource(options, tag) {
@@ -5327,13 +5339,24 @@ async function tbApplyFirmwareChoice(board) {
       const abs = new URL(src.url, location.href).href;
       const json = await tbFetchJson(abs, { cache: 'no-cache' });
       if (gen !== tbFwGeneration) return;
-      if (json) tbFwFactory = { region: src.factory, json, url: abs, plain: url };
+      if (json) tbFwFactory = { kind: 'esp32', region: src.factory, json, url: abs, plain: url };
     }
     updateFirmwareScreen();
     document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
   }
-  else if (cfg.type === 'nrf52840' && nrfInstaller) nrfInstaller.zipPath = src.url;
-  else if (nrf54Installer) nrf54Installer.setHex(src.url);
+  else if (cfg.type === 'nrf52840' && nrfInstaller) {
+    nrfInstaller.zipPath = src.url;
+    if (src.factory && tbMode === 'setup') { tbFwFactory = { kind: 'nrf52840', region: src.factory }; updateFirmwareScreen(); }
+  }
+  else if (nrf54Installer) {
+    nrf54Installer.setHex(src.url);
+    // The record goes into the hex itself: fetched now, so the install click can add it at once.
+    if (src.factory && tbMode === 'setup') {
+      const text = await fetch(new URL(src.url, location.href).href, { cache: 'no-cache' }).then(r => r.ok ? r.text() : null).catch(() => null);
+      if (gen !== tbFwGeneration) return;
+      if (text) { tbFwFactory = { kind: 'nrf54', region: src.factory, hexText: text, plain: src.url }; updateFirmwareScreen(); }
+    }
+  }
   const latest = src.version === options.latest;
   // "Install the latest firmware" would be wrong for an older pick.
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;
