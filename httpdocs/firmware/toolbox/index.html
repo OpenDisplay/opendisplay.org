@@ -349,6 +349,11 @@
       <section class="tb-screen panel bt-card tb-done" data-screen="done" id="toolboxDone" hidden>
         <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><h2 class="tb-screen__title" id="tbDoneTitle">Your display is set up</h2></div>
         <p class="tb-screen__text" id="tbDoneText"></p>
+        <div class="tb-devname" id="tbDoneName" hidden>
+          <span class="tb-devname__label">Its Bluetooth name</span>
+          <span class="tb-devname__id" id="tbDoneNameId"></span>
+        </div>
+        <button type="button" class="tb-link tb-skip" id="tbDoneFindNameBtn" hidden>Show its name (over USB)</button>
         <div class="tb-key" id="tbDoneKey" hidden>
           <p class="tb-key__label">Encryption key. You need it to connect later. This browser remembers it; keep a copy too.</p>
           <code class="tb-key__value" id="tbDoneKeyValue"></code>
@@ -2811,6 +2816,12 @@ function initializeSimpleConfigMode() {
     updateSettingsScreen();
     if (!name) setSimpleConfigStatus('Couldn\u2019t read its name. Pick it in the Bluetooth list instead.', 'pending');
   };
+  document.getElementById('tbDoneFindNameBtn').onclick = async () => {
+    tbNameWait++;
+    const name = await tbFindNameOverUsb(true);
+    renderDoneName();
+    if (!name) tbFlash('Couldn\u2019t read its name. In the BLE Tester, pick the display starting with OD.');
+  };
   document.getElementById('tbShowAllBtn').onclick = () => {
     tbPickAnyDisplay = true;
     updateSettingsScreen();
@@ -3684,7 +3695,9 @@ function tbWatchInstallerMac() {
 // nRF52840 firmware names itself "OD" + the low 24 bits of FICR DEVICEID[1]. Its installer never learns that ID, but
 // the Arduino core reports it as the USB serial number (DEVICEID[1] then DEVICEID[0], in hex), which WebUSB can read:
 // EE2162053AAD4FCE is OD216205.
-const TB_NRF52_USB_VENDORS = [0x2886, 0x239a];  // Seeed, Adafruit
+// Seeed and Adafruit (Arduino app, 2.x), and the Zephyr app of firmware 3 (2fe3 is Zephyr's shared vendor id,
+// so only with its product id). Firmware 3 keeps the same USB serial number.
+const TB_NRF52_USB_FILTERS = [{ vendorId: 0x2886 }, { vendorId: 0x239a }, { vendorId: 0x2fe3, productId: 0x0004 }];
 function tbNameFromUsbSerial(serial) {
   return /^[0-9a-f]{16}$/i.test(serial || '') ? ('OD' + serial.slice(2, 8)).toUpperCase() : null;
 }
@@ -3695,11 +3708,11 @@ function tbCanFindNameOverUsb() {
 // ask: open Chrome's USB list when no board was allowed before. Without it, only a board allowed before is used.
 async function tbFindNameOverUsb(ask) {
   if (!tbCanFindNameOverUsb()) return null;
-  const ours = (d) => TB_NRF52_USB_VENDORS.includes(d.vendorId);
+  const ours = (d) => TB_NRF52_USB_FILTERS.some(f => f.vendorId === d.vendorId && (f.productId === undefined || f.productId === d.productId));
   let devices = (await navigator.usb.getDevices().catch(() => [])).filter(ours);
   if (devices.length !== 1 && ask) {
     try {
-      devices = [await navigator.usb.requestDevice({ filters: TB_NRF52_USB_VENDORS.map(v => ({ vendorId: v })) })];
+      devices = [await navigator.usb.requestDevice({ filters: TB_NRF52_USB_FILTERS })];
     } catch (e) {
       return null;
     }
@@ -3714,6 +3727,28 @@ async function tbFindNameOverUsb(ask) {
 }
 // The name to filter the Bluetooth list by while setting up the display that was just installed,
 // or reconnecting the one just updated (tbUpdatedName, toolbox-v3.js).
+// After an nRF52840 install: look for the board (allowed before) for a while, as it restarts into the new app.
+let tbNameWait = 0;
+async function tbWaitForNameOverUsb() {
+  const run = ++tbNameWait;
+  for (let i = 0; i < 10 && run === tbNameWait && !tbInstalledName; i++) {
+    const name = await tbFindNameOverUsb(false);
+    if (run !== tbNameWait) return;
+    if (name) { updateSettingsScreen(); renderDoneName(); return; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+// The done screen names the display (and its BLE Tester link goes to it), or offers to read the name over USB.
+function renderDoneName() {
+  const box = document.getElementById('tbDoneName');
+  if (!box) return;
+  const name = toolboxDeviceName().trim() || tbInstalledName || '';
+  box.hidden = !name || tbMode !== 'setup';
+  document.getElementById('tbDoneNameId').textContent = name;
+  document.getElementById('tbDoneFindNameBtn').hidden = !!name || tbMode !== 'setup' || !tbCanFindNameOverUsb();
+  const tester = document.getElementById('tbDoneTesterLink');
+  if (tester && tbMode === 'setup') tester.href = displayTesterUrlForDevice();
+}
 function tbInstalledNameFilter() {
   if (tbPickAnyDisplay) return null;
   const updated = typeof tbUpdatedName !== 'undefined' ? tbUpdatedName : null;
@@ -3818,8 +3853,8 @@ function initToolboxInstallTracking() {
         if (nrfInstaller && nrfInstaller.modal && typeof nrfInstaller.closeModal === 'function') nrfInstaller.closeModal();
         if (nrf54Installer && typeof nrf54Installer.closeModal === 'function') nrf54Installer.closeModal();
       }
-      // A board allowed over USB before gives its name without asking.
-      tbFindNameOverUsb(false).then(name => { if (name) updateSettingsScreen(); });
+      // A board allowed over USB before gives its name without asking, once the new firmware has started.
+      tbWaitForNameOverUsb();
     },
     onNext: tbContinueSetup,
     nextLabel: function() {
@@ -4098,6 +4133,7 @@ function showDone(kind) {
     tester.href = displayTesterUrlForDevice();
     again.textContent = 'Set up another device';
   }
+  renderDoneName();
   showScreen('done');
 }
 function resetSetupFlow() {
@@ -4107,6 +4143,7 @@ function resetSetupFlow() {
   const skipBackup = document.getElementById('tbUpdateSkipBackup');
   if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
+  tbNameWait++;
   if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
   tbPickAnyDisplay = false;
   resetInstallState();

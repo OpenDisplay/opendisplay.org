@@ -246,3 +246,22 @@ test('nRF52840 install: "burned" only when the record is really in the image', (
   const nrf = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'nrf_web_tools.js'), 'utf8');
   assert.equal((nrf.match(/\} catch \(e\) \{ await this\.handleFlashError\(e\); \}/g) || []).length, 2, 'the automatic paths keep the reconnect handling');
 });
+
+test('nRF52840 done screen: the name comes from the USB serial, also from the firmware 3 app', async () => {
+  const fn = name => { const m = new RegExp('\\n(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n').exec(page); assert.ok(m, name); return m[0]; };
+  const filters = /const TB_NRF52_USB_FILTERS = [^\n]+\n/.exec(page)[0];
+  const usb = devices => ({ getDevices: async () => devices, requestDevice: async () => devices[0] });
+  const run = (devices) => {
+    const ctx = { navigator: { usb: usb(devices) }, simpleConfigSelections: { driverBoard: { installConfig: { type: 'nrf52840' } } },
+      tbInstalledName: null, tbPickAnyDisplay: false, addLog() {} };
+    vm.createContext(ctx);
+    vm.runInContext(filters.replace('const ', 'var ') + fn('tbNameFromUsbSerial') + fn('tbCanFindNameOverUsb') + fn('tbFindNameOverUsb'), ctx);
+    return ctx.tbFindNameOverUsb(false);
+  };
+  // The EN04 on firmware 3 (Zephyr CDC ACM): same serial number as under the Arduino core.
+  assert.equal(await run([{ vendorId: 0x2fe3, productId: 0x0004, serialNumber: 'C53A7B5B9443616D' }]), 'OD3A7B5B');
+  assert.equal(await run([{ vendorId: 0x2886, productId: 0x8045, serialNumber: 'EE2162053AAD4FCE' }]), 'OD216205');
+  assert.equal(await run([{ vendorId: 0x2fe3, productId: 0x0001, serialNumber: 'C53A7B5B9443616D' }]), null, 'another Zephyr device');
+  assert.match(page, /window\.OpenDisplayInstallHooks = \{[\s\S]*?tbWaitForNameOverUsb\(\);/);
+  assert.match(page, /\n  renderDoneName\(\);\n  showScreen\('done'\);/);
+});
