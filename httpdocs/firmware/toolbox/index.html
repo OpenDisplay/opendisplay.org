@@ -760,6 +760,7 @@ function ensureToolboxBleLib(namePrefix) {
       // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
       if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
       if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
+      tbRefreshInstallFlow();
       updateEditorDeviceBar();
       if (tbMode === 'edit' && !bleConnectResolve) {
         // Don't overwrite a configuration the user prepared before connecting.
@@ -778,6 +779,7 @@ function ensureToolboxBleLib(namePrefix) {
       tbFirmwareVersion = '';
       if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
       setStatus("Disconnected");
+      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
       // The device's page only makes sense while connected.
       if (tbMode !== 'edit' && tbScreen === 'home') {
@@ -3618,7 +3620,7 @@ function markToolboxFirmwareInstalled(opts) {
   updateSimpleConfigStatus();
   updateLeaveWarning();
   if (tbMode === 'update') {
-    // An update that erased the settings continues on the installer's close click (tbContinueSetup).
+    // An update that erased the settings continues on the installer's Continue (or close) click (tbContinueSetup).
     if (!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function') tbPlanReconfigAfterUpdate();
     showDone('update');
     return;
@@ -3705,6 +3707,30 @@ function renderInstalledName() {
   document.getElementById('tbShowAllBtn').hidden = !tbInstalledNameFilter() || connected || configureRunning;
   document.getElementById('tbFindUsbNameBtn').hidden = !!tbInstalledName || tbMode !== 'setup' || connected || configureRunning || !tbCanFindNameOverUsb();
 }
+// Fewer clicks: the port choice starts the flash. The installer's own Install, "Erase device?" and
+// Confirm screens are answered here, as their defaults would be (no erase; the settings-keeping
+// update copy needs it off). Only without Improv (new_install_improv_wait_time 0: _client is null);
+// a failed install shows the installer's own Back and Install, and is not started again.
+function tbAutoStartInstall(dialog) {
+  if (dialog.__tbStarted || dialog._state !== 'DASHBOARD' || !dialog._manifest || dialog._client !== null) return false;
+  if (typeof dialog._startInstall !== 'function' || typeof dialog._confirmInstall !== 'function') return false;
+  dialog.__tbStarted = true;
+  dialog._startInstall(false);
+  dialog._confirmInstall();
+  return true;
+}
+// The installer's "Installation complete!" button (patched ESP Web Tools: it closes the dialog and
+// uses this label). Its click is the user gesture the Bluetooth list after it needs (tbContinueSetup).
+function tbInstallFinishLabel() {
+  if (tbMode !== 'update') return 'Continue setup';
+  return typeof tbUpdateLosesConfig === 'function' && tbUpdateLosesConfig() ? 'Continue' : 'Done';
+}
+// usb-update (keeps the settings) is only for the display connected now (tbV3Source): pick the
+// image again when that changes, e.g. when it is connected only at the "save the settings" step.
+function tbRefreshInstallFlow() {
+  const b = simpleConfigSelections && simpleConfigSelections.driverBoard;
+  if (tbMode === 'update' && b && b.installConfig && b.installConfig.type === 'esp32') tbApplyFirmwareChoice(b);
+}
 // The installers report success themselves; the button click alone means nothing.
 function initToolboxInstallTracking() {
   if (window.__tbInstallTracking) return;
@@ -3718,15 +3744,18 @@ function initToolboxInstallTracking() {
         node.__tbTracked = true;
         tbWatchInstallerMac();
         let finished = false;
+        node.finishLabel = tbInstallFinishLabel;
         const watch = setInterval(function() {
           if (!node.isConnected) { clearInterval(watch); return; }
+          tbAutoStartInstall(node);
           tbKeepSettingsOnInstall(node);
           const st = node._installState;
           if (!finished && st && st.state === 'finished') {
             finished = true;
             markToolboxFirmwareInstalled();
+            if (typeof node.requestUpdate === 'function') node.requestUpdate();
           }
-        }, 300);
+        }, 100);
         node.addEventListener('closed', function() {
           clearInterval(watch);
           const st = node._installState;

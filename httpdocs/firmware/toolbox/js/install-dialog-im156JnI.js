@@ -826,9 +826,9 @@ import{e,_ as t,o as i,i as r,x as s,a as o,n as a,t as n,m as l,b as d,E as c,c
 
         <div slot="actions">
           <ew-text-button
-            @click=${()=>{this._state=i&&this._installErase?"PROVISION":"DASHBOARD"}}
+            @click=${()=>{this.finishLabel?this._closeDialog():this._state=i&&this._installErase?"PROVISION":"DASHBOARD"}}
           >
-            Next
+            ${this.finishLabel?this.finishLabel():"Next"}
           </ew-text-button>
         </div>
       `}else"error"===this._installState.state&&(e="Installation failed",t=s`

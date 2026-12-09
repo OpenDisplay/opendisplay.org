@@ -983,9 +983,9 @@ function tbRenderUpdateRestoreStep() {
   btn.hidden = !(tbMode === 'update' && tbLastBackup);
   const text = document.getElementById('tbDoneText');
   if (tbReconfigAfterUpdate === 'restore') {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Close the installer and choose the display: the saved settings are restored.';
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Press Continue in the installer and choose the display: the saved settings are restored.';
   } else if (tbReconfigAfterUpdate === 'setup') {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Close the installer and choose the display to set it up again.';
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Press Continue in the installer and choose the display to set it up again.';
   } else if (tbMode === 'update' && tbUpdateLosesConfig() && tbInstallGeneration === 'v3') {
     text.textContent = tbLastBackup
       ? 'Firmware 3.x is installed; it started without settings. Connect to restore the saved ones.'
@@ -1010,7 +1010,7 @@ function tbPlanReconfigAfterUpdate() {
   return tbReconfigAfterUpdate;
 }
 /**
- * Run from the installer's close click: a user gesture, so Web Bluetooth may open its device list.
+ * Run from the installer's Continue (or close) click: a user gesture, so Web Bluetooth may open its device list.
  * Returns false when there was nothing to do. Cancelling the device list leaves the done screen
  * with its Restore button (or the setup screen), so nothing is lost.
  */
