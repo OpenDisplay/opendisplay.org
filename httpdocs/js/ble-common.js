@@ -5345,8 +5345,14 @@ class OpenDisplayBLE {
       const driveKey = keepsDriveFrame ? OpenDisplayBLE.driveFrameKey(colorScheme, canvas, frameLayout) : null;
       let byteData = fullFrame;
       let driveClaim = null;
-      if (keepsDriveFrame && namedMode && holdMask && !_frameOverride) {
-        const held = this._holdAgainstPrior(fullFrame, priorDrive, driveKey, colorScheme, frameLayout, holdMask, heldKCode);
+      // The mode the device is asked for: a hold mode that cannot send only what changed (no
+      // last frame, the panel shows another one, a conflict) draws a stock full refresh in mode 0
+      // instead of driving every pixel in its own waveform; that write names the frame, so the
+      // next update in the hold mode is partial (Home Assistant does the same).
+      let sendMode = hasDriveMode ? (driveModeIndex & 0xFF) : 0;
+      if (keepsDriveFrame && namedMode && holdMask) {
+        const held = _frameOverride ? null
+          : this._holdAgainstPrior(fullFrame, priorDrive, driveKey, colorScheme, frameLayout, holdMask, heldKCode);
         if (held && held.changed === 0) {
           this.driveFrameState = priorDrive;   // nothing was sent: the panel still shows it
           this.log('No pixel changed since the last frame: nothing sent', 'info');
@@ -5358,6 +5364,9 @@ class OpenDisplayBLE {
           byteData = Array.from(held.frame);
           driveClaim = priorDrive.etag;
           this.log(`Hold codes: driving ${held.changed} changed pixel(s), the rest keep the last frame`, 'info');
+        } else {
+          sendMode = 0;
+          this.log('Drawing a full refresh in the standard mode first; the next update in this mode sends only what changed', 'info');
         }
       }
       const uncompressedSize = byteData.length;
@@ -5405,7 +5414,7 @@ class OpenDisplayBLE {
       if (useDriveWrite) {
         // bit1 PIPELINED is Firmware-only; bit3 ETAG: [old_etag:4 BE] follows the header (protocol 2.5).
         const flags = (useCompressed ? 0x01 : 0x00) | (driveClaim !== null ? 0x08 : 0x00);
-        const hdr = [driveModeIndex & 0xFF, useFastRefresh ? 1 : 0, flags, 0x00, 0x00];
+        const hdr = [sendMode, useFastRefresh ? 1 : 0, flags, 0x00, 0x00];
         if (driveClaim !== null) {
           hdr.push((driveClaim >>> 24) & 0xFF, (driveClaim >>> 16) & 0xFF, (driveClaim >>> 8) & 0xFF, driveClaim & 0xFF);
           maxStartPayload = Math.max(0, maxStartPayload - 4);
@@ -5418,7 +5427,7 @@ class OpenDisplayBLE {
         // does not exist yet here -- _activateFullDirectWrite builds it from
         // `prepared` further down, so assigning to it here threw
         // "Cannot set properties of null".
-        requestedDriveMode = driveModeIndex & 0xFF;
+        requestedDriveMode = sendMode;
         // 0x0085's own header eats into the START budget.
         maxStartPayload = Math.max(0, maxStartPayload - 5);
       }

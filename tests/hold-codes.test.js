@@ -129,23 +129,31 @@ test('nothing changed: nothing is sent and the kept frame stays', async () => {
   assert.equal(b.driveFrameState, kept);
 });
 
-test('the first write in a hold mode, a conflict or another device version send the whole frame', async () => {
+test('the first write in a hold mode or a conflict is a stock full refresh in mode 0 that names its frame', async () => {
   let r = rig();
   let cmds = await r.send([0x01, 0x23, 0x01, 0x11], HOLD);
+  assert.match(cmds[0], /^008500/, 'mode 0, not the hold mode over every pixel');
   assert.equal(startFlags(cmds[0]) & 0x08, 0);
   assert.equal(data(cmds), '01230111');
-  // A changed pixel that needs code 4: whole frame, no claim.
-  cmds = await r.send([0x04, 0x23, 0x01, 0x11], HOLD);
+  assert.ok(r.b.driveFrameState, 'the frame is kept');
+  // The next update in the hold mode is partial.
+  cmds = await r.send([0x01, 0x26, 0x01, 0x11], HOLD);
+  assert.match(cmds[0], /^008505/);
+  assert.equal(data(cmds), '44464444');
+  // A changed pixel that needs code 4: mode 0, whole frame, no claim.
+  cmds = await r.send([0x04, 0x26, 0x01, 0x11], HOLD);
+  assert.match(cmds[0], /^008500/);
   assert.equal(startFlags(cmds[0]) & 0x08, 0);
-  assert.equal(data(cmds), '04230111');
-  // Firmware without the etag check (protocol < 2.5): no END etag, nothing kept, mode 0 stays 0x0070.
+  assert.equal(data(cmds), '04260111');
+  // Firmware without the etag check (protocol < 2.5): the mode as asked, no END etag, nothing kept.
   r = rig();
   cmds = await r.send([0x01, 0x23, 0x01, 0x11], Object.assign({}, HOLD, { driveEtag: false }));
+  assert.match(cmds[0], /^008505/);
   assert.equal(endEtag(cmds), '');
   assert.equal(r.b.driveFrameState, null);
 });
 
-test('etag mismatch (0x0085 NACK 0x09): the whole frame goes out again without a claim', async () => {
+test('etag mismatch (0x0085 NACK 0x09): a stock full refresh in mode 0, without a claim', async () => {
   const { b, send } = rig({ startAnswer: (hex, mode) => (startFlags(hex) & 0x08 ? [0xff, 0x85, 0x09, mode] : [0x00, 0x85, mode, 1, 20]) });
   await send([0x01, 0x23, 0x01, 0x11], FULL);
   const all = [];
@@ -156,6 +164,8 @@ test('etag mismatch (0x0085 NACK 0x09): the whole frame goes out again without a
   assert.equal(starts.length, 2);
   assert.equal(startFlags(starts[0]) & 0x08, 0x08);
   assert.equal(startFlags(starts[1]) & 0x08, 0, 'the retry claims nothing');
+  assert.match(starts[0], /^008505/);
+  assert.match(starts[1], /^008500/, 'the retry is mode 0');
   assert.equal(data(all.slice(all.indexOf(starts[1]))), '01260111', 'whole frame');
   assert.deepEqual(Array.from(b.driveFrameState.frame), [0x01, 0x26, 0x01, 0x11]);
 });
