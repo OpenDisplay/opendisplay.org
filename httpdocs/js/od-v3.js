@@ -169,10 +169,12 @@
   }
 
   // ---- factory config: the config burned in by the USB install -----------------------------
-  // Firmware_Unified reads this record from its factory-config flash region when nothing is stored,
-  // imports it like a config write (same checks) and boots configured, without claim mode. A
-  // release that has the region says so in index.json: flows['usb-install'].factoryConfig
-  // = { offset, size }. Record: u32 magic 0xFAC70A5A, u32 length, the outer config packet
+  // Firmware_Unified reads this record from its factory-config partition (odfactory) when nothing
+  // is stored, imports it like a config write (same checks), erases the partition (one-shot) and
+  // boots configured, unclaimed and without claim mode. A record next to a stored config is dropped,
+  // so only an install that replaces the settings writes one, never a settings-keeping update. A
+  // release that has the region says so in index.json: flows['usb-install'].factory_config
+  // = { offset, size } (plain integers; also in the update manifest). Record: u32 magic 0xFAC70A5A, u32 length, the outer config packet
   // ([len][ver][packets][crc16], as written over Bluetooth), the rest erased (0xFF).
   const FACTORY_CONFIG_MAGIC = 0xFAC70A5A;
   /** The factory-config region's bytes for `config`, `size` long. Throws when it doesn't fit. */
@@ -180,6 +182,7 @@
     const c = config instanceof Uint8Array ? config : Uint8Array.from(config || []);
     const n = num(size);
     if (!c.length || (c[0] | (c[1] << 8)) !== c.length) throw new Error('factory config: not an outer config packet');
+    if (c.length > 4096) throw new Error('factory config: ' + c.length + ' bytes, the firmware takes at most 4096');
     if (!(n > 0) || 8 + c.length > n) throw new Error('factory config: ' + c.length + ' bytes do not fit the ' + n + '-byte region');
     const out = new Uint8Array(n).fill(0xff);
     const dv = new DataView(out.buffer);
@@ -190,7 +193,7 @@
   }
   /** The usb-install flow's factory-config region ({ offset, size }), or null when the release has none. */
   function factoryConfigRegion(flow) {
-    const f = flow && flow.factoryConfig;
+    const f = flow && flow.factory_config;
     const offset = f ? num(f.offset) : NaN, size = f ? num(f.size) : NaN;
     return Number.isInteger(offset) && offset > 0 && Number.isInteger(size) && size > 8 ? { offset, size } : null;
   }

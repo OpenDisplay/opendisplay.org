@@ -105,11 +105,13 @@ test('factory config: magic, length, the outer packet, the rest erased', () => {
   assert.ok(rec.slice(8 + cfg.length).every(b => b === 0xff));
   assert.throws(() => V3.factoryConfigRecord(cfg, 8 + cfg.length - 1), /do not fit/);
   assert.throws(() => V3.factoryConfigRecord(Uint8Array.from([9, 0, 1]), 64), /not an outer config packet/);
+  const big = new Uint8Array(4097); big[0] = 4097 & 0xff; big[1] = 4097 >> 8;
+  assert.throws(() => V3.factoryConfigRecord(big, 8192), /at most 4096/);
 });
 
 test('factory config: only a release that names the region offers it', () => {
-  assert.deepEqual(V3.factoryConfigRegion({ factoryConfig: { offset: '0xff0000', size: 4096 } }), { offset: 0xff0000, size: 4096 });
-  for (const flow of [{}, null, { factoryConfig: {} }, { factoryConfig: { offset: 0, size: 4096 } }, { factoryConfig: { offset: 4096, size: 4 } }]) {
+  assert.deepEqual(V3.factoryConfigRegion({ factory_config: { offset: 16703488, size: 8192 } }), { offset: 0xfee000, size: 8192 });
+  for (const flow of [{}, null, { factory_config: {} }, { factory_config: { offset: 0, size: 4096 } }, { factory_config: { offset: 4096, size: 4 } }]) {
     assert.equal(V3.factoryConfigRegion(flow), null, JSON.stringify(flow));
   }
   assert.match(page, /factory: key === 'usb-install' \? OpenDisplayV3\.factoryConfigRegion\(flow\) : null/);
