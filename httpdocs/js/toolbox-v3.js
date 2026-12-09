@@ -1113,8 +1113,21 @@ function tbPrepareFactoryInstall(kind) {
     tbFactoryBurned = bytes;
   } else if (kind === 'nrf52840') {
     // The last package is the install image; the ones before it (SoftDevice erase) stay as they are.
-    nrfInstaller.transformFirmware = (fw, i, n) => (i === n - 1 && fw.type === 'application') ? V3.nrfDfuWithRecord(fw.bin, fw.dat, f.region, record) : null;
-    tbNrfBurned = bytes;
+    // tbNrfBurned only once the record is really in the image; a failure installs the plain image
+    // and the settings go over Bluetooth.
+    nrfInstaller.transformFirmware = (fw, i, n) => {
+      if (i !== n - 1) return null;
+      tbNrfBurned = null;
+      if (fw.type !== 'application') return null;
+      try {
+        const out = V3.nrfDfuWithRecord(fw.bin, fw.dat, f.region, record);
+        tbNrfBurned = bytes;
+        return out;
+      } catch (e) {
+        addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+        return null;
+      }
+    };
   } else {
     tbNrfBurned = bytes;
   }

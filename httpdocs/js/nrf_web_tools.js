@@ -944,9 +944,11 @@ class NrfWebTools {
     const known = await this.findBootloaderPort(6000, exclude);
     if (known) {
       this.log("✓ Bootloader port found (allowed before)", 'success');
-      await this.attachPort(known);
-      this.log("Starting DFU...", 'info');
-      await this.flashRemainingFirmware();
+      try {
+        await this.attachPort(known);
+        this.log("Starting DFU...", 'info');
+        await this.flashRemainingFirmware();
+      } catch (e) { await this.handleFlashError(e); }
       return;
     }
     this.renderPage('WAITING_CONTINUE', { message: 'The device is in its bootloader.' });
@@ -1284,9 +1286,11 @@ class NrfWebTools {
         const known = await this.findBootloaderPort(6000, resetPort);
         if (known) {
           this.log("✓ Bootloader port found (allowed before)", 'success');
-          await this.attachPort(known);
-          this.log("Starting DFU...", 'info');
-          await this.flashRemainingFirmware();
+          try {
+            await this.attachPort(known);
+            this.log("Starting DFU...", 'info');
+            await this.flashRemainingFirmware();
+          } catch (e) { await this.handleFlashError(e); }
           return;
         }
 
@@ -1355,6 +1359,13 @@ class NrfWebTools {
       await this.flashRemainingFirmware();
       
     } catch (e) {
+      await this.handleFlashError(e);
+    }
+  }
+
+  /** An error while flashing: reconnect for the remaining parts, or the error page. */
+  async handleFlashError(e) {
+    {
       this.log("DFU error: " + e, 'error');
       await this.disconnectPort();
       
@@ -1387,7 +1398,7 @@ class NrfWebTools {
       }
     }
   }
-  
+
   async flashRemainingFirmware() {
     // Flash each firmware type in order, starting from current index
     for (let i = this.currentFirmwareIndex; i < this.firmwareQueue.length; i++) {

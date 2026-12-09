@@ -239,3 +239,10 @@ test('nRF52840 install: step 1 (SoftDevice erase) only for a board on 2.x', asyn
   assert.match(page, /nrfInstaller\.bootloaderFilters = \[\{ usbVendorId: 0x2886, usbProductId: 0x0064 \}\];/);
   assert.match(page, /newApp: \[\{ usbVendorId: 0x2fe3, usbProductId: 0x0004 \}\]/);
 });
+
+test('nRF52840 install: "burned" only when the record is really in the image', () => {
+  const tbV3src = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'toolbox-v3.js'), 'utf8');
+  assert.match(tbV3src, /tbNrfBurned = null;\n\s+if \(fw\.type !== 'application'\) return null;\n\s+try \{\n\s+const out = V3\.nrfDfuWithRecord\(fw\.bin, fw\.dat, f\.region, record\);\n\s+tbNrfBurned = bytes;/);
+  const nrf = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'nrf_web_tools.js'), 'utf8');
+  assert.equal((nrf.match(/\} catch \(e\) \{ await this\.handleFlashError\(e\); \}/g) || []).length, 2, 'the automatic paths keep the reconnect handling');
+});
