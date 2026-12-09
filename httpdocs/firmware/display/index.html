@@ -1452,6 +1452,19 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 .map(m => `${m.name}(${m.colours ?? '?'}c/${m.passes}p)`).join(', '), 'success');
         }
 
+        /**
+         * Hold-code options for a single-pass drive write (ble-common sendCanvasToDisplay): with
+         * firmware that checks drive-write etags (protocol 2.5), a mode whose 0xAE tail declares
+         * hold codes sends only the pixels that changed since the last frame. While the device has
+         * such a mode, every single-pass write (mode 0 included) names its frame for the next one.
+         */
+        function holdCodeOptions(mode) {
+            const driveEtag = !!(deviceIdent && deviceIdent.protoMinor >= 5);
+            if (!driveEtag || !mode || mode.passes !== 1) return {};
+            const anyHold = deviceDriveModes.modes.some(m => m.holdMask && m.passes === 1 && m.uploadable);
+            if (!anyHold) return {};
+            return { driveEtag, keepDriveFrame: true, holdMask: mode.holdMask || 0, heldKCode: mode.heldKCode ?? null };
+        }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
             if (!sel || sel.disabled || sel.value === '') return null;
@@ -4230,6 +4243,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     + `${driveMode.passes} passes`, 'info');
             } else if (driveMode) {
                 driveExtra.driveModeIndex = driveMode.modeIndex;
+                Object.assign(driveExtra, holdCodeOptions(driveMode));
                 // The unit's own palette (0xB0): every entry goes on the wire as its stored
                 // panel code, not through code_map (0xB1) or the 2.x yellow/red swap.
                 if (ditherScheme !== 10 && dither.unitCodesUsed) {
