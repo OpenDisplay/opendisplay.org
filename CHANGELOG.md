@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.30.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.29.1...1.30.0) (2026-12-09)
+
+
+### Features
+
+* **display:** test swatches show every colour of the selected mode, on the preview, with progress ([4c0122c](https://github.com/OpenDisplay/opendisplay.org/commit/4c0122c51edc4fe1cda0f2fd5d0629455698fe51))
+* **toolbox:** burn the setup's config into the ESP32 install when the release has a factory region ([37a2bbb](https://github.com/OpenDisplay/opendisplay.org/commit/37a2bbb72f7d6c8b8cf20ac5ca1bd230217083af))
+* **toolbox:** ESP32 install starts on the port choice; one button after it ([0b246dd](https://github.com/OpenDisplay/opendisplay.org/commit/0b246dd460b20e6ebd03bb25c6abe6aa0dc8bfae))
+* **toolbox:** firmware 3 USB install for nRF52840, factory config on Nordic ([3dc296c](https://github.com/OpenDisplay/opendisplay.org/commit/3dc296c85c72f4561308442153be243020079d63))
+* **toolbox:** the done screen names the display, also after an nRF52840 install ([1aeb2e7](https://github.com/OpenDisplay/opendisplay.org/commit/1aeb2e7333004eafcbfcc85d8c4820f986186d31))
+* **toolbox:** the installer closes itself when nothing follows the flash ([a6a9ffd](https://github.com/OpenDisplay/opendisplay.org/commit/a6a9ffd00d99a688b0754f9469b6f566ecfdff94))
+* **upload:** hold-code drive modes send only the pixels that changed ([082e77c](https://github.com/OpenDisplay/opendisplay.org/commit/082e77c8ba1ff9ee4949c840e616604fdad2593d))
+
+
+### Bug Fixes
+
+* **ble-tester:** test swatches come out right in every colour scheme, layout and mode ([40e1846](https://github.com/OpenDisplay/opendisplay.org/commit/40e18463431a6d21103d45ac8a9cdda266faf624))
+* **nrf52840:** review fixes for the burned-in install ([28d43e7](https://github.com/OpenDisplay/opendisplay.org/commit/28d43e7ceb2887dee5943ba82d622433e7ac4534))
+* **nrf52840:** the OpenDisplay kits' bootloader (2886:0044) reopens by itself too ([349d7ef](https://github.com/OpenDisplay/opendisplay.org/commit/349d7ef0534147125a72fd138962e7fcdc59b072))
+* **nrf52840:** the SoftDevice-erase step only runs on a 2.x board ([71a8509](https://github.com/OpenDisplay/opendisplay.org/commit/71a8509a700553a6f5e9df70c3016f78fd727b40))
+* sync OpenDisplay/Firmware_Unified 3.4.0 ([8a8165a](https://github.com/OpenDisplay/opendisplay.org/commit/8a8165ab69ae188c455b76476afd14d6a76c4916))
+* sync OpenDisplay/Firmware_Unified 3.4.0 ([fee88e3](https://github.com/OpenDisplay/opendisplay.org/commit/fee88e383e5135c56b07ce905db7519776531099))
+* **sync:** carry the release's factory_config into the Toolbox index as factoryConfig ([c850e31](https://github.com/OpenDisplay/opendisplay.org/commit/c850e31e6eba313bbd0f7331fd9970fb095f892e))
+* **sync:** the nRF52840 image base comes from the step-2 load_address ([69e2c3d](https://github.com/OpenDisplay/opendisplay.org/commit/69e2c3d0befaabc19dee5bd053c5e28c29c2525b))
+* **toolbox:** review findings on the one-click install and the burned-in config ([61c398d](https://github.com/OpenDisplay/opendisplay.org/commit/61c398d68ac2280ff6379e0cb082bd1eb1bfad1f))
+* **toolbox:** the install screen says the settings go in with the firmware when they do ([4d1b1f7](https://github.com/OpenDisplay/opendisplay.org/commit/4d1b1f7cb4809012ecd8ca49a2bb58e75a8f22f7))
+* **toolbox:** the release names the factory region factory_config; records over 4096 bytes are refused ([2458090](https://github.com/OpenDisplay/opendisplay.org/commit/245809001b8decc3cd695b3d3daf4991c83dc08d))
+* **upload:** a drive mode outside its temperature range says so instead of "error 0x4" ([72da406](https://github.com/OpenDisplay/opendisplay.org/commit/72da406786056d515714168690c74cd32325921a))
+* **upload:** a hold mode without a last frame draws a stock full refresh in mode 0 ([26b3b26](https://github.com/OpenDisplay/opendisplay.org/commit/26b3b26c67ca2c503a5550bbef11f52fbba913a0))
+* **upload:** read TEMP_RANGE naming another mode as the substitution (Firmware_Unified [#172](https://github.com/OpenDisplay/opendisplay.org/issues/172)) ([fc2113c](https://github.com/OpenDisplay/opendisplay.org/commit/fc2113c79ba8f21a3c1aa7d352f38ab5a4f125fa))
+
+
+### Documentation
+
+* **upgrade-3:** the Toolbox installs firmware 3 on nRF52840 ([316c571](https://github.com/OpenDisplay/opendisplay.org/commit/316c57128bddd51c0695a895cf80ea100f6094d5))
+
 ## [1.29.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.29.0...1.29.1) (2026-12-08)
 
 
