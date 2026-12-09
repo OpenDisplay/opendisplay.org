@@ -86,3 +86,65 @@ test('update: the image is picked again when the display connects or disconnects
   assert.match(page, /tbAnnotateDisplayOptions\(\);\n\s+tbRefreshInstallFlow\(\);/);
   assert.match(page, /setStatus\("Disconnected"\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
 });
+
+// ---- the config burned in by the USB install ----
+const V3 = require('../httpdocs/js/od-v3.js');
+const tbV3 = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', 'toolbox-v3.js'), 'utf8');
+function outer(body) {
+  const b = [0, 0, 1, ...body, 0, 0];
+  b[0] = b.length & 0xff; b[1] = b.length >> 8;
+  return Uint8Array.from(b);
+}
+
+test('factory config: magic, length, the outer packet, the rest erased', () => {
+  const cfg = outer([0, 1, 4, 0]);
+  const rec = V3.factoryConfigRecord(cfg, 64);
+  assert.equal(rec.length, 64);
+  assert.deepEqual(Array.from(rec.slice(0, 8)), [0x5a, 0x0a, 0xc7, 0xfa, cfg.length, 0, 0, 0]);
+  assert.deepEqual(Array.from(rec.slice(8, 8 + cfg.length)), Array.from(cfg));
+  assert.ok(rec.slice(8 + cfg.length).every(b => b === 0xff));
+  assert.throws(() => V3.factoryConfigRecord(cfg, 8 + cfg.length - 1), /do not fit/);
+  assert.throws(() => V3.factoryConfigRecord(Uint8Array.from([9, 0, 1]), 64), /not an outer config packet/);
+});
+
+test('factory config: only a release that names the region offers it', () => {
+  assert.deepEqual(V3.factoryConfigRegion({ factoryConfig: { offset: '0xff0000', size: 4096 } }), { offset: 0xff0000, size: 4096 });
+  for (const flow of [{}, null, { factoryConfig: {} }, { factoryConfig: { offset: 0, size: 4096 } }, { factoryConfig: { offset: 4096, size: 4 } }]) {
+    assert.equal(V3.factoryConfigRegion(flow), null, JSON.stringify(flow));
+  }
+  assert.match(page, /factory: key === 'usb-install' \? OpenDisplayV3\.factoryConfigRegion\(flow\) : null/);
+});
+
+test('factory config: the install manifest writes the record last, all paths absolute', () => {
+  const json = { name: 'OpenDisplay', builds: [{ chipFamily: 'ESP32-S3', parts: [{ path: 'opendisplay-s3-merged.bin', offset: 0 }] }] };
+  const m = V3.factoryInstallManifest(json, 'https://opendisplay.org/firmware/toolbox/v3/x-install-manifest.json', 'blob:rec', { offset: 0x3ff000, size: 4096 });
+  assert.deepEqual(m.builds[0].parts, [
+    { path: 'https://opendisplay.org/firmware/toolbox/v3/opendisplay-s3-merged.bin', offset: 0 },
+    { path: 'blob:rec', offset: 0x3ff000 }]);
+  assert.equal(json.builds[0].parts.length, 1, 'the loaded manifest is not changed');
+});
+
+test('factory config: burned in only for what an unclaimed display may store', () => {
+  const m = /\nfunction tbFactoryConfigBytes\(\) \{[\s\S]*?\n\}\n/.exec(tbV3);
+  assert.ok(m);
+  const base = () => ({
+    tbFwFactory: { region: { offset: 1, size: 4096 } }, tbMode: 'setup', tbSharedConfig: null, tbWantsKey: () => false,
+    simpleConfigSelections: { driverBoard: {}, display: {}, power: {} },
+    document: { getElementById: () => ({ value: '' }) },
+    tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'glass' } }),
+    newSetupKey() {}, mergeSimpleConfigToFull() {}, collectPacketBytes: () => [5, 0, 1, 0, 0],
+    tbCheckConfigSize: () => ({ ok: true }), Uint8Array
+  });
+  const run = over => { const ctx = Object.assign(base(), over); vm.createContext(ctx); vm.runInContext(m[0], ctx); return ctx.tbFactoryConfigBytes(); };
+  assert.deepEqual(Array.from(run({})), [5, 0, 1, 0, 0]);
+  assert.equal(run({ tbWantsKey: () => true }), null, 'a key (or Wi-Fi) needs the claim');
+  assert.equal(run({ document: { getElementById: () => ({ value: 'token' }) } }), null, 'Find My keys need the claim');
+  assert.equal(run({ tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'converted' } }) }), null, 'untested drive data asks first');
+  assert.equal(run({ tbCheckConfigSize: () => ({ ok: false }) }), null);
+  assert.equal(run({ tbMode: 'update' }), null);
+  assert.equal(run({ tbSharedConfig: Uint8Array.of(1) }), null);
+  assert.equal(run({ tbFwFactory: null }), null, 'a release without the region');
+  // Prepared on the install click, before ESP Web Tools reads the manifest; done screen without Bluetooth.
+  assert.match(tbV3, /installBox\.addEventListener\('click', \(\) => tbPrepareFactoryInstall\(\), true\);/);
+  assert.match(page, /tbFactoryBurned\) \{\n\s+tbAutoSetupPending = false;\n\s+toolboxDeviceConfigured = true;[\s\S]{0,200}showDone\('setup'\);/);
+});

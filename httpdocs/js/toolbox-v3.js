@@ -1049,8 +1049,63 @@ async function tbReconfigureAfterUpdate() {
   return true;
 }
 
+// ---- the config burned in by the USB install (ESP32) ----------------------------------------
+// A release whose usb-install flow has a factory-config region (V3.factoryConfigRegion) lets the
+// setup put the config into the install itself: the display boots configured, not in claim mode,
+// and the Bluetooth step is skipped. Only for what an unclaimed display may store: no key, no
+// Wi-Fi (it needs the key), no Find My, and drive data that was seen working on glass. Anything
+// else, or a release without the region, keeps the Bluetooth setup after the install.
+let tbFwFactory = null;      // { region, json, url, plain } for the ESP32 install loaded now
+let tbFactoryBurned = null;  // the config put into the install started last, or null
+let tbFactoryBlobs = [];
+/** The config to burn in now, or null (then the Bluetooth setup follows the install). */
+function tbFactoryConfigBytes() {
+  if (!tbFwFactory || tbMode !== 'setup' || tbSharedConfig || tbWantsKey()) return null;
+  const b = simpleConfigSelections;
+  if (!b.driverBoard || !b.display || !b.power) return null;
+  const findMy = document.getElementById('findMyProvisionInput');
+  if (findMy && findMy.value.trim()) return null;
+  const avail = tbDisplayAvailability(b.display);
+  if (!avail.selectable || (avail.needsDrive && !(avail.entry && avail.entry.verified === 'glass'))) return null;
+  newSetupKey();
+  mergeSimpleConfigToFull();
+  const bytes = collectPacketBytes();
+  if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
+  return Uint8Array.from(bytes);
+}
+/**
+ * Run on the install click, before ESP Web Tools reads the manifest: points the button at a copy
+ * that also writes the factory-config region, or back at the plain manifest.
+ */
+function tbPrepareFactoryInstall() {
+  tbFactoryBurned = null;
+  if (!tbFwFactory) return;
+  const btn = document.getElementById('firmwareInstallButton');
+  btn.setAttribute('manifest', tbFwFactory.plain);
+  let bytes = null, record = null;
+  try {
+    bytes = tbFactoryConfigBytes();
+    record = bytes && V3.factoryConfigRecord(bytes, tbFwFactory.region.size);
+  } catch (e) {
+    addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+    return;
+  }
+  if (!record) return;
+  tbFactoryBlobs.forEach(u => URL.revokeObjectURL(u));
+  const recordUrl = URL.createObjectURL(new Blob([record], { type: 'application/octet-stream' }));
+  const manifest = V3.factoryInstallManifest(tbFwFactory.json, tbFwFactory.url, recordUrl, tbFwFactory.region);
+  const manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
+  tbFactoryBlobs = [recordUrl, manifestUrl];
+  btn.setAttribute('manifest', manifestUrl);
+  tbFactoryBurned = bytes;
+  addLog('The settings (' + bytes.length + ' bytes) are installed with the firmware.', 'info');
+}
+
 // ---- wiring ----------------------------------------------------------------------------
 function tbInitV3() {
+  // Capture phase: before ESP Web Tools' own click handler reads the manifest attribute.
+  const installBox = document.getElementById('installButtonContainer');
+  if (installBox && installBox.addEventListener) installBox.addEventListener('click', () => tbPrepareFactoryInstall(), true);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const guard = fn => async () => {
     try { await fn(); } catch (e) {

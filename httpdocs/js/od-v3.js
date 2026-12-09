@@ -168,6 +168,46 @@
     return m;
   }
 
+  // ---- factory config: the config burned in by the USB install -----------------------------
+  // Firmware_Unified reads this record from its factory-config flash region when nothing is stored,
+  // imports it like a config write (same checks) and boots configured, without claim mode. A
+  // release that has the region says so in index.json: flows['usb-install'].factoryConfig
+  // = { offset, size }. Record: u32 magic 0xFAC70A5A, u32 length, the outer config packet
+  // ([len][ver][packets][crc16], as written over Bluetooth), the rest erased (0xFF).
+  const FACTORY_CONFIG_MAGIC = 0xFAC70A5A;
+  /** The factory-config region's bytes for `config`, `size` long. Throws when it doesn't fit. */
+  function factoryConfigRecord(config, size) {
+    const c = config instanceof Uint8Array ? config : Uint8Array.from(config || []);
+    const n = num(size);
+    if (!c.length || (c[0] | (c[1] << 8)) !== c.length) throw new Error('factory config: not an outer config packet');
+    if (!(n > 0) || 8 + c.length > n) throw new Error('factory config: ' + c.length + ' bytes do not fit the ' + n + '-byte region');
+    const out = new Uint8Array(n).fill(0xff);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, FACTORY_CONFIG_MAGIC, true);
+    dv.setUint32(4, c.length, true);
+    out.set(c, 8);
+    return out;
+  }
+  /** The usb-install flow's factory-config region ({ offset, size }), or null when the release has none. */
+  function factoryConfigRegion(flow) {
+    const f = flow && flow.factoryConfig;
+    const offset = f ? num(f.offset) : NaN, size = f ? num(f.size) : NaN;
+    return Number.isInteger(offset) && offset > 0 && Number.isInteger(size) && size > 8 ? { offset, size } : null;
+  }
+  /**
+   * A copy of the install manifest that also writes `recordUrl` at the region's offset, last (so it
+   * wins over a merged image that would cover it). Part paths are made absolute: the copy is served
+   * from a blob: URL.
+   */
+  function factoryInstallManifest(json, manifestUrl, recordUrl, region) {
+    const m = JSON.parse(JSON.stringify(json || {}));
+    for (const b of m.builds || []) {
+      for (const p of b.parts || []) p.path = new URL(p.path, manifestUrl).href;
+      (b.parts = b.parts || []).push({ path: recordUrl, offset: region.offset });
+    }
+    return m;
+  }
+
   function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
     const upd = flows && flows['usb-update'];
     return keepSettings && connected && deviceGen === 'v3' && upd && upd.hosted && upd.webManifest ? 'usb-update' : 'usb-install';
@@ -1712,7 +1752,7 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
-    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,

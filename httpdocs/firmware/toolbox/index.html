@@ -3625,6 +3625,15 @@ function markToolboxFirmwareInstalled(opts) {
     showDone('update');
     return;
   }
+  // The config went in with the firmware: it boots configured, nothing is written over Bluetooth.
+  if (!installSkipped && tbMode === 'setup' && typeof tbFactoryBurned !== 'undefined' && tbFactoryBurned) {
+    tbAutoSetupPending = false;
+    toolboxDeviceConfigured = true;
+    updateLeaveWarning();
+    addLog('Setup finished: the settings were installed with the firmware', 'success');
+    showDone('setup');
+    return;
+  }
   tbAutoSetupPending = !installSkipped;
   showScreen('settings');
 }
@@ -3722,7 +3731,7 @@ function tbAutoStartInstall(dialog) {
 // The installer's "Installation complete!" button (patched ESP Web Tools: it closes the dialog and
 // uses this label). Its click is the user gesture the Bluetooth list after it needs (tbContinueSetup).
 function tbInstallFinishLabel() {
-  if (tbMode !== 'update') return 'Continue setup';
+  if (tbMode !== 'update') return typeof tbFactoryBurned !== 'undefined' && tbFactoryBurned ? 'Done' : 'Continue setup';
   return typeof tbUpdateLosesConfig === 'function' && tbUpdateLosesConfig() ? 'Continue' : 'Done';
 }
 // usb-update (keeps the settings) is only for the display connected now (tbV3Source): pick the
@@ -5223,7 +5232,8 @@ function tbV3Source(options, v) {
     const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
     const flow = flows[key];
     return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
-      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null };
+      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null,
+      factory: key === 'usb-install' ? OpenDisplayV3.factoryConfigRegion(flow) : null };
   }
   const inst = flows['usb-install'];
   return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
@@ -5280,6 +5290,14 @@ async function tbApplyFirmwareChoice(board) {
       }
       if (gen !== tbFwGeneration) return;
       tbFwKeepSettingsManifest = true;
+    }
+    // The setup can burn the config into this install (toolbox-v3.js tbPrepareFactoryInstall).
+    tbFwFactory = null;
+    if (src.factory && tbMode === 'setup') {
+      const abs = new URL(src.url, location.href).href;
+      const json = await tbFetchJson(abs, { cache: 'no-cache' });
+      if (gen !== tbFwGeneration) return;
+      if (json) tbFwFactory = { region: src.factory, json, url: abs, plain: url };
     }
     document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
   }
