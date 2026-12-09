@@ -175,7 +175,11 @@ function planSync(manifest, release = {}, syncedAt = new Date().toISOString()) {
       // Where the USB install can burn the setup's config in (ESP32 partition, Nordic MCUboot secondary
       // slot). image_base: where a serial-DFU install image starts (nRF52840), to pad it up to offset.
       if (f.factory_config !== undefined) {
-        const fc = f.factory_config;
+        const fc0 = f.factory_config;
+        // A serial-DFU install image starts at its artefact's load_address unless image_base says otherwise.
+        const last = files[files.length - 1];
+        const fc = fc0 && fc0.image_base === undefined && last && last.type === 'nrfutil-dfu-zip' && Number.isInteger(last.load_address)
+          ? Object.assign({}, fc0, { image_base: last.load_address }) : fc0;
         const baseOk = fc && (fc.image_base === undefined || (Number.isInteger(fc.image_base) && fc.image_base >= 0 && fc.image_base < fc.offset));
         if (name === 'usb-install' && fc && Number.isInteger(fc.offset) && fc.offset > 0 && Number.isInteger(fc.size) && fc.size > 8 && baseOk) {
           out.factoryConfig = { offset: fc.offset, size: fc.size };
