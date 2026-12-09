@@ -1056,7 +1056,7 @@ async function tbReconfigureAfterUpdate() {
 // Wi-Fi (it needs the key), no Find My, and drive data that was seen working on glass. Anything
 // else, or a release without the region, keeps the Bluetooth setup after the install.
 let tbFwFactory = null;      // { region, json, url, plain } for the ESP32 install loaded now
-let tbFactoryBurned = null;  // the config put into the install started last, or null
+let tbFactoryBurned = null;  // the config put into the install clicked last, or null (copied onto its dialog)
 let tbFactoryBlobs = [];
 /** The config to burn in now, or null (then the Bluetooth setup follows the install). */
 function tbFactoryConfigBytes() {
@@ -1069,6 +1069,10 @@ function tbFactoryConfigBytes() {
   if (!avail.selectable || (avail.needsDrive && !(avail.entry && avail.entry.verified === 'glass'))) return null;
   newSetupKey();
   mergeSimpleConfigToFull();
+  // The UI switches are off, but a packet left in the editor model could still carry a secret; the
+  // unclaimed display would refuse the whole record and start without settings.
+  const secrets = V3.secretProblems(instances.packets);
+  if (secrets.length) { addLog('Not installed with the firmware: the settings contain ' + secrets.join(', ') + '.', 'info'); return null; }
   const bytes = collectPacketBytes();
   if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
   return Uint8Array.from(bytes);
@@ -1104,8 +1108,12 @@ function tbPrepareFactoryInstall() {
 // ---- wiring ----------------------------------------------------------------------------
 function tbInitV3() {
   // Capture phase: before ESP Web Tools' own click handler reads the manifest attribute.
+  // Only for the ESP32 install button: the box also holds the nRF installers and the version choice.
   const installBox = document.getElementById('installButtonContainer');
-  if (installBox && installBox.addEventListener) installBox.addEventListener('click', () => tbPrepareFactoryInstall(), true);
+  if (installBox && installBox.addEventListener) installBox.addEventListener('click', e => {
+    const esp = document.getElementById('firmwareInstallButton');
+    if (esp && e.composedPath && e.composedPath().includes(esp)) tbPrepareFactoryInstall();
+  }, true);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const guard = fn => async () => {
     try { await fn(); } catch (e) {

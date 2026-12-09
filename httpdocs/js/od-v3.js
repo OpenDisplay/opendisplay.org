@@ -375,15 +375,21 @@
   function checkSecretsSupported(packets, target) {
     const res = { ok: true, problems: [] };
     if (targetSupportsEncryption(target)) return res;
+    res.problems = secretProblems(packets);
+    res.ok = !res.problems.length;
+    return res;
+  }
+  /** The secrets in `packets` (editor model) that an unclaimed or keyless device refuses (0x10). */
+  function secretProblems(packets) {
+    const problems = [];
     for (const p of packets || []) {
       if (!p || !p.fields) continue;
       const f = p.fields, pid = String(p.pid);
-      if (pid === '39' && (nonzeroHex(f.encryption_enabled) || nonzeroHex(f.encryption_key))) res.problems.push('encryption (security config 0x27)');
-      if (pid === '38' && f.password != null && String(f.password) !== '') res.problems.push('a Wi-Fi password (0x26)');
-      if (pid === '45' && (nonzeroHex(f.eik) || nonzeroHex(f.net_a_adv_key) || nonzeroHex(f.advertisement_key))) res.problems.push('Find My keys (0x2D)');
+      if (pid === '39' && (nonzeroHex(f.encryption_enabled) || nonzeroHex(f.encryption_key))) problems.push('encryption (security config 0x27)');
+      if (pid === '38' && f.password != null && String(f.password) !== '') problems.push('a Wi-Fi password (0x26)');
+      if (pid === '45' && (nonzeroHex(f.eik) || nonzeroHex(f.net_a_adv_key) || nonzeroHex(f.advertisement_key))) problems.push('Find My keys (0x2D)');
     }
-    res.ok = !res.problems.length;
-    return res;
+    return problems;
   }
 
   // ---- target classes (drive interpreter limits) ------------------------------
@@ -1760,7 +1766,7 @@
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
-    panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported,
+    panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported, secretProblems,
     parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
     buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,

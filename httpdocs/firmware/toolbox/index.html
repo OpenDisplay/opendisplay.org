@@ -760,7 +760,7 @@ function ensureToolboxBleLib(namePrefix) {
       // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
       if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
       if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
-      tbRefreshInstallFlow();
+      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
       if (tbMode === 'edit' && !bleConnectResolve) {
         // Don't overwrite a configuration the user prepared before connecting.
@@ -3604,7 +3604,9 @@ function updateSimpleConfigStatus() {
   updateStepStates();
 }
 
+let tbInstallBurned = false;   // the last install carried the settings (factory config): no Bluetooth step
 function resetInstallState() {
+  tbInstallBurned = false;
   toolboxFirmwareInstalled = false;
   toolboxDeviceConfigured = false;
   installSkipped = false;
@@ -3626,7 +3628,8 @@ function markToolboxFirmwareInstalled(opts) {
     return;
   }
   // The config went in with the firmware: it boots configured, nothing is written over Bluetooth.
-  if (!installSkipped && tbMode === 'setup' && typeof tbFactoryBurned !== 'undefined' && tbFactoryBurned) {
+  tbInstallBurned = !installSkipped && tbMode === 'setup' && !!(opts && opts.burned);
+  if (tbInstallBurned) {
     tbAutoSetupPending = false;
     toolboxDeviceConfigured = true;
     updateLeaveWarning();
@@ -3725,13 +3728,17 @@ function tbAutoStartInstall(dialog) {
   if (typeof dialog._startInstall !== 'function' || typeof dialog._confirmInstall !== 'function') return false;
   dialog.__tbStarted = true;
   dialog._startInstall(false);
-  dialog._confirmInstall();
+  // Confirm only after the dialog has rendered INSTALL: its willUpdate resets _installConfirmed when
+  // _state changes, and would leave it on "Confirm Installation" while the flash runs.
+  Promise.resolve(dialog.updateComplete).then(() => {
+    if (dialog.isConnected !== false && dialog._state === 'INSTALL' && !dialog._installConfirmed) dialog._confirmInstall();
+  });
   return true;
 }
 // The installer's "Installation complete!" button (patched ESP Web Tools: it closes the dialog and
 // uses this label). Its click is the user gesture the Bluetooth list after it needs (tbContinueSetup).
 function tbInstallFinishLabel() {
-  if (tbMode !== 'update') return typeof tbFactoryBurned !== 'undefined' && tbFactoryBurned ? 'Done' : 'Continue setup';
+  if (tbMode !== 'update') return this && this.__tbBurned ? 'Done' : 'Continue setup';
   return typeof tbUpdateLosesConfig === 'function' && tbUpdateLosesConfig() ? 'Continue' : 'Done';
 }
 // usb-update (keeps the settings) is only for the display connected now (tbV3Source): pick the
@@ -3754,6 +3761,8 @@ function initToolboxInstallTracking() {
         tbWatchInstallerMac();
         let finished = false;
         node.finishLabel = tbInstallFinishLabel;
+        // The config this install carries (tbPrepareFactoryInstall, on the click that opened it).
+        node.__tbBurned = typeof tbFactoryBurned !== 'undefined' ? tbFactoryBurned : null;
         const watch = setInterval(function() {
           if (!node.isConnected) { clearInterval(watch); return; }
           tbAutoStartInstall(node);
@@ -3761,15 +3770,17 @@ function initToolboxInstallTracking() {
           const st = node._installState;
           if (!finished && st && st.state === 'finished') {
             finished = true;
-            markToolboxFirmwareInstalled();
+            markToolboxFirmwareInstalled({ burned: node.__tbBurned });
             if (typeof node.requestUpdate === 'function') node.requestUpdate();
           }
         }, 100);
         node.addEventListener('closed', function() {
           clearInterval(watch);
           const st = node._installState;
-          if (!finished && st && st.state === 'finished') markToolboxFirmwareInstalled();
+          if (!finished && st && st.state === 'finished') markToolboxFirmwareInstalled({ burned: node.__tbBurned });
           tbContinueSetup();
+          // The flash restarted the display (a Bluetooth disconnect, skipped while the dialog was open).
+          tbRefreshInstallFlow();
         });
       });
     });
@@ -4046,7 +4057,9 @@ function showDone(kind) {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
     // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
     // replaces this text's promise once it is made.
-    text.textContent = !tbDeviceSec2() || tbClaimedKeyHex
+    text.textContent = tbInstallBurned && !tbClaimedKeyHex
+      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.'
+      : !tbDeviceSec2() || tbClaimedKeyHex
       ? 'It restarts in a moment.'
       : tbWantsKey()
       ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
@@ -5254,6 +5267,7 @@ function tbLatestFirmwareVersion(board) {
 // Points the install button at the chosen version and says which one it installs.
 async function tbApplyFirmwareChoice(board) {
   const gen = ++tbFwGeneration;
+  if (typeof tbFwFactory !== 'undefined' && tbFwFactory) { tbFwFactory = null; updateFirmwareScreen(); }   // set again below for an ESP32 setup install
   const box = document.getElementById('tbFwVersion');
   const cfg = board && board.installConfig;
   const id = board ? board.id : null;
@@ -5296,7 +5310,6 @@ async function tbApplyFirmwareChoice(board) {
       tbFwKeepSettingsManifest = true;
     }
     // The setup can burn the config into this install (toolbox-v3.js tbPrepareFactoryInstall).
-    tbFwFactory = null;
     if (src.factory && tbMode === 'setup') {
       const abs = new URL(src.url, location.href).href;
       const json = await tbFetchJson(abs, { cache: 'no-cache' });

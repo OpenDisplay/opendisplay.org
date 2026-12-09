@@ -28,20 +28,29 @@ function world(extra) {
   vm.runInContext(['tbAutoStartInstall', 'tbInstallFinishLabel', 'tbRefreshInstallFlow'].map(fn).join('\n'), ctx);
   return ctx;
 }
+// Like the real dialog: _startInstall sets _state, and the update that follows (willUpdate) resets
+// _installConfirmed, so a confirm in the same tick would be undone.
 function dialog(over) {
   const calls = [];
-  return Object.assign({
-    calls, _state: 'DASHBOARD', _manifest: { name: 'OpenDisplay' }, _client: null,
-    _startInstall(erase) { calls.push(['start', erase]); this._state = 'INSTALL'; },
-    _confirmInstall() { calls.push(['confirm']); }
+  const d = Object.assign({
+    calls, _state: 'DASHBOARD', _manifest: { name: 'OpenDisplay' }, _client: null, _installConfirmed: false, updateComplete: Promise.resolve(),
+    _startInstall(erase) {
+      calls.push(['start', erase]); this._state = 'INSTALL';
+      this.updateComplete = Promise.resolve().then(() => { this._installConfirmed = false; });
+    },
+    _confirmInstall() { calls.push(['confirm']); this._installConfirmed = true; }
   }, over);
+  return d;
 }
 
-test('install: the port choice starts the flash, without erasing, once', () => {
-  const ctx = world();
+test('install: the port choice starts the flash, without erasing, once', async () => {
+  const ctx = world({ Promise });
   const d = dialog();
   assert.equal(ctx.tbAutoStartInstall(d), true);
+  assert.deepEqual(d.calls, [['start', false]], 'confirmed only after the dialog rendered INSTALL');
+  await d.updateComplete; await null;
   assert.deepEqual(d.calls, [['start', false], ['confirm']]);
+  assert.equal(d._installConfirmed, true, 'the progress shows, not "Confirm Installation"');
   d._state = 'DASHBOARD';   // a failed install's Back: the user's own Install from here
   assert.equal(ctx.tbAutoStartInstall(d), false);
   assert.equal(d.calls.length, 2);
@@ -58,6 +67,8 @@ test('install: nothing is started before the manifest, while connecting, or with
 
 test('install: the finished installer says what its one button does next', () => {
   assert.equal(world({ tbMode: 'setup' }).tbInstallFinishLabel(), 'Continue setup');
+  const burned = world({ tbMode: 'setup' });
+  assert.equal(burned.tbInstallFinishLabel.call({ __tbBurned: Uint8Array.of(1) }), 'Done', 'this install carried the settings');
   assert.equal(world({ tbMode: 'update', tbUpdateLosesConfig: () => true }).tbInstallFinishLabel(), 'Continue');
   assert.equal(world({ tbMode: 'update', tbUpdateLosesConfig: () => false }).tbInstallFinishLabel(), 'Done');
 });
@@ -68,7 +79,7 @@ test('install: ESP Web Tools is patched to close with the Toolbox label when it 
   assert.match(page, /node\.finishLabel = tbInstallFinishLabel;/);
   assert.match(page, /tbAutoStartInstall\(node\);\n\s+tbKeepSettingsOnInstall\(node\);/);
   // The close it triggers is the click the Bluetooth list after it needs.
-  assert.match(page, /node\.addEventListener\('closed', function\(\) \{[\s\S]{0,200}tbContinueSetup\(\);/);
+  assert.match(page, /node\.addEventListener\('closed', function\(\) \{[\s\S]{0,260}tbContinueSetup\(\);/);
 });
 
 test('update: the image is picked again when the display connects or disconnects', () => {
@@ -83,7 +94,8 @@ test('update: the image is picked again when the display connects or disconnects
   ctx.simpleConfigSelections.driverBoard = { installConfig: { type: 'nrf54' } };
   ctx.tbRefreshInstallFlow();
   assert.equal(applied.length, 1);
-  assert.match(page, /tbAnnotateDisplayOptions\(\);\n\s+tbRefreshInstallFlow\(\);/);
+  assert.match(page, /tbAnnotateDisplayOptions\(\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
+  assert.match(page, /tbContinueSetup\(\);\n[^\n]*\n\s+tbRefreshInstallFlow\(\);/, 'and after the installer closes');
   assert.match(page, /setStatus\("Disconnected"\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
 });
 
@@ -135,7 +147,8 @@ test('factory config: burned in only for what an unclaimed display may store', (
     document: { getElementById: () => ({ value: '' }) },
     tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'glass' } }),
     newSetupKey() {}, mergeSimpleConfigToFull() {}, collectPacketBytes: () => [5, 0, 1, 0, 0],
-    tbCheckConfigSize: () => ({ ok: true }), Uint8Array
+    tbCheckConfigSize: () => ({ ok: true }), Uint8Array,
+    instances: { packets: [] }, V3, addLog() {}
   });
   const run = over => { const ctx = Object.assign(base(), over); vm.createContext(ctx); vm.runInContext(m[0], ctx); return ctx.tbFactoryConfigBytes(); };
   assert.deepEqual(Array.from(run({})), [5, 0, 1, 0, 0]);
@@ -143,10 +156,17 @@ test('factory config: burned in only for what an unclaimed display may store', (
   assert.equal(run({ document: { getElementById: () => ({ value: 'token' }) } }), null, 'Find My keys need the claim');
   assert.equal(run({ tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'converted' } }) }), null, 'untested drive data asks first');
   assert.equal(run({ tbCheckConfigSize: () => ({ ok: false }) }), null);
+  assert.equal(run({ instances: { packets: [{ pid: '38', fields: { password: 'x' } }] } }), null, 'a secret left in the editor model');
   assert.equal(run({ tbMode: 'update' }), null);
   assert.equal(run({ tbSharedConfig: Uint8Array.of(1) }), null);
   assert.equal(run({ tbFwFactory: null }), null, 'a release without the region');
   // Prepared on the install click, before ESP Web Tools reads the manifest; done screen without Bluetooth.
-  assert.match(tbV3, /installBox\.addEventListener\('click', \(\) => tbPrepareFactoryInstall\(\), true\);/);
-  assert.match(page, /tbFactoryBurned\) \{\n\s+tbAutoSetupPending = false;\n\s+toolboxDeviceConfigured = true;[\s\S]{0,200}showDone\('setup'\);/);
+  assert.match(tbV3, /e\.composedPath\(\)\.includes\(esp\)\) tbPrepareFactoryInstall\(\);\n  \}, true\);/, 'only the ESP32 button, not the nRF installers');
+  // The dialog keeps what it carries; the done screen follows that dialog, not the last click.
+  assert.match(page, /node\.__tbBurned = typeof tbFactoryBurned !== 'undefined' \? tbFactoryBurned : null;/);
+  assert.match(page, /markToolboxFirmwareInstalled\(\{ burned: node\.__tbBurned \}\)/);
+  assert.match(page, /tbInstallBurned = !installSkipped && tbMode === 'setup' && !!\(opts && opts\.burned\);\n\s+if \(tbInstallBurned\) \{\n\s+tbAutoSetupPending = false;\n\s+toolboxDeviceConfigured = true;[\s\S]{0,200}showDone\('setup'\);/);
+  assert.match(page, /tbInstallBurned && !tbClaimedKeyHex\n\s+\? 'The settings were installed with the firmware and apply when it starts\. It has no key/);
+  // Another board's install screen starts without the region.
+  assert.match(page, /const gen = \+\+tbFwGeneration;\n\s+if \(typeof tbFwFactory !== 'undefined' && tbFwFactory\) \{ tbFwFactory = null;/);
 });
