@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.30.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.0...1.30.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **sync:** resync 3.4.0 with its factory-config regions (one-click USB install) ([e5cc1ae](https://github.com/OpenDisplay/opendisplay.org/commit/e5cc1ae6d1c28035c1ad7cfa054383b3dda1a578))
+* **sync:** resync a version whose index would change; vendor 3.4.0's factory_config ([6efc843](https://github.com/OpenDisplay/opendisplay.org/commit/6efc843730fa31f652b1699a16d0b1165b5df191))
+
 ## [1.30.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.29.1...1.30.0) (2026-12-09)
 
 
