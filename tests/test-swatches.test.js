@@ -105,3 +105,82 @@ test('the page sends swatches through the shared encoders, never the old 2-bit p
   assert.match(fn, /holdCodeOptions\(m\)/);
   assert.match(fn, /standardUploadRefusal\(\)/);
 });
+
+// Runs the page's swatchColours + uploadTestSwatches against stubs of the page and the link.
+function pageRig({ mode = null, base = 4, w = 6, h = 4, rotation = 0 } = {}) {
+  const a = PAGE.indexOf('        /**\n         * The colours the selected drive mode can show');
+  const lab = PAGE.indexOf('        function labToHex(');
+  const labEnd = PAGE.indexOf('\n        }\n', PAGE.indexOf("return '#' + lin.map", lab)) + 11;
+  const calls = { log: [], progress: [], button: [], result: [], source: null, sent: null };
+  const canvas = { width: w, height: h };
+  const sandbox = {
+    PALETTE, OpenDisplayBLE: OD, Uint8ClampedArray, Uint8Array, Math, parseInt,
+    ImageData: function (data, iw, ih) { this.data = data; this.width = iw; this.height = ih; },
+    document: {
+      getElementById: (id) => (id === 'myCanvas' ? canvas : null),
+      createElement: () => { const c = { width: 0, height: 0 }; c.getContext = () => ({ putImageData: (d) => { c.data = d; } }); return c; }
+    },
+    bleLib: {
+      isConnected: true, directWriteState: null, pipeWriteState: null,
+      packMultipassFrames: (...args) => { calls.pack = args; return [1, 2, 3]; },
+      sendRawMultipass: async (payload, idx, opts) => { calls.sent = { raw: true, idx, opts }; opts.onProgress(1, 2); opts.onComplete(true); },
+      sendCanvasToDisplay: async (grid, scheme, opts) => { calls.sent = { grid, scheme, opts }; opts.onProgress(1, 4); opts.onComplete(true); }
+    },
+    deviceDisplayConfigReady: true, deviceDriveModes: { codeMap: [0, 1, 2, 3] },
+    widthInput: w, heightInput: h, displayRotation: rotation, transmissionModes: 0, displayPanelIcType: null,
+    standardUploadRefusal: () => null, selectedDriveMode: () => mode,
+    getScheme: () => (mode && mode.passes === 1 && mode.colorScheme !== 0xFF ? mode.colorScheme : base),
+    holdCodeOptions: () => ({}), unitPaletteInUse: () => null, deviceCodeMap4: () => null, deviceFrameLayout: () => null,
+    driveModeInfo: (m) => ({ name: m.name }),
+    addLog: (msg, lvl) => calls.log.push([lvl, msg]), setStatus: () => {}, setStatusWithFirmware: () => {},
+    setSourceImage: (img) => { calls.source = img; },
+    setProgressBar: (_s, v) => calls.progress.push(v), setUploadButtonProgress: (v) => calls.button.push(v),
+    setUploadButtonPhase: () => {}, setUploadButtonResult: (ok) => calls.result.push(ok)
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(PAGE.slice(a, lab) + PAGE.slice(lab, labEnd)
+    + ';this.swatchColours = swatchColours; this.uploadTestSwatches = uploadTestSwatches;', sandbox);
+  return { sandbox, calls };
+}
+
+test('swatchColours: every colour the selected mode offers, on any display', () => {
+  // No mode: the display's inks (Spectra 6: 6; BWRY: 4; mono: 2).
+  for (const [base, n] of [[4, 6], [3, 4], [0, 2], [7, 7]]) {
+    assert.equal(pageRig({ base }).sandbox.swatchColours().hex.length, n, 'scheme ' + base);
+  }
+  // A single-pass mode with its own scheme (gray16 on an IT8951 set up mono): 16 greys.
+  const gray = pageRig({ base: 0, mode: { name: 'gray16', passes: 1, colorScheme: 6, modeIndex: 3 } }).sandbox.swatchColours();
+  assert.equal(gray.hex.length, 16);
+  assert.equal(gray.multi, false);
+  // A multi-pass mode: every measured entry, coloured from its Lab.
+  const pal = { codeBits: 3, codes: Array.from({ length: 24 }, (_, i) => [i % 7, 0, 0]),
+    lab: Array.from({ length: 24 }, (_, i) => [i * 4, 0, 0]) };
+  const c24 = pageRig({ mode: { name: 'colour24', passes: 3, colorScheme: 0xFF, palette: pal, uploadable: true } }).sandbox.swatchColours();
+  assert.equal(c24.multi, true);
+  assert.equal(c24.hex.length, 24);
+  assert.equal(c24.hex[0], '#000000');
+  assert.match(pageRig({ mode: { name: 'x', passes: 3, palette: null } }).sandbox.swatchColours().error, /no measured palette/);
+});
+
+test('swatches show on the preview, follow the canvas rotation and drive the progress bar', async () => {
+  const pal = { codeBits: 3, codes: [[0, 1, 2], [1, 1, 1], [5, 6, 2]], lab: [[0, 0, 0], [100, 0, 0], [50, 0, 0]] };
+  const multi = pageRig({ rotation: 1, mode: { name: 'colour24', modeIndex: 9, passes: 3, colorScheme: 0xFF, palette: pal, uploadable: true } });
+  await multi.sandbox.uploadTestSwatches();
+  assert.ok(multi.calls.source && multi.calls.source.width === 6 && multi.calls.source.height === 4, 'preview source image');
+  assert.equal(multi.calls.pack[5], 1, 'canvas rotation');
+  assert.equal(multi.calls.sent.raw, true);
+  assert.equal(multi.calls.sent.idx, 9);
+  assert.ok(multi.calls.progress.includes(50));
+  assert.ok(multi.calls.button.includes(50));
+  assert.deepEqual(multi.calls.result, [true]);
+
+  const single = pageRig({ rotation: 3, mode: { name: 'full', modeIndex: 0, passes: 1, colorScheme: 4 } });
+  await single.sandbox.uploadTestSwatches();
+  const px = single.calls.source.data.data;
+  assert.deepEqual(Array.from(px.slice(0, 4)), [0, 0, 0, 255], 'first cell is black on the preview');
+  assert.equal(single.calls.sent.scheme, 4);
+  assert.equal(single.calls.sent.opts.rotation, 3);
+  assert.equal(single.calls.sent.opts.driveModeIndex, 0);
+  assert.ok(single.calls.progress.includes(25));
+  assert.deepEqual(single.calls.result, [true]);
+});

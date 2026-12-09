@@ -1465,6 +1465,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (!anyHold) return {};
             return { driveEtag, keepDriveFrame: true, holdMask: mode.holdMask || 0, heldKCode: mode.heldKCode ?? null };
         }
+        /** Name and temperature window of a drive mode, for the device's temperature refusals. */
+        function driveModeInfo(m) {
+            return { name: m.name, min: m.tempMinC, max: m.tempMaxC };
+        }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
             if (!sel || sel.disabled || sel.value === '') return null;
@@ -2679,22 +2683,45 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             return clampScheme(String(currentColorScheme()));
         }
 
-        /** CIELAB (D65) -> '#rrggbb'. Inverse of the encoder's sRGB->Lab. */
+        /**
+         * The colours the selected drive mode can show, one entry per swatch: `hex` paints the
+         * preview, and for a single-pass mode it is also the ink the encoder maps to a panel code.
+         *
+         * - Multi-pass mode with a measured palette (0xB0): every palette entry, coloured from
+         *   its measurement (2- or 3-bit codes; BWRY16, Spectra 6 and any other display).
+         * - Every other mode, or no mode: every ink of the colour scheme the upload is encoded
+         *   in, which is the mode's own scheme when it has one (e.g. 16 greys for gray16).
+         * @returns {{multi: boolean, scheme: number, hex: string[]}|{error: string}}
+         */
+        function swatchColours() {
+            const m = selectedDriveMode();
+            const scheme = getScheme();
+            if (m && m.passes > 1) {
+                if (!m.palette) {
+                    return { error: `Mode '${m.name}' is multi-pass but has no measured palette, so its colours `
+                        + 'are unknown. Calibrate it first, or choose a single-pass mode.' };
+                }
+                if (!m.uploadable) return { error: `Mode '${m.name}' cannot be uploaded to: ${m.needs}.` };
+                const lab = m.palette.lab || [];
+                return { multi: true, scheme,
+                    hex: m.palette.codes.map((_, i) => lab[i] ? labToHex(lab[i][0], lab[i][1], lab[i][2]) : '#808080') };
+            }
+            return { multi: false, scheme, hex: (PALETTE[scheme] || PALETTE[0]).slice() };
+        }
 
         /**
-         * Upload a grid of the selected mode's colours, RAW: no dithering, no tone or gamut,
-         * no palette remapping. Every cell must come back as that entry's colour, so a wrong
-         * one is the code, the transport, the device or the panel, never the image pipeline.
+         * Upload a grid of the selected mode's colours (swatchColours), RAW: no dithering, no
+         * tone or gamut, no palette remapping. Every cell must come back as that entry's colour,
+         * so a wrong one is the code, the transport, the device or the panel, never the image
+         * pipeline.
          *
-         * - Multi-pass mode with a measured palette (0xB0): one cell per palette entry, its
-         *   per-pass panel codes written straight into the pass frames (2- or 3-bit codes,
-         *   the device's frame layout), sent in that mode.
-         * - Every other mode: one cell per ink of the colour scheme the upload uses, sent
-         *   through the same encoder as an image (code_map, the unit's measured codes, the
-         *   frame layout, 1/2/4-bit and two-plane schemes, the mode's own scheme) and in the
-         *   selected mode, hold-code modes included.
-         *
-         * The grid is laid out in the panel's own orientation (frame pixels, no rotation).
+         * The grid is drawn on the preview first, in the canvas's orientation, and sent with the
+         * same rotation, progress bar and Send-button feedback as an image upload:
+         * - Multi-pass: each cell's per-pass panel codes go straight into the pass frames (the
+         *   device's frame layout), sent in that mode.
+         * - Single-pass: one ink per cell through the same encoder as an image (code_map, the
+         *   unit's measured codes, the frame layout, 1/2/4-bit and two-plane schemes), sent in
+         *   the selected mode, hold-code modes included.
          */
         async function uploadTestSwatches() {
             if (!bleLib || !bleLib.isConnected) { addLog('Not connected.', 'error'); return; }
@@ -2706,70 +2733,86 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 addLog('Cannot upload: a transfer is already in progress.', 'error');
                 return;
             }
+            const canvas = document.getElementById('myCanvas');
+            if (!canvas || !canvas.width || !canvas.height) { addLog('Cannot upload: Canvas not ready.', 'error'); return; }
+            const sw = swatchColours();
+            if (sw.error) { addLog(sw.error, 'error'); return; }
             const m = selectedDriveMode();
-            const w = widthInput, h = heightInput;
-            const multi = !!(m && m.passes > 1 && m.palette);
-            const scheme = getScheme();
-            if (m && m.passes > 1 && !m.palette) {
-                addLog(`Mode '${m.name}' is multi-pass but has no measured palette, so its colours are unknown. `
-                    + 'Calibrate it first, or choose a single-pass mode.', 'error');
-                return;
-            }
-            const inks = PALETTE[scheme] || PALETTE[0];
-            const entries = multi ? m.palette.codes.length : inks.length;
+            const w = canvas.width, h = canvas.height;
+            const entries = sw.hex.length;
             const cols = Math.ceil(Math.sqrt(entries));
             const rows = Math.ceil(entries / cols);
             const idx = OpenDisplayBLE.swatchGrid(w, h, entries);
 
-            const done = (ok, err) => addLog(ok ? 'Test swatches uploaded.'
-                : `Test swatch upload failed: ${err && err.message}`, ok ? 'success' : 'error');
+            // The grid as RGBA, in the preview's orientation; shown as the page's source image.
+            const rgb = sw.hex.map(hex => [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16)));
+            const rgba = new Uint8ClampedArray(w * h * 4);
+            for (let i = 0; i < w * h; i++) {
+                const c = rgb[idx[i]];
+                rgba[i * 4] = c[0]; rgba[i * 4 + 1] = c[1]; rgba[i * 4 + 2] = c[2]; rgba[i * 4 + 3] = 255;
+            }
+            const img = document.createElement('canvas');
+            img.width = w; img.height = h;
+            img.getContext('2d').putImageData(new ImageData(rgba, w, h), 0, 0);
+            setSourceImage(img);
+
+            setUploadButtonProgress(0);
+            const onProgress = (current, total) => {
+                const progress = Math.floor((current / total) * 100);
+                setProgressBar(true, progress);
+                setStatus(`Uploading test swatches: ${progress}%`);
+                setUploadButtonProgress(progress);
+            };
+            const onStatusChange = (message) => {
+                setStatus(message, !!(bleLib && bleLib.isConnected));
+                setUploadButtonPhase(message);
+            };
+            const onComplete = (ok, err) => {
+                setProgressBar(false);
+                setUploadButtonResult(ok);
+                addLog(ok ? 'Test swatches uploaded.' : `Test swatch upload failed: ${err && err.message}`,
+                    ok ? 'success' : 'error');
+                if (!ok) setStatusWithFirmware('Send failed', true);
+            };
+            const what = `${entries} colours in ${cols}x${rows}` + (m ? `, mode '${m.name}'` : '');
             try {
-                if (multi) {
-                    const frames = bleLib.packMultipassFrames(idx, w, h, m.palette, deviceDriveModes.codeMap, 0,
-                        deviceFrameLayout(), scheme);
-                    addLog(`Test swatches: ${entries} palette entries in ${cols}x${rows}, ${m.passes} frames, `
-                        + `${frames.length} B raw, mode '${m.name}'`, 'info');
+                if (sw.multi) {
+                    const frames = bleLib.packMultipassFrames(idx, w, h, m.palette, deviceDriveModes.codeMap,
+                        displayRotation, deviceFrameLayout(), sw.scheme);
+                    addLog(`Test swatches: ${what}, ${m.passes} frames, ${frames.length} B raw`, 'info');
                     await bleLib.sendRawMultipass(Uint8Array.from(frames), m.modeIndex,
-                        { passes: m.passes, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
+                        { passes: m.passes, onProgress, onStatusChange, onComplete });
                     return;
-                }
-                // One ink per cell, painted in the page's exact palette colours: the encoder maps
-                // each to its panel code as it does for an image.
-                const rgba = new Uint8ClampedArray(w * h * 4);
-                const rgb = inks.map(hex => [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16)));
-                for (let i = 0; i < w * h; i++) {
-                    const c = rgb[idx[i]];
-                    rgba[i * 4] = c[0]; rgba[i * 4 + 1] = c[1]; rgba[i * 4 + 2] = c[2]; rgba[i * 4 + 3] = 255;
                 }
                 const grid = { width: w, height: h,
                     getContext: () => ({ getImageData: () => ({ data: rgba, width: w, height: h }) }) };
                 const extra = {};
                 if (m) {
                     extra.driveModeIndex = m.modeIndex;
+                    extra.driveModeInfo = driveModeInfo(m);
                     Object.assign(extra, holdCodeOptions(m));
                     const unit = unitPaletteInUse();
                     if (unit) extra.unitCodes = unit.codes.slice();
                 }
-                addLog(`Test swatches: ${entries} inks of colour scheme ${scheme} in ${cols}x${rows}`
-                    + (m ? `, mode '${m.name}'` : '') + (extra.unitCodes ? ', panel codes measured on this unit' : '')
-                    + ' (no dithering)', 'info');
-                await bleLib.sendCanvasToDisplay(grid, scheme, Object.assign(extra, {
-                    rotation: 0,
-                    originalWidth: w,
-                    originalHeight: h,
+                addLog(`Test swatches: ${what}, colour scheme ${sw.scheme}`
+                    + (extra.unitCodes ? ', panel codes measured on this unit' : '') + ' (no dithering)', 'info');
+                await bleLib.sendCanvasToDisplay(grid, sw.scheme, Object.assign(extra, {
+                    rotation: displayRotation,
+                    originalWidth: widthInput,
+                    originalHeight: heightInput,
                     partialUpdateSupport: 0,
                     transmissionModes: transmissionModes,
                     panelIcType: displayPanelIcType,
-                    codeMap4: deviceCodeMap4(scheme),
+                    codeMap4: deviceCodeMap4(sw.scheme),
                     frameLayout: deviceFrameLayout(),
-                    onStatusChange: (x) => setStatus(x, !!(bleLib && bleLib.isConnected)),
-                    onComplete: done
+                    onProgress, onStatusChange, onComplete
                 }));
             } catch (e) {
-                addLog(`Test swatch upload failed: ${e.message}`, 'error');
+                onComplete(false, e);
             }
         }
 
+        /** CIELAB (D65) -> '#rrggbb'. Inverse of the encoder's sRGB->Lab. */
         function labToHex(L, a, b) {
             const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
             const inv = (t) => (t > 6 / 29 ? t * t * t : 3 * (6 / 29) * (6 / 29) * (t - 4 / 29));
@@ -4227,6 +4270,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const driveMode = selectedDriveMode();
             let effectiveScheme = colorScheme;
             const driveExtra = {};
+            if (driveMode) driveExtra.driveModeInfo = driveModeInfo(driveMode);
             if (driveMode && driveMode.passes > 1) {
                 if (!driveMode.palette) {
                     addLog(`Mode '${driveMode.name}' has no measured palette on this device, `

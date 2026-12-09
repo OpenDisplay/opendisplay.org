@@ -119,8 +119,9 @@ test('M2: a 0x0085 NACK [FF][85][err][mode] with a non-zero mode ends the upload
     let done = null;
     b.directWriteState = { active: true, onComplete: (ok, err) => { done = { ok, err }; } };
     b._clearDirectWriteAckTimer = () => {};
-    // 0x06 TEMP_RANGE: no readable reason of its own (L4 covers 0x08), so the message names the opcode.
-    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x06, mode), 'ff8506'), true, 'mode ' + mode);
+    // 0x03 BAD_MODE: no readable reason of its own (L4 covers 0x08, drive-temp.test.js 0x06), so
+    // the message names the opcode.
+    assert.equal(b.handleDirectWriteNotification(Uint8Array.of(0xff, 0x85, 0x03, mode), 'ff8503'), true, 'mode ' + mode);
     assert.equal(done && done.ok, false, 'mode ' + mode);
     assert.match(String(done.err && done.err.message), /0x85/);
   }
