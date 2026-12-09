@@ -226,7 +226,7 @@ table code {
       <h3>The settings are erased, and the first install is over USB</h3>
       <p>3.x stores its settings differently from 2.x. It also uses a different bootloader layout (MCUboot) so that later updates can be made over Bluetooth; moving to it is a one-time USB install. The images are signed with MCUboot's published development key.</p>
     </div>
-    <p id="nrf52840">The Toolbox does not install firmware 3 on nRF52840 yet. The first install is two serial-DFU packages that must be applied in order, and the browser flasher runs one package at a time; until that is built and tested, use <code>adafruit-nrfutil</code>:</p>
+    <p id="nrf52840">The Toolbox installs firmware 3 on nRF52840 over USB (Chrome or Edge). The first install is two serial-DFU packages; the Toolbox runs both in one install and leaves out the first one on a board that already runs 3.x. The settings are erased, so save them first (Toolbox, connect, <strong>Save the settings to a file</strong>) and restore them afterwards, or set the display up again. A board on 3.x has no remote way into its bootloader: the Toolbox asks you to press reset twice. Without the Toolbox, use <code>adafruit-nrfutil</code>:</p>
     <ol>
       <li>Save the settings as for ESP32 (Toolbox, connect, <strong>Save the settings to a file</strong>). The file contains the encryption key; keep it private.</li>
       <li>Put the board in its bootloader (double-tap reset) and run, with the files from the Firmware_Unified release:
