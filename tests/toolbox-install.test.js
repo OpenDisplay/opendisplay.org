@@ -223,3 +223,19 @@ test('nRF installers: Nordic installs offer the burn-in, nRF52840 3.x over USB',
   assert.match(nrf, /await this\.loadPackages\(this\.zipPath\);/);
   assert.match(nrf, /const nextPackage = hasMoreFirmware && this\.firmwareQueue\[i \+ 1\]\.pkg !== fw\.pkg;/);
 });
+
+test('nRF52840 install: step 1 (SoftDevice erase) only for a board on 2.x', async () => {
+  const NrfWebTools = require(path.join(__dirname, '..', 'httpdocs', 'js', 'nrf_web_tools.js'));
+  const t = Object.create(NrfWebTools.prototype);
+  t.firmwareQueue = [{ pkg: 0, type: 'application' }, { pkg: 1, type: 'application' }];
+  const port = (v, p) => ({ getInfo: () => ({ usbVendorId: v, usbProductId: p }) });
+  const filters = [{ usbVendorId: 0x2886, usbProductId: 0x0064 }];
+  assert.equal(t.portMatches(port(0x2886, 0x0064), filters), true);
+  assert.equal(t.portMatches(port(0x2886, 0x8045), filters), false, 'the 2.x app shares the vendor id');
+  t.dropFirstPackage();
+  assert.deepEqual(t.firmwareQueue.map(f => f.pkg), [1]);
+  t.bootloaderFilters = [];
+  assert.equal(await t.findBootloaderPort(10, null), null, 'no filter: never opens a port by itself');
+  assert.match(page, /nrfInstaller\.bootloaderFilters = \[\{ usbVendorId: 0x2886, usbProductId: 0x0064 \}\];/);
+  assert.match(page, /newApp: \[\{ usbVendorId: 0x2fe3, usbProductId: 0x0004 \}\]/);
+});

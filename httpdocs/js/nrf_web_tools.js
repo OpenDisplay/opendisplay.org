@@ -21,7 +21,11 @@ class NrfWebTools {
     this.transformFirmware = null;
     // USB ids of the bootloader's serial port: an already allowed port with these ids is opened
     // without the browser's port list (after the reset and between packages).
-    this.bootloaderFilters = [{ usbVendorId: 0x239A }, { usbVendorId: 0x2886 }];
+    this.bootloaderFilters = [];
+    // For a multi-package install whose first package only applies to the old firmware: USB ids of
+    // { oldApp, newApp, bootloader }. newApp: the first package is skipped and the user double-taps
+    // reset (no 1200-baud touch); bootloader: the user says which firmware it ran. null: run all.
+    this.firstPackageRules = null;
     
     // Constants
     this.SLIP_END = 0xC0;
@@ -922,13 +926,62 @@ class NrfWebTools {
     if (onProgress) onProgress(100);
   }
   
+  portMatches(port, filters) {
+    const info = port && typeof port.getInfo === 'function' ? port.getInfo() : {};
+    return (filters || []).some(f => f.usbVendorId === info.usbVendorId && (f.usbProductId === undefined || f.usbProductId === info.usbProductId));
+  }
+
+  /** Leave out the first package (it is for the old firmware only). */
+  dropFirstPackage() {
+    this.firmwareQueue = this.firmwareQueue.filter(fw => fw.pkg !== 0);
+    this.flashState = { firmwareQueue: this.firmwareQueue, currentFirmwareIndex: 0 };
+    this.currentFirmwareIndex = 0;
+  }
+
+  /** Continue with the bootloader port: an allowed one opens by itself, else the user picks it. */
+  async continueInBootloader(exclude) {
+    this.renderPage('INSTALLING', { progress: 0, label: 'Waiting for the bootloader', details: '' });
+    const known = await this.findBootloaderPort(6000, exclude);
+    if (known) {
+      this.log("✓ Bootloader port found (allowed before)", 'success');
+      await this.attachPort(known);
+      this.log("Starting DFU...", 'info');
+      await this.flashRemainingFirmware();
+      return;
+    }
+    this.renderPage('WAITING_CONTINUE', { message: 'The device is in its bootloader.' });
+  }
+
+  renderAskFirmwarePage() {
+    const headline = document.getElementById('nrf52-dfu-headline');
+    const content = document.getElementById('nrf52-dfu-content');
+    const actions = document.getElementById('nrf52-dfu-actions');
+    this.currentState = 'WAITING_CONTINUE';
+    headline.innerHTML = '<h3>Which firmware did it run?</h3>';
+    content.innerHTML = `<div class="nrf52-dfu-message-page"><p>The device is already in its bootloader. Which firmware did it run before?</p>
+      <p class="nrf52-dfu-details">Firmware 2.x needs one more step first. Not sure? Close this, unplug the device and plug it in again without pressing reset, then start the install again: the Toolbox then tells by itself.</p></div>`;
+    actions.innerHTML = `<button class="nrf52-dfu-btn nrf52-dfu-btn-primary" id="nrf52-dfu-fw2-btn">Firmware 2.x</button>
+      <button class="nrf52-dfu-btn nrf52-dfu-btn-primary" id="nrf52-dfu-fw3-btn">Firmware 3.x</button>`;
+    document.getElementById('nrf52-dfu-fw2-btn').onclick = () => this.continueInBootloader(null);
+    document.getElementById('nrf52-dfu-fw3-btn').onclick = () => { this.dropFirstPackage(); this.continueInBootloader(null); };
+  }
+
+  renderDoubleTapPage() {
+    const headline = document.getElementById('nrf52-dfu-headline');
+    const content = document.getElementById('nrf52-dfu-content');
+    const actions = document.getElementById('nrf52-dfu-actions');
+    this.currentState = 'WAITING_CONTINUE';
+    headline.innerHTML = '<h3>Press reset twice</h3>';
+    content.innerHTML = `<div class="nrf52-dfu-message-page"><p>This device runs firmware 3. Press its reset button twice quickly, then press Continue and choose the device again.</p></div>`;
+    actions.innerHTML = `<button class="nrf52-dfu-btn nrf52-dfu-btn-primary" id="nrf52-dfu-continue-btn">Continue</button>`;
+    document.getElementById('nrf52-dfu-continue-btn').onclick = () => this.continueFlash();
+  }
+
   /** An allowed serial port of the bootloader (bootloaderFilters), opened at 115200, or null. */
   async findBootloaderPort(timeoutMs, exclude) {
     if (!navigator.serial || typeof navigator.serial.getPorts !== 'function') return null;
-    const ours = (p) => {
-      const info = typeof p.getInfo === 'function' ? p.getInfo() : {};
-      return this.bootloaderFilters.some(f => f.usbVendorId === info.usbVendorId && (f.usbProductId === undefined || f.usbProductId === info.usbProductId));
-    };
+    if (!this.bootloaderFilters.length) return null;
+    const ours = (p) => this.portMatches(p, this.bootloaderFilters);
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       const ports = (await navigator.serial.getPorts().catch(() => [])).filter(p => p !== exclude && ours(p));
@@ -1198,6 +1251,22 @@ class NrfWebTools {
       
       try {
         const resetPort = await navigator.serial.requestPort();
+        this.flashState = { firmwareQueue: this.firmwareQueue, currentFirmwareIndex: 0 };
+        this.currentFirmwareIndex = 0;
+        const rules = this.firstPackageRules;
+        const multi = this.firmwareQueue.some(fw => fw.pkg > 0);
+        if (rules && multi && this.portMatches(resetPort, rules.newApp)) {
+          // Firmware 3 has no 1200-baud touch, and the first package would break it.
+          this.log("Device runs the new firmware: step 1 is skipped; reset it twice by hand", 'info');
+          this.dropFirstPackage();
+          this.renderDoubleTapPage();
+          return;
+        }
+        if (rules && multi && this.portMatches(resetPort, rules.bootloader)) {
+          this.log("Device is already in its bootloader", 'info');
+          this.renderAskFirmwarePage();
+          return;
+        }
         await resetPort.open({ baudRate: 1200 });
         await resetPort.close();
         this.log("✓ Reset triggered - device entering DFU mode", 'success');
