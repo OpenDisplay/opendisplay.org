@@ -25,7 +25,7 @@ function fn(name) {
 function world(extra) {
   const ctx = Object.assign({}, extra);
   vm.createContext(ctx);
-  vm.runInContext(['tbAutoStartInstall', 'tbInstallFinishLabel', 'tbRefreshInstallFlow'].map(fn).join('\n'), ctx);
+  vm.runInContext(['tbAutoStartInstall', 'tbInstallFinishLabel', 'tbAutoCloseInstall', 'tbRefreshInstallFlow'].map(fn).join('\n'), ctx);
   return ctx;
 }
 // Like the real dialog: _startInstall sets _state, and the update that follows (willUpdate) resets
@@ -169,4 +169,20 @@ test('factory config: burned in only for what an unclaimed display may store', (
   assert.match(page, /tbInstallBurned && !tbClaimedKeyHex\n\s+\? 'The settings were installed with the firmware and apply when it starts\. It has no key/);
   // Another board's install screen starts without the region.
   assert.match(page, /const gen = \+\+tbFwGeneration;\n\s+if \(typeof tbFwFactory !== 'undefined' && tbFwFactory\) \{ tbFwFactory = null;/);
+});
+
+test('install: with nothing to follow, the installer closes itself after the flash', () => {
+  const closing = (ctx, over) => {
+    const d = Object.assign({ _installState: { state: 'finished' }, _client: null, closed: 0, _closeDialog() { this.closed++; } }, over);
+    const r = [ctx.tbAutoCloseInstall(d), ctx.tbAutoCloseInstall(d)];
+    return { r, closed: d.closed };
+  };
+  const setup = world({ tbMode: 'setup' });
+  assert.deepEqual(closing(setup, { __tbBurned: Uint8Array.of(1) }), { r: [true, false], closed: 1 }, 'burned in: once');
+  assert.deepEqual(closing(setup, {}), { r: [false, false], closed: 0 }, 'Bluetooth follows: its button is the click it needs');
+  assert.equal(closing(setup, { __tbBurned: Uint8Array.of(1), _client: undefined }).closed, 0, 'not while it reopens the port');
+  assert.equal(closing(setup, { __tbBurned: Uint8Array.of(1), _installState: { state: 'writing' } }).closed, 0);
+  assert.equal(closing(world({ tbMode: 'update', tbUpdateLosesConfig: () => false }), {}).closed, 1, 'an update that kept the settings');
+  assert.equal(closing(world({ tbMode: 'update', tbUpdateLosesConfig: () => true }), {}).closed, 0, 'restore follows');
+  assert.match(page, /tbAutoCloseInstall\(node\);/);
 });

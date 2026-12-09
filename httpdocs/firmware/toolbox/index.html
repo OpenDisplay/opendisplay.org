@@ -3735,6 +3735,18 @@ function tbAutoStartInstall(dialog) {
   });
   return true;
 }
+// Nothing follows the install (settings burned in, or an update that kept them): close the installer
+// itself instead of showing "Installation complete!" with a Done button. When Bluetooth follows, its
+// button stays: the Bluetooth list opens only from a click. Waits for the dialog's own reconnect
+// after the flash (_client set again), so the port is not closed while it opens.
+function tbAutoCloseInstall(dialog) {
+  const st = dialog._installState;
+  if (dialog.__tbAutoClosed || !st || st.state !== 'finished' || dialog._client === undefined) return false;
+  if (tbInstallFinishLabel.call(dialog) !== 'Done' || typeof dialog._closeDialog !== 'function') return false;
+  dialog.__tbAutoClosed = true;
+  dialog._closeDialog();
+  return true;
+}
 // The installer's "Installation complete!" button (patched ESP Web Tools: it closes the dialog and
 // uses this label). Its click is the user gesture the Bluetooth list after it needs (tbContinueSetup).
 function tbInstallFinishLabel() {
@@ -3773,6 +3785,7 @@ function initToolboxInstallTracking() {
             markToolboxFirmwareInstalled({ burned: node.__tbBurned });
             if (typeof node.requestUpdate === 'function') node.requestUpdate();
           }
+          tbAutoCloseInstall(node);
         }, 100);
         node.addEventListener('closed', function() {
           clearInterval(watch);
