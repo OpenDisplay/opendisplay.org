@@ -1465,6 +1465,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (!anyHold) return {};
             return { driveEtag, keepDriveFrame: true, holdMask: mode.holdMask || 0, heldKCode: mode.heldKCode ?? null };
         }
+        /** Name and temperature window of a drive mode, for the device's temperature refusals. */
+        function driveModeInfo(m) {
+            return { name: m.name, min: m.tempMinC, max: m.tempMaxC };
+        }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
             if (!sel || sel.disabled || sel.value === '') return null;
@@ -2746,6 +2750,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 const extra = {};
                 if (m) {
                     extra.driveModeIndex = m.modeIndex;
+                    extra.driveModeInfo = driveModeInfo(m);
                     Object.assign(extra, holdCodeOptions(m));
                     const unit = unitPaletteInUse();
                     if (unit) extra.unitCodes = unit.codes.slice();
@@ -4227,6 +4232,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const driveMode = selectedDriveMode();
             let effectiveScheme = colorScheme;
             const driveExtra = {};
+            if (driveMode) driveExtra.driveModeInfo = driveModeInfo(driveMode);
             if (driveMode && driveMode.passes > 1) {
                 if (!driveMode.palette) {
                     addLog(`Mode '${driveMode.name}' has no measured palette on this device, `

@@ -4793,6 +4793,21 @@ class OpenDisplayBLE {
     return idx;
   }
 
+  /**
+   * The message for a drive write the device refused at its temperature. `info` is
+   * { name, min, max } of the mode (null when unknown), `tempC` the last panel temperature a
+   * START reported (null/undefined when none has).
+   */
+  static driveTempRefusal(info, tempC, substituted) {
+    const name = info && info.name ? `"${info.name}"` : 'This drive mode';
+    const range = info && info.min != null && info.max != null && !(info.min === 0 && info.max === 0)
+      ? ` works between ${info.min} and ${info.max} °C` : ' has a temperature range';
+    const now = tempC != null ? ` (it last read ${tempC} °C)` : '';
+    return `${name}${range}, and the display is outside it${now}. `
+      + (substituted ? 'It switched to its standard mode, which takes one frame, so nothing was drawn. ' : 'Nothing was drawn. ')
+      + 'Choose the standard drive mode, or send again when the display is in range.';
+  }
+
   /** What a single-pass drive frame is packed as: two frames compare code for code only when equal. */
   static driveFrameKey(scheme, canvas, frameLayout) {
     const l = frameLayout || {};
@@ -5072,6 +5087,7 @@ class OpenDisplayBLE {
       // the device substitutes a different, temperature-legal one. Null on a
       // legacy 0x0070 upload, where no mode was ever requested.
       requestedDriveMode: prepared.requestedDriveMode ?? null,
+      driveModeInfo: prepared.driveModeInfo || null,
       keepsDriveFrame: !!prepared.keepsDriveFrame,
       driveFrame: prepared.driveFrame || null,
       driveKey: prepared.driveKey || null,
@@ -5308,6 +5324,9 @@ class OpenDisplayBLE {
       // Send mode 0 through 0x0085 as well (a single-pass drive write that names its frame), so
       // the first update in a hold-code mode after it already sends only what changed.
       keepDriveFrame = false,
+      // The selected mode's temperature window ({ min, max } in °C, from its 0xAE packet) and
+      // name, for the message when the device refuses the write at its current temperature.
+      driveModeInfo = null,
       // Internal: the encoded frame of a held write the device refused (etag mismatch), sent again
       // whole without a claim.
       _frameOverride = null,
@@ -5538,6 +5557,7 @@ class OpenDisplayBLE {
         // null for a legacy 0x0070 upload; the ACK handler skips the
         // substitution check unless the device was actually told a mode.
         requestedDriveMode,
+        driveModeInfo,
         supportsCompression,
         STREAMING_ZLIB_WINDOW_BITS,
         maxStartPayload,
@@ -5835,6 +5855,18 @@ class OpenDisplayBLE {
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
       const err = bytes.length > 2 ? bytes[2] : 0;
+      // A drive mode the device does not run at its temperature. 0x06 TEMP_RANGE (temp_policy
+      // REJECT, or SUBSTITUTE where mode 0 does not cover it either); 0x04 BAD_SIZE on a compressed
+      // multi-pass write: under SUBSTITUTE the device switched to mode 0, one frame, and refused
+      // the size this START declared for every pass (Firmware_Unified od_epd_cfg_stream_init).
+      if (opcode === 0x85 && (err === 0x06
+          || (err === 0x04 && this.directWriteState.compressed && (this.directWriteState.passes || 1) > 1))) {
+        const e = new Error(OpenDisplayBLE.driveTempRefusal(this.directWriteState.driveModeInfo, this.lastPanelTempC, err === 0x04));
+        e.code = 'drive_temp_substituted';
+        this.log(`Direct write NACK opcode 0x85 err 0x${err.toString(16)}: ${e.message}`, 'error');
+        this._abortDirectWrite(e);
+        return true;
+      }
       // 0x0085 NACK 0x09 ETAG_MISMATCH: the panel does not show the claimed frame (a reboot, another
       // host's write). Checked before any panel I/O, so the whole frame goes out without a claim.
       if (opcode === 0x85 && err === 0x09 && this.directWriteState.onEtagMismatch) {
@@ -5939,7 +5971,8 @@ class OpenDisplayBLE {
         const mode = bytes[2], passes = bytes[3];
         let tempTxt = '';
         if (bytes.length >= 5 && bytes[4] !== 0x7F) {
-          tempTxt = ` at ${bytes[4] > 127 ? bytes[4] - 256 : bytes[4]}°C`;
+          this.lastPanelTempC = bytes[4] > 127 ? bytes[4] - 256 : bytes[4];
+          tempTxt = ` at ${this.lastPanelTempC}°C`;
         }
         this.log(`Drive-write START accepted: mode ${mode}, ${passes} pass(es)${tempTxt}`, 'success');
         if (this.directWriteState.requestedDriveMode !== undefined &&
