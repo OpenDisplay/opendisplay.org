@@ -1,6 +1,6 @@
 {
   "name": "OpenDisplay Firmware",
-  "version": "3.3.2",
+  "version": "3.4.0",
   "home_assistant_domain": "open_display",
   "new_install_prompt_erase": false,
   "new_install_improv_wait_time": 0,
@@ -26,5 +26,11 @@
         }
       ]
     }
-  ]
+  ],
+  "opendisplay": {
+    "factory_config": {
+      "offset": 8314880,
+      "size": 8192
+    }
+  }
 }
