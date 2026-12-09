@@ -3331,13 +3331,15 @@ function handleDriverBoardChange() {
           // firmware path is relative to toolbox page
           // No package until tbApplyFirmwareChoice sets one (the bundled NRF52840.zip is 2.x).
           nrfInstaller = new NrfWebTools(installNrfBtn, null);
-          // USB ids seen on the XIAO nRF52840 (EN04): the Adafruit bootloader, the 2.x Arduino app and
-          // the 3.x Zephyr app. The SoftDevice-erase step is for 2.x only; 3.x has no 1200-baud touch.
-          nrfInstaller.bootloaderFilters = [{ usbVendorId: 0x2886, usbProductId: 0x0064 }];
+          // USB ids seen: the Adafruit bootloader (2886:0064 on the EN04, 2886:0044 on the OpenDisplay kits),
+          // the 2.x Arduino app and the 3.x Zephyr app. The SoftDevice-erase step is for 2.x only; 3.x has
+          // no 1200-baud touch.
+          const tbNrfBootloaders = [{ usbVendorId: 0x2886, usbProductId: 0x0064 }, { usbVendorId: 0x2886, usbProductId: 0x0044 }];
+          nrfInstaller.bootloaderFilters = tbNrfBootloaders;
           nrfInstaller.firstPackageRules = {
             oldApp: [{ usbVendorId: 0x2886, usbProductId: 0x8045 }],
             newApp: [{ usbVendorId: 0x2fe3, usbProductId: 0x0004 }],
-            bootloader: [{ usbVendorId: 0x2886, usbProductId: 0x0064 }]
+            bootloader: tbNrfBootloaders
           };
         }
       } else {

@@ -236,7 +236,8 @@ test('nRF52840 install: step 1 (SoftDevice erase) only for a board on 2.x', asyn
   assert.deepEqual(t.firmwareQueue.map(f => f.pkg), [1]);
   t.bootloaderFilters = [];
   assert.equal(await t.findBootloaderPort(10, null), null, 'no filter: never opens a port by itself');
-  assert.match(page, /nrfInstaller\.bootloaderFilters = \[\{ usbVendorId: 0x2886, usbProductId: 0x0064 \}\];/);
+  assert.match(page, /const tbNrfBootloaders = \[\{ usbVendorId: 0x2886, usbProductId: 0x0064 \}, \{ usbVendorId: 0x2886, usbProductId: 0x0044 \}\];/);
+  assert.match(page, /nrfInstaller\.bootloaderFilters = tbNrfBootloaders;/);
   assert.match(page, /newApp: \[\{ usbVendorId: 0x2fe3, usbProductId: 0x0004 \}\]/);
 });
 
