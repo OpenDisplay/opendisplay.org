@@ -4933,7 +4933,11 @@ function updateFirmwareScreen() {
   });
   if (typeof tbRenderUpdateBackupStep === 'function') tbRenderUpdateBackupStep();
   const hint = document.getElementById('toolboxStep2Hint');
-  if (hint) hint.textContent = setup
+  // A release with a factory-config region takes the settings into the install (tbPrepareFactoryInstall).
+  const burns = setup && typeof tbFwFactory !== 'undefined' && tbFwFactory;
+  if (hint) hint.textContent = burns
+    ? 'Connect it with a USB cable. The settings are installed with the firmware. With encryption, Wi-Fi or a tracker code, pick it in the Bluetooth list afterwards.'
+    : setup
     ? 'Connect it with a USB cable. After the install, pick it in the Bluetooth list to finish.'
     : 'Connect it with a USB cable.';
 }
@@ -5299,6 +5303,7 @@ async function tbApplyFirmwareChoice(board) {
       if (gen !== tbFwGeneration) return;
       if (json) tbFwFactory = { region: src.factory, json, url: abs, plain: url };
     }
+    updateFirmwareScreen();
     document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
   }
   else if (cfg.type === 'nrf52840' && nrfInstaller) nrfInstaller.zipPath = src.url;
