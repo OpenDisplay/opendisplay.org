@@ -160,3 +160,41 @@ test('CLI, offline: a tampered asset or a bad web manifest leaves the out dir un
   assert.ok(!fs.existsSync(d.out));
   fs.rmSync(d.tmp, { recursive: true, force: true });
 });
+
+test('plan: the ESP32 factory-config partition reaches the Toolbox index as factoryConfig', () => {
+  const m = manifest();
+  const s3 = m.boards.find(b => b.board === 's3-n16r8');
+  s3.flows['usb-install'].factory_config = { offset: 16703488, size: 8192 };
+  s3.flows['usb-update'].factory_config = { offset: 16703488, size: 8192 };   // not for an update: it keeps the settings
+  const c3 = m.boards.find(b => b.board === 'c3-n4');
+  c3.flows['usb-install'].factory_config = { offset: '0x3ee000', size: 8192 };   // not an integer
+  const p = R.planSync(m);
+  const idx = p.outputs['index.json'];
+  assert.deepEqual(idx.boards['s3-n16r8'].flows['usb-install'].factoryConfig, { offset: 16703488, size: 8192 });
+  assert.equal(idx.boards['s3-n16r8'].flows['usb-update'].factoryConfig, undefined);
+  assert.equal(idx.boards['c3-n4'].flows['usb-install'].factoryConfig, undefined);
+  assert.equal(p.warnings.filter(w => /factory_config ignored/.test(w)).length, 2);
+  // Without the key (firmware without the partition): nothing.
+  assert.equal(R.planSync(manifest()).outputs['index.json'].boards['s3-n16r8'].flows['usb-install'].factoryConfig, undefined);
+});
+
+test('plan: a Nordic serial-DFU install carries where its image starts', () => {
+  const m = manifest();
+  const s3 = m.boards.find(b => b.board === 's3-n16r8');
+  s3.flows['usb-install'].factory_config = { offset: 0x7b000, size: 8192, image_base: 0x1000 };
+  const c3 = m.boards.find(b => b.board === 'c3-n4');
+  c3.flows['usb-install'].factory_config = { offset: 0x7b000, size: 8192, image_base: 0x7b000 };
+  const p = R.planSync(m);
+  assert.deepEqual(p.outputs['index.json'].boards['s3-n16r8'].flows['usb-install'].factoryConfig, { offset: 0x7b000, size: 8192, imageBase: 0x1000 });
+  assert.equal(p.outputs['index.json'].boards['c3-n4'].flows['usb-install'].factoryConfig, undefined, 'image_base must be below offset');
+});
+
+test('plan: the nRF52840 install image base comes from the step-2 artefact load_address', () => {
+  const m = manifest();
+  const nrf = m.boards.find(b => b.board === 'xiao_nrf52840');
+  const inst = nrf.flows['usb-install'];
+  inst.factory_config = { offset: 0x7b000, size: 8192 };
+  m.artefacts.find(a => a.file === inst.files[inst.files.length - 1]).load_address = 4096;
+  const fc = R.planSync(m).outputs['index.json'].boards.xiao_nrf52840.flows['usb-install'].factoryConfig;
+  assert.deepEqual(fc, { offset: 0x7b000, size: 8192, imageBase: 4096 });
+});

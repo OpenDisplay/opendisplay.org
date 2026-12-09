@@ -239,6 +239,9 @@ class OpenDisplayBLE {
       width: 0,
       height: 0
     };
+    // The single-pass drive-mode frame the panel shows and the etag END named for it
+    // ({ etag, frame, key }), or null. A mode with hold codes sends only what changed against it.
+    this.driveFrameState = null;
     
     this.dfuState = {
       active: false,
@@ -4215,6 +4218,7 @@ class OpenDisplayBLE {
       throw new Error('Direct write already in progress');
     }
     const { onProgress = null, onComplete = null, onStatusChange = null } = options;
+    this.driveFrameState = null;   // the panel will show something no frame was kept for
     // These are computed per call, not module constants: sendCanvasToDisplay
     // derives them locally and an ENCRYPTED session needs the smaller frame.
     // Referencing its locals from here was a ReferenceError at runtime.
@@ -4334,12 +4338,18 @@ class OpenDisplayBLE {
       // bit1 AREA, bit2 FAST (od-v3.js parseModeBody reads the same bytes).
       const seqLen = (d[35] | (d[36] << 8)) & 0x7FFF;
       const tailAt = 37 + seqLen;
-      const modeFlags = d.length > tailAt + 1 && d[tailAt] === 1 ? d[tailAt + 1] : 0;
+      const tailV1 = d.length > tailAt + 1 && d[tailAt] === 1;
+      const modeFlags = tailV1 ? d[tailAt + 1] : 0;
+      // [4] hold_mask (bit n = code n leaves a pixel as it is; 0x00 or 0xFF none) and
+      // [5] held_k_code (0xFF none); a tail that ends earlier has neither.
+      const rawHold = tailV1 && d.length > tailAt + 4 ? d[tailAt + 4] : 0;
+      const rawHeldK = tailV1 && d.length > tailAt + 5 ? d[tailAt + 5] : 0xFF;
       // 2-bit codes pack as BWRY pass frames, 3-bit codes (Spectra 6) as the display's own 4 bpp
       // frame per pass; 4-bit codes are single-pass IT8951 palettes.
       const multiOk = !!cal && (cal.codeBits === 2 || cal.codeBits === 3);
       out.modes.push({
         experimental: (modeFlags & 0x01) !== 0, area: (modeFlags & 0x02) !== 0, fastFlag: (modeFlags & 0x04) !== 0,
+        holdMask: rawHold === 0xFF ? 0 : rawHold, heldKCode: rawHeldK === 0xFF ? null : rawHeldK,
         modeIndex, name: name || `mode ${modeIndex}`, passes,
         colorScheme: d[14],
         tempMinC: d[16] > 127 ? d[16] - 256 : d[16],
@@ -4432,8 +4442,24 @@ class OpenDisplayBLE {
       }
     }
 
-    // Pack one 2bpp frame per pass. NO code map: a palette entry's per-pass
-    // values are ALREADY panel 2-bit codes. code_map (0xB1) turns a LOGICAL
+    return this.packMultipassFrames(idx, w, h, palette, codeMap, rotation, frameLayout, frameScheme);
+  }
+
+  /**
+   * The pass frames of a multi-pass mode, concatenated, from one palette entry per pixel
+   * (`idx`, w x h in canvas order). Shared by encodeCanvasMultipass and the raw test swatches.
+   */
+  packMultipassFrames(idx, w, h, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null) {
+    if (palette.codeBits === 4) {
+      throw new Error('This mode\'s palette has 4-bit panel codes; multi-pass frames are encoded with 2- or 3-bit codes only.');
+    }
+    const threeBit = palette.codeBits === 3;
+    if (threeBit && !(frameScheme != null && OpenDisplayBLE.frameLayoutLib().SCHEME_BITS[Number(frameScheme)] >= 3)) {
+      throw new Error('A mode with 3-bit panel codes needs the display\'s colour scheme (4 bits per pixel) for its pass frames.');
+    }
+    const passes = palette.codes[0].length;
+    // Pack one frame per pass. NO code map: a palette entry's per-pass
+    // values are ALREADY panel codes. code_map (0xB1) turns a LOGICAL
     // BWRY colour into a panel code for the 4-colour path; applying it to codes
     // that are already panel codes would remap them a second time.
     const out = [];
@@ -4743,6 +4769,96 @@ class OpenDisplayBLE {
 
   resetPartialState() {
     this.partialState = { etag: 0, lastPalette: null, width: 0, height: 0 };
+    this.driveFrameState = null;
+  }
+
+  /**
+   * The test-swatch grid: one entry index per pixel (w x h, row-major), entries in a
+   * ceil(sqrt(n))-column grid of equal cells. The edge remainder takes the nearest cell's
+   * entry; empty cells of the last row are entry 0.
+   */
+  static swatchGrid(w, h, entries) {
+    const n = Math.max(1, entries | 0);
+    const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    const cw = Math.max(1, Math.floor(w / cols)), ch = Math.max(1, Math.floor(h / rows));
+    const idx = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const r = Math.min(Math.floor(y / ch), rows - 1);
+      for (let x = 0; x < w; x++) {
+        const c = Math.min(Math.floor(x / cw), cols - 1);
+        const e = r * cols + c;
+        idx[y * w + x] = e < n ? e : 0;
+      }
+    }
+    return idx;
+  }
+
+  /** What a single-pass drive frame is packed as: two frames compare code for code only when equal. */
+  static driveFrameKey(scheme, canvas, frameLayout) {
+    const l = frameLayout || {};
+    const f = ['frame_split', 'frame_scan', 'part_width', 'part_stride', 'plane_invert', 'pixel_pack', 'row_order']
+      .map(k => l[k] || 0).join('.');
+    return `drive:${scheme}:${canvas.width}x${canvas.height}:${f}`;
+  }
+
+  /**
+   * `frame` with every pixel unchanged since `prior` (driveFrameState) replaced by a hold code, or
+   * null when it must go out whole: no prior or another encoding, a two-plane scheme, inverted
+   * planes or nibble-packed cells (a cell is then not the code), or a changed pixel needs a code
+   * the mode only holds.
+   */
+  _holdAgainstPrior(frame, prior, key, scheme, frameLayout, holdMask, heldKCode) {
+    if (!prior || !prior.etag || prior.key !== key || !prior.frame || prior.frame.length !== frame.length) {
+      this.log('No last frame to compare with: this update draws the whole frame', 'info');
+      return null;
+    }
+    const lib = OpenDisplayBLE.frameLayoutLib();
+    const bits = lib.SCHEME_BITS[scheme];
+    const l = frameLayout || {};
+    if (!bits || (lib.SCHEME_PLANES[scheme] || 1) !== 1 || l.plane_invert || l.pixel_pack) return null;
+    const held = OpenDisplayBLE.holdUnchanged(Uint8Array.from(frame), prior.frame, holdMask, heldKCode, bits);
+    if (held.conflict) {
+      this.log(`${held.conflict} changed pixel(s) need a colour this mode only holds: drawing the whole frame`, 'warning');
+      return null;
+    }
+    return held;
+  }
+
+  /**
+   * Hold codes (0xAE tail hold_mask): every pixel of `frame` that equals `prior` is sent as the
+   * lowest hold code, or as heldKCode where the prior code is 0 (black), so only changed pixels
+   * are driven. Both are packed frames of `bits`-bit cells from the same encoder; cells compare
+   * one by one, so their order does not matter (py-opendisplay encoding/hold.py).
+   * @returns {{frame: Uint8Array, changed: number, conflict: number}} conflict > 0: that many
+   *   changed pixels need a code the mode only holds, so it cannot draw the update (frame null)
+   */
+  static holdUnchanged(frame, prior, holdMask, heldKCode, bits) {
+    const hold = [];
+    for (let c = 0; c < 8; c++) if (holdMask & (1 << c)) hold.push(c);
+    if (!hold.length) throw new Error('the mode declares no hold codes');
+    if (frame.length !== prior.length) throw new Error(`frame is ${frame.length} B but the prior is ${prior.length} B`);
+    if (![1, 2, 4, 8].includes(bits)) throw new Error(`no ${bits}-bit cells`);
+    const mask = (1 << bits) - 1;
+    const out = new Uint8Array(frame.length);
+    let changed = 0, conflict = 0;
+    for (let i = 0; i < frame.length; i++) {
+      const n = frame[i], o = prior[i];
+      let b = 0;
+      for (let sh = 8 - bits; sh >= 0; sh -= bits) {
+        const nc = (n >> sh) & mask, oc = (o >> sh) & mask;
+        let c;
+        if (nc !== oc) {
+          changed++;
+          if (holdMask & (1 << nc)) conflict++;
+          c = nc;
+        } else {
+          c = (heldKCode != null && oc === 0) ? heldKCode : hold[0];
+        }
+        b |= (c & mask) << sh;
+      }
+      out[i] = b;
+    }
+    return { frame: conflict ? null : out, changed, conflict };
   }
 
   generateEtag() {
@@ -4956,6 +5072,13 @@ class OpenDisplayBLE {
       // the device substitutes a different, temperature-legal one. Null on a
       // legacy 0x0070 upload, where no mode was ever requested.
       requestedDriveMode: prepared.requestedDriveMode ?? null,
+      keepsDriveFrame: !!prepared.keepsDriveFrame,
+      driveFrame: prepared.driveFrame || null,
+      driveKey: prepared.driveKey || null,
+      onEtagMismatch: prepared.onEtagMismatch || null,
+      heldCodes: !!prepared.onEtagMismatch,
+      // Set once END named newEtag: only then does the device record it (an auto-END does not).
+      driveEtagEndSent: false,
       // OpenDisplay § 11.2: a client that compresses retries once uncompressed on FF 70.
       prepared,
       startAcked: false,
@@ -5175,6 +5298,19 @@ class OpenDisplayBLE {
       driveModeIndex = null,
       // The display's own 0x20 colour scheme: the pass frame format of a 3-bit multi-pass mode.
       multipassFrameScheme = null,
+      // Hold codes (0xAE tail [4] hold_mask, [5] held_k_code) of the single-pass mode
+      // driveModeIndex names: only the pixels that changed since the last frame are driven.
+      holdMask = 0,
+      heldKCode = null,
+      // The device checks a drive-write etag claim (READ_IDENT proto_minor >= 5): single-pass
+      // drive writes then name their frame in END, and the next one can claim it.
+      driveEtag = false,
+      // Send mode 0 through 0x0085 as well (a single-pass drive write that names its frame), so
+      // the first update in a hold-code mode after it already sends only what changed.
+      keepDriveFrame = false,
+      // Internal: the encoded frame of a held write the device refused (etag mismatch), sent again
+      // whole without a claim.
+      _frameOverride = null,
       onProgress = null,
       onComplete = null,
       onStatusChange = null
@@ -5207,7 +5343,15 @@ class OpenDisplayBLE {
     // A named drive mode other than 0 is a full write in that mode (0x0085); a partial update
     // (0x0076 / PIPE partial) cannot name one.
     const namedMode = driveModeIndex !== null && driveModeIndex !== undefined && (driveModeIndex & 0xFF) !== 0;
-    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0 && !namedMode;
+    // A single-pass drive write on firmware that checks etags names the frame it draws (END), and
+    // the client keeps that frame: the next write in a mode with hold codes sends only what changed.
+    const hasDriveMode = driveModeIndex !== null && driveModeIndex !== undefined;
+    const keepsDriveFrame = !!driveEtag && colorScheme !== 10 && hasDriveMode && (namedMode || !!keepDriveFrame);
+    const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0 && !namedMode && !keepsDriveFrame;
+    // Whatever happens now, the panel no longer surely shows the kept frame; a successful
+    // etag-naming write records the new one.
+    const priorDrive = this.driveFrameState;
+    this.driveFrameState = null;
     let paletteBuffer = null;
     let paletteWidth = 0;
     let paletteHeight = 0;
@@ -5231,10 +5375,37 @@ class OpenDisplayBLE {
           'a waveform at random'
         );
       }
-      const byteData = isMultipass
+      const fullFrame = _frameOverride ? Array.from(_frameOverride) : (isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
                                      multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme)
-        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout);
+        : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout));
+      const driveKey = keepsDriveFrame ? OpenDisplayBLE.driveFrameKey(colorScheme, canvas, frameLayout) : null;
+      let byteData = fullFrame;
+      let driveClaim = null;
+      // The mode the device is asked for: a hold mode that cannot send only what changed (no
+      // last frame, the panel shows another one, a conflict) draws a stock full refresh in mode 0
+      // instead of driving every pixel in its own waveform; that write names the frame, so the
+      // next update in the hold mode is partial (Home Assistant does the same).
+      let sendMode = hasDriveMode ? (driveModeIndex & 0xFF) : 0;
+      if (keepsDriveFrame && namedMode && holdMask) {
+        const held = _frameOverride ? null
+          : this._holdAgainstPrior(fullFrame, priorDrive, driveKey, colorScheme, frameLayout, holdMask, heldKCode);
+        if (held && held.changed === 0) {
+          this.driveFrameState = priorDrive;   // nothing was sent: the panel still shows it
+          this.log('No pixel changed since the last frame: nothing sent', 'info');
+          if (onStatusChange) onStatusChange('No pixel changes — upload skipped');
+          if (onComplete) onComplete(true, null);
+          return;
+        }
+        if (held) {
+          byteData = Array.from(held.frame);
+          driveClaim = priorDrive.etag;
+          this.log(`Hold codes: driving ${held.changed} changed pixel(s), the rest keep the last frame`, 'info');
+        } else {
+          sendMode = 0;
+          this.log('Drawing a full refresh in the standard mode first; the next update in this mode sends only what changed', 'info');
+        }
+      }
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
       
@@ -5258,7 +5429,7 @@ class OpenDisplayBLE {
       
       const dataToSend = useCompressed ? Array.from(compressedBytes) : byteData;
       const chunks = this._prepareDirectWriteChunks(dataToSend, DIRECT_WRITE_CHUNK_SIZE);
-      const newEtag = trackPartial ? this.generateEtag() : null;
+      const newEtag = (trackPartial || keepsDriveFrame) ? this.generateEtag() : null;
 
       let startCommandHex = '0070';
       let chunkIndex = 0;
@@ -5274,12 +5445,17 @@ class OpenDisplayBLE {
       // A single-pass mode other than 0 needs 0x0085 too: 0x0070 (and PIPE 0x0080) cannot name a
       // mode, so the device would draw mode 0 in the display's own colour scheme (an IT8951
       // panel's "gray16" sent that way came out as mode 0 "full", monochrome).
-      const useDriveWrite = isMultipass || namedMode;
+      const useDriveWrite = isMultipass || namedMode || keepsDriveFrame;
       let startPrefixHex = '0070';
       let requestedDriveMode = null;
       if (useDriveWrite) {
-        const flags = useCompressed ? 0x01 : 0x00;   // bit1 PIPELINED is Firmware-only
-        const hdr = [driveModeIndex & 0xFF, useFastRefresh ? 1 : 0, flags, 0x00, 0x00];
+        // bit1 PIPELINED is Firmware-only; bit3 ETAG: [old_etag:4 BE] follows the header (protocol 2.5).
+        const flags = (useCompressed ? 0x01 : 0x00) | (driveClaim !== null ? 0x08 : 0x00);
+        const hdr = [sendMode, useFastRefresh ? 1 : 0, flags, 0x00, 0x00];
+        if (driveClaim !== null) {
+          hdr.push((driveClaim >>> 24) & 0xFF, (driveClaim >>> 16) & 0xFF, (driveClaim >>> 8) & 0xFF, driveClaim & 0xFF);
+          maxStartPayload = Math.max(0, maxStartPayload - 4);
+        }
         startPrefixHex = '0085' + this.bytesToHex(new Uint8Array(hdr)).replace(/\s+/g, '');
         startCommandHex = startPrefixHex;
         // Remembered so the ACK handler can flag a temp_policy substitution
@@ -5288,7 +5464,7 @@ class OpenDisplayBLE {
         // does not exist yet here -- _activateFullDirectWrite builds it from
         // `prepared` further down, so assigning to it here threw
         // "Cannot set properties of null".
-        requestedDriveMode = driveModeIndex & 0xFF;
+        requestedDriveMode = sendMode;
         // 0x0085's own header eats into the START budget.
         maxStartPayload = Math.max(0, maxStartPayload - 5);
       }
@@ -5335,6 +5511,17 @@ class OpenDisplayBLE {
         pipelineSize: DIRECT_WRITE_PIPELINE_SIZE,
         trackPartial,
         newEtag,
+        // A single-pass drive write that names its frame in END; on success the client keeps
+        // the frame (whole, before hold codes) as the prior of the next one.
+        keepsDriveFrame,
+        driveFrame: keepsDriveFrame ? new Uint8Array(fullFrame) : null,
+        driveKey,
+        // A held write claims the kept frame; when the device says the panel shows something
+        // else (0x0085 NACK 0x09, before any panel I/O) the whole frame is sent without a claim.
+        onEtagMismatch: driveClaim === null ? null : () => {
+          this.log('The panel no longer shows the last frame; sending the whole frame', 'info');
+          return this.sendCanvasToDisplay(canvas, colorScheme, Object.assign({}, options, { _frameOverride: fullFrame }));
+        },
         paletteBuffer,
         paletteWidth,
         paletteHeight,
@@ -5506,6 +5693,10 @@ class OpenDisplayBLE {
       
       if (state.mode === 'partial') {
         this.sendHexCommand(this.buildDirectWriteEndHex(REFRESH_PARTIAL));
+      } else if (state.keepsDriveFrame && state.newEtag) {
+        // A single-pass drive write names its frame, so the next one can claim it.
+        this.sendHexCommand(this.buildDirectWriteEndHex(state.useFastRefresh ? 1 : 0, state.newEtag));
+        state.driveEtagEndSent = true;
       } else if (state.trackPartial && state.newEtag) {
         // Send the etag-bearing end payload so the firmware stores displayed_etag
         // (handleDirectWriteEnd only stores it for payloads of length >= 5),
@@ -5644,6 +5835,16 @@ class OpenDisplayBLE {
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
       const err = bytes.length > 2 ? bytes[2] : 0;
+      // 0x0085 NACK 0x09 ETAG_MISMATCH: the panel does not show the claimed frame (a reboot, another
+      // host's write). Checked before any panel I/O, so the whole frame goes out without a claim.
+      if (opcode === 0x85 && err === 0x09 && this.directWriteState.onEtagMismatch) {
+        const st = this.directWriteState;
+        this._clearDirectWriteAckTimer();
+        st.active = false;
+        this.directWriteState = null;
+        st.onEtagMismatch().catch(e => this.log('Whole-frame retry failed: ' + (e && e.message ? e.message : e), 'error'));
+        return true;
+      }
       // L4: a refusal no other upload path can get past (needs migration, panel busy) ends it
       // with the reason, instead of a fallback that is refused the same way or a bare hex code.
       const reason = OpenDisplayBLE.uploadNackReason(opcode, err);
@@ -5749,7 +5950,8 @@ class OpenDisplayBLE {
           // M6: under SUBSTITUTE the device now expects mode 0's frame (one pass, the 0x20 scheme;
           // Firmware_Unified docs/CONFIG_DRIVEN_DISPLAY.md "Fallback to mode 0"), not the
           // multi-pass frames prepared here. Streaming them on would overrun what it adopted.
-          if (passes !== (this.directWriteState.passes || 1)) {
+          // A held frame is no frame for the standard mode either: it would draw the hold codes.
+          if (passes !== (this.directWriteState.passes || 1) || this.directWriteState.heldCodes) {
             const err = new Error(`The display is outside this drive mode's temperature range and switched to its standard mode (${mode}). ` +
               'Nothing more was sent. Choose the standard drive mode and send the image again.');
             err.code = 'drive_temp_substituted';
@@ -5822,6 +6024,9 @@ class OpenDisplayBLE {
         this._commitPartialState(state.partialNewEtag, state.newPalette, state.paletteWidth, state.paletteHeight);
       } else if (state.trackPartial && state.newEtag && state.paletteBuffer) {
         this._commitPartialState(state.newEtag, state.paletteBuffer, state.paletteWidth, state.paletteHeight);
+      }
+      if (state.keepsDriveFrame && state.driveEtagEndSent && state.driveFrame) {
+        this.driveFrameState = { etag: state.newEtag, frame: state.driveFrame, key: state.driveKey };
       }
 
       const onComplete = state.onComplete;

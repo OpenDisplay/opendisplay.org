@@ -7,7 +7,7 @@
  * written against commit 7a3f409 of that file). Every release carries `manifest.json`:
  *   { schema, repository, version (bare X.Y.Z), tag (as pushed), commit, signing,
  *     boards:    [{ board, target, chip, legacy_names[], flows: { <flow>: { files[], web_manifest?,
- *                   erases_config, requires?, protocol? } } }],
+ *                   erases_config, requires?, protocol?, factory_config?: { offset, size, image_base? } } } }],
  *     artefacts: [{ file, board, type, offset|null, size, sha256, load_address? }] }
  * Rules taken from that document and enforced here:
  *   - read the manifest, never pattern-match file names to find files;
@@ -172,6 +172,20 @@ function planSync(manifest, release = {}, syncedAt = new Date().toISOString()) {
       if (f.requires) out.requires = f.requires;
       if (f.protocol) out.protocol = f.protocol;
       if (f.web_manifest) out.webManifest = f.web_manifest;
+      // Where the USB install can burn the setup's config in (ESP32 partition, Nordic MCUboot secondary
+      // slot). image_base: where a serial-DFU install image starts (nRF52840), to pad it up to offset.
+      if (f.factory_config !== undefined) {
+        const fc0 = f.factory_config;
+        // A serial-DFU install image starts at its artefact's load_address unless image_base says otherwise.
+        const last = files[files.length - 1];
+        const fc = fc0 && fc0.image_base === undefined && last && last.type === 'nrfutil-dfu-zip' && Number.isInteger(last.load_address)
+          ? Object.assign({}, fc0, { image_base: last.load_address }) : fc0;
+        const baseOk = fc && (fc.image_base === undefined || (Number.isInteger(fc.image_base) && fc.image_base >= 0 && fc.image_base < fc.offset));
+        if (name === 'usb-install' && fc && Number.isInteger(fc.offset) && fc.offset > 0 && Number.isInteger(fc.size) && fc.size > 8 && baseOk) {
+          out.factoryConfig = { offset: fc.offset, size: fc.size };
+          if (fc.image_base !== undefined) out.factoryConfig.imageBase = fc.image_base;
+        } else warnings.push(`${b.board}.${name}: factory_config ignored (usb-install only, integer offset > 0, size > 8, image_base below offset)`);
+      }
       out.hosted = HOSTED_FLOWS.includes(name);
       if (out.hosted) {
         f.files.forEach(x => downloads.add(x));

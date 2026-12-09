@@ -4266,6 +4266,16 @@
                                                { codeMap: deviceDriveModes.codeMap });
       } else if (driveMode) {
         extra.driveModeIndex = driveMode.modeIndex;
+        // Hold codes: with firmware that checks drive-write etags (protocol 2.5, READ_IDENT read
+        // on connect by sec2-page.js), a mode whose 0xAE tail declares them sends only the pixels
+        // that changed since the last frame; while the device has such a mode, every single-pass
+        // write (mode 0 included) names its frame for the next one.
+        const ident = bleLib.ident || null;
+        if (ident && ident.protoMinor >= 5 && driveMode.passes === 1
+            && deviceDriveModes.modes.some(m => m.holdMask && m.passes === 1 && m.uploadable)) {
+          Object.assign(extra, { driveEtag: true, keepDriveFrame: true,
+            holdMask: driveMode.holdMask || 0, heldKCode: driveMode.heldKCode ?? null });
+        }
         // A mode with its own pixel format (0xAE colour_scheme; 0xFF = the display's): the device
         // sizes and draws the frame in it (an IT8951 panel's "gray16" is 16 grey levels).
         if (driveMode.colorScheme !== 0xFF && driveMode.colorScheme < 10) colorScheme = driveMode.colorScheme;

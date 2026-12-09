@@ -594,7 +594,7 @@ test('an update that erased the settings sets the display up again on the instal
   const fresh = world('2.27.0');
   assert.equal(fresh.plan(), 'setup');
   vm.runInContext('tbRenderUpdateRestoreStep()', fresh.w.ctx);
-  assert.match(fresh.ids.tbDoneText.textContent, /Close the installer and choose the display to set it up again/);
+  assert.match(fresh.ids.tbDoneText.textContent, /Press Continue in the installer and choose the display to set it up again/);
   assert.equal(await fresh.run(), true);
   assert.deepEqual(fresh.calls, ['mode:setup', 'screen:settings', 'setup']);
   assert.equal(await fresh.run(), false, 'once');

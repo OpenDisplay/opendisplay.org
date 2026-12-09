@@ -1452,6 +1452,19 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 .map(m => `${m.name}(${m.colours ?? '?'}c/${m.passes}p)`).join(', '), 'success');
         }
 
+        /**
+         * Hold-code options for a single-pass drive write (ble-common sendCanvasToDisplay): with
+         * firmware that checks drive-write etags (protocol 2.5), a mode whose 0xAE tail declares
+         * hold codes sends only the pixels that changed since the last frame. While the device has
+         * such a mode, every single-pass write (mode 0 included) names its frame for the next one.
+         */
+        function holdCodeOptions(mode) {
+            const driveEtag = !!(deviceIdent && deviceIdent.protoMinor >= 5);
+            if (!driveEtag || !mode || mode.passes !== 1) return {};
+            const anyHold = deviceDriveModes.modes.some(m => m.holdMask && m.passes === 1 && m.uploadable);
+            if (!anyHold) return {};
+            return { driveEtag, keepDriveFrame: true, holdMask: mode.holdMask || 0, heldKCode: mode.heldKCode ?? null };
+        }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
             if (!sel || sel.disabled || sel.value === '') return null;
@@ -2669,89 +2682,89 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         /** CIELAB (D65) -> '#rrggbb'. Inverse of the encoder's sRGB->Lab. */
 
         /**
-         * Upload a grid of the selected mode's palette entries, RAW.
+         * Upload a grid of the selected mode's colours, RAW: no dithering, no tone or gamut,
+         * no palette remapping. Every cell must come back as that entry's colour, so a wrong
+         * one is the code, the transport, the device or the panel, never the image pipeline.
          *
-         * Deliberately bypasses dithering, palette remapping and colour
-         * correction: it writes each entry's per-pass CODES straight into the
-         * frames. That makes it the one upload whose expected result is known
-         * exactly -- every cell must come back as the measured colour for that
-         * entry. If dithering were left in the path, a wrong colour could be the
-         * dither, the palette mapping, the encoder or the panel, and the test
-         * would prove nothing.
+         * - Multi-pass mode with a measured palette (0xB0): one cell per palette entry, its
+         *   per-pass panel codes written straight into the pass frames (2- or 3-bit codes,
+         *   the device's frame layout), sent in that mode.
+         * - Every other mode: one cell per ink of the colour scheme the upload uses, sent
+         *   through the same encoder as an image (code_map, the unit's measured codes, the
+         *   frame layout, 1/2/4-bit and two-plane schemes, the mode's own scheme) and in the
+         *   selected mode, hold-code modes included.
          *
-         * Needs a multi-pass mode with a measured palette, because a raw code
-         * grid is only meaningful against known entries.
+         * The grid is laid out in the panel's own orientation (frame pixels, no rotation).
          */
         async function uploadTestSwatches() {
             if (!bleLib || !bleLib.isConnected) { addLog('Not connected.', 'error'); return; }
+            if (!deviceDisplayConfigReady) { addLog('Cannot upload: the display config is not loaded yet.', 'error'); return; }
+            const refusal = standardUploadRefusal();
+            if (refusal) { addLog('Cannot upload: ' + refusal, 'error'); return; }
+            if ((bleLib.directWriteState && bleLib.directWriteState.active)
+                || (bleLib.pipeWriteState && bleLib.pipeWriteState.active)) {
+                addLog('Cannot upload: a transfer is already in progress.', 'error');
+                return;
+            }
             const m = selectedDriveMode();
             const w = widthInput, h = heightInput;
-
-            // Works for EVERY mode, not just multi-pass. A single-pass mode has
-            // no measured palette and no per-pass codes, so its swatches are the
-            // colour scheme's own ink codes (0..n-1) written directly -- still
-            // raw, still no dithering, still a known expected result.
             const multi = !!(m && m.passes > 1 && m.palette);
-            let entries, passes, codesFor;
-            if (multi) {
-                entries = m.palette.codes.length;
-                passes = m.passes;
-                codesFor = (e, p) => m.palette.codes[e][p] & 3;
-            } else {
-                const scheme = getScheme();
-                entries = (PALETTE[scheme] || ['#000','#fff']).length;
-                passes = 1;
-                codesFor = (e) => e & 3;
-                if (m && m.passes > 1 && !m.palette) {
-                    addLog(`Mode '${m.name}' is multi-pass but has no measured palette; `
-                        + `falling back to the ${entries} scheme inks.`, 'warning');
-                }
+            const scheme = getScheme();
+            if (m && m.passes > 1 && !m.palette) {
+                addLog(`Mode '${m.name}' is multi-pass but has no measured palette, so its colours are unknown. `
+                    + 'Calibrate it first, or choose a single-pass mode.', 'error');
+                return;
             }
+            const inks = PALETTE[scheme] || PALETTE[0];
+            const entries = multi ? m.palette.codes.length : inks.length;
             const cols = Math.ceil(Math.sqrt(entries));
             const rows = Math.ceil(entries / cols);
-            const cw = Math.max(1, Math.floor(w / cols)), ch = Math.max(1, Math.floor(h / rows));
-
-            const idx = new Uint8Array(w * h);
-            for (let y = 0; y < h; y++) {
-                const r = Math.min(Math.floor(y / ch), rows - 1);
-                for (let x = 0; x < w; x++) {
-                    const c = Math.min(Math.floor(x / cw), cols - 1);
-                    const e = r * cols + c;
-                    idx[y * w + x] = e < entries ? e : 0;
-                }
-            }
-            const parts = [];
-            for (let p = 0; p < passes; p++) {
-                const codes = new Uint8Array(w * h);
-                for (let i = 0; i < w * h; i++) {
-                    // Multi-pass palette codes are ALREADY panel codes -- no
-                    // code map. Single-pass swatches are logical inks, so those
-                    // DO go through it.
-                    let v = codesFor(idx[i], p) & 3;
-                    if (!multi && deviceDriveModes.codeMap) v = deviceDriveModes.codeMap[v] & 3;
-                    codes[i] = v;
-                }
-                parts.push(bleLib.packWireCodes2bpp(codes, w, h, displayRotation));
-            }
-            let total = 0; parts.forEach(f => total += f.length);
-            const payload = new Uint8Array(total);
-            let o = 0; parts.forEach(f => { payload.set(f, o); o += f.length; });
-            addLog(`Test swatches: ${entries} entries in ${cols}x${rows}, ${passes} frame(s), `
-                + `${payload.length} B raw (no dithering)`, 'info');
+            const idx = OpenDisplayBLE.swatchGrid(w, h, entries);
 
             const done = (ok, err) => addLog(ok ? 'Test swatches uploaded.'
                 : `Test swatch upload failed: ${err && err.message}`, ok ? 'success' : 'error');
             try {
                 if (multi) {
-                    await bleLib.sendRawMultipass(payload, m.modeIndex,
-                        { passes, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
-                } else {
-                    // Single pass: still name the mode when the device declares
-                    // one, so a device with several 1-pass modes picks the right
-                    // waveform rather than defaulting to mode 0.
-                    await bleLib.sendRawMultipass(payload, m ? m.modeIndex : 0,
-                        { passes: 1, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
+                    const frames = bleLib.packMultipassFrames(idx, w, h, m.palette, deviceDriveModes.codeMap, 0,
+                        deviceFrameLayout(), scheme);
+                    addLog(`Test swatches: ${entries} palette entries in ${cols}x${rows}, ${m.passes} frames, `
+                        + `${frames.length} B raw, mode '${m.name}'`, 'info');
+                    await bleLib.sendRawMultipass(Uint8Array.from(frames), m.modeIndex,
+                        { passes: m.passes, onStatusChange: (x) => addLog(x, 'info'), onComplete: done });
+                    return;
                 }
+                // One ink per cell, painted in the page's exact palette colours: the encoder maps
+                // each to its panel code as it does for an image.
+                const rgba = new Uint8ClampedArray(w * h * 4);
+                const rgb = inks.map(hex => [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16)));
+                for (let i = 0; i < w * h; i++) {
+                    const c = rgb[idx[i]];
+                    rgba[i * 4] = c[0]; rgba[i * 4 + 1] = c[1]; rgba[i * 4 + 2] = c[2]; rgba[i * 4 + 3] = 255;
+                }
+                const grid = { width: w, height: h,
+                    getContext: () => ({ getImageData: () => ({ data: rgba, width: w, height: h }) }) };
+                const extra = {};
+                if (m) {
+                    extra.driveModeIndex = m.modeIndex;
+                    Object.assign(extra, holdCodeOptions(m));
+                    const unit = unitPaletteInUse();
+                    if (unit) extra.unitCodes = unit.codes.slice();
+                }
+                addLog(`Test swatches: ${entries} inks of colour scheme ${scheme} in ${cols}x${rows}`
+                    + (m ? `, mode '${m.name}'` : '') + (extra.unitCodes ? ', panel codes measured on this unit' : '')
+                    + ' (no dithering)', 'info');
+                await bleLib.sendCanvasToDisplay(grid, scheme, Object.assign(extra, {
+                    rotation: 0,
+                    originalWidth: w,
+                    originalHeight: h,
+                    partialUpdateSupport: 0,
+                    transmissionModes: transmissionModes,
+                    panelIcType: displayPanelIcType,
+                    codeMap4: deviceCodeMap4(scheme),
+                    frameLayout: deviceFrameLayout(),
+                    onStatusChange: (x) => setStatus(x, !!(bleLib && bleLib.isConnected)),
+                    onComplete: done
+                }));
             } catch (e) {
                 addLog(`Test swatch upload failed: ${e.message}`, 'error');
             }
@@ -4230,6 +4243,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     + `${driveMode.passes} passes`, 'info');
             } else if (driveMode) {
                 driveExtra.driveModeIndex = driveMode.modeIndex;
+                Object.assign(driveExtra, holdCodeOptions(driveMode));
                 // The unit's own palette (0xB0): every entry goes on the wire as its stored
                 // panel code, not through code_map (0xB1) or the 2.x yellow/red swap.
                 if (ditherScheme !== 10 && dither.unitCodesUsed) {

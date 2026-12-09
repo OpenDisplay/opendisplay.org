@@ -349,6 +349,11 @@
       <section class="tb-screen panel bt-card tb-done" data-screen="done" id="toolboxDone" hidden>
         <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><h2 class="tb-screen__title" id="tbDoneTitle">Your display is set up</h2></div>
         <p class="tb-screen__text" id="tbDoneText"></p>
+        <div class="tb-devname" id="tbDoneName" hidden>
+          <span class="tb-devname__label">Its Bluetooth name</span>
+          <span class="tb-devname__id" id="tbDoneNameId"></span>
+        </div>
+        <button type="button" class="tb-link tb-skip" id="tbDoneFindNameBtn" hidden>Show its name (over USB)</button>
         <div class="tb-key" id="tbDoneKey" hidden>
           <p class="tb-key__label">Encryption key. You need it to connect later. This browser remembers it; keep a copy too.</p>
           <code class="tb-key__value" id="tbDoneKeyValue"></code>
@@ -760,6 +765,7 @@ function ensureToolboxBleLib(namePrefix) {
       // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
       if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
       if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
+      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
       if (tbMode === 'edit' && !bleConnectResolve) {
         // Don't overwrite a configuration the user prepared before connecting.
@@ -778,6 +784,7 @@ function ensureToolboxBleLib(namePrefix) {
       tbFirmwareVersion = '';
       if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
       setStatus("Disconnected");
+      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
       // The device's page only makes sense while connected.
       if (tbMode !== 'edit' && tbScreen === 'home') {
@@ -2809,6 +2816,12 @@ function initializeSimpleConfigMode() {
     updateSettingsScreen();
     if (!name) setSimpleConfigStatus('Couldn\u2019t read its name. Pick it in the Bluetooth list instead.', 'pending');
   };
+  document.getElementById('tbDoneFindNameBtn').onclick = async () => {
+    tbNameWait++;
+    const name = await tbFindNameOverUsb(true);
+    renderDoneName();
+    if (!name) tbFlash('Couldn\u2019t read its name. In the BLE Tester, pick the display starting with OD.');
+  };
   document.getElementById('tbShowAllBtn').onclick = () => {
     tbPickAnyDisplay = true;
     updateSettingsScreen();
@@ -3318,6 +3331,16 @@ function handleDriverBoardChange() {
           // firmware path is relative to toolbox page
           // No package until tbApplyFirmwareChoice sets one (the bundled NRF52840.zip is 2.x).
           nrfInstaller = new NrfWebTools(installNrfBtn, null);
+          // USB ids seen: the Adafruit bootloader (2886:0064 on the EN04, 2886:0044 on the OpenDisplay kits),
+          // the 2.x Arduino app and the 3.x Zephyr app. The SoftDevice-erase step is for 2.x only; 3.x has
+          // no 1200-baud touch.
+          const tbNrfBootloaders = [{ usbVendorId: 0x2886, usbProductId: 0x0064 }, { usbVendorId: 0x2886, usbProductId: 0x0044 }];
+          nrfInstaller.bootloaderFilters = tbNrfBootloaders;
+          nrfInstaller.firstPackageRules = {
+            oldApp: [{ usbVendorId: 0x2886, usbProductId: 0x8045 }],
+            newApp: [{ usbVendorId: 0x2fe3, usbProductId: 0x0004 }],
+            bootloader: tbNrfBootloaders
+          };
         }
       } else {
         installNrfBtn.onclick = () => tbFlash('The installer didn\u2019t load. Reload the page to try again.');
@@ -3602,7 +3625,9 @@ function updateSimpleConfigStatus() {
   updateStepStates();
 }
 
+let tbInstallBurned = false;   // the last install carried the settings (factory config): no Bluetooth step
 function resetInstallState() {
+  tbInstallBurned = false;
   toolboxFirmwareInstalled = false;
   toolboxDeviceConfigured = false;
   installSkipped = false;
@@ -3618,9 +3643,19 @@ function markToolboxFirmwareInstalled(opts) {
   updateSimpleConfigStatus();
   updateLeaveWarning();
   if (tbMode === 'update') {
-    // An update that erased the settings continues on the installer's close click (tbContinueSetup).
+    // An update that erased the settings continues on the installer's Continue (or close) click (tbContinueSetup).
     if (!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function') tbPlanReconfigAfterUpdate();
     showDone('update');
+    return;
+  }
+  // The config went in with the firmware: it boots configured, nothing is written over Bluetooth.
+  tbInstallBurned = !installSkipped && tbMode === 'setup' && !!(opts && opts.burned);
+  if (tbInstallBurned) {
+    tbAutoSetupPending = false;
+    toolboxDeviceConfigured = true;
+    updateLeaveWarning();
+    addLog('Setup finished: the settings were installed with the firmware', 'success');
+    showDone('setup');
     return;
   }
   tbAutoSetupPending = !installSkipped;
@@ -3662,7 +3697,9 @@ function tbWatchInstallerMac() {
 // nRF52840 firmware names itself "OD" + the low 24 bits of FICR DEVICEID[1]. Its installer never learns that ID, but
 // the Arduino core reports it as the USB serial number (DEVICEID[1] then DEVICEID[0], in hex), which WebUSB can read:
 // EE2162053AAD4FCE is OD216205.
-const TB_NRF52_USB_VENDORS = [0x2886, 0x239a];  // Seeed, Adafruit
+// Seeed and Adafruit (Arduino app, 2.x), and the Zephyr app of firmware 3 (2fe3 is Zephyr's shared vendor id,
+// so only with its product id). Firmware 3 keeps the same USB serial number.
+const TB_NRF52_USB_FILTERS = [{ vendorId: 0x2886 }, { vendorId: 0x239a }, { vendorId: 0x2fe3, productId: 0x0004 }];
 function tbNameFromUsbSerial(serial) {
   return /^[0-9a-f]{16}$/i.test(serial || '') ? ('OD' + serial.slice(2, 8)).toUpperCase() : null;
 }
@@ -3673,11 +3710,11 @@ function tbCanFindNameOverUsb() {
 // ask: open Chrome's USB list when no board was allowed before. Without it, only a board allowed before is used.
 async function tbFindNameOverUsb(ask) {
   if (!tbCanFindNameOverUsb()) return null;
-  const ours = (d) => TB_NRF52_USB_VENDORS.includes(d.vendorId);
+  const ours = (d) => TB_NRF52_USB_FILTERS.some(f => f.vendorId === d.vendorId && (f.productId === undefined || f.productId === d.productId));
   let devices = (await navigator.usb.getDevices().catch(() => [])).filter(ours);
   if (devices.length !== 1 && ask) {
     try {
-      devices = [await navigator.usb.requestDevice({ filters: TB_NRF52_USB_VENDORS.map(v => ({ vendorId: v })) })];
+      devices = [await navigator.usb.requestDevice({ filters: TB_NRF52_USB_FILTERS })];
     } catch (e) {
       return null;
     }
@@ -3692,6 +3729,28 @@ async function tbFindNameOverUsb(ask) {
 }
 // The name to filter the Bluetooth list by while setting up the display that was just installed,
 // or reconnecting the one just updated (tbUpdatedName, toolbox-v3.js).
+// After an nRF52840 install: look for the board (allowed before) for a while, as it restarts into the new app.
+let tbNameWait = 0;
+async function tbWaitForNameOverUsb() {
+  const run = ++tbNameWait;
+  for (let i = 0; i < 10 && run === tbNameWait && !tbInstalledName; i++) {
+    const name = await tbFindNameOverUsb(false);
+    if (run !== tbNameWait) return;
+    if (name) { updateSettingsScreen(); renderDoneName(); return; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+// The done screen names the display (and its BLE Tester link goes to it), or offers to read the name over USB.
+function renderDoneName() {
+  const box = document.getElementById('tbDoneName');
+  if (!box) return;
+  const name = toolboxDeviceName().trim() || tbInstalledName || '';
+  box.hidden = !name || tbMode !== 'setup';
+  document.getElementById('tbDoneNameId').textContent = name;
+  document.getElementById('tbDoneFindNameBtn').hidden = !!name || tbMode !== 'setup' || !tbCanFindNameOverUsb();
+  const tester = document.getElementById('tbDoneTesterLink');
+  if (tester && tbMode === 'setup') tester.href = displayTesterUrlForDevice();
+}
 function tbInstalledNameFilter() {
   if (tbPickAnyDisplay) return null;
   const updated = typeof tbUpdatedName !== 'undefined' ? tbUpdatedName : null;
@@ -3704,6 +3763,46 @@ function renderInstalledName() {
   document.getElementById('tbInstalledNameId').textContent = tbInstalledName || '';
   document.getElementById('tbShowAllBtn').hidden = !tbInstalledNameFilter() || connected || configureRunning;
   document.getElementById('tbFindUsbNameBtn').hidden = !!tbInstalledName || tbMode !== 'setup' || connected || configureRunning || !tbCanFindNameOverUsb();
+}
+// Fewer clicks: the port choice starts the flash. The installer's own Install, "Erase device?" and
+// Confirm screens are answered here, as their defaults would be (no erase; the settings-keeping
+// update copy needs it off). Only without Improv (new_install_improv_wait_time 0: _client is null);
+// a failed install shows the installer's own Back and Install, and is not started again.
+function tbAutoStartInstall(dialog) {
+  if (dialog.__tbStarted || dialog._state !== 'DASHBOARD' || !dialog._manifest || dialog._client !== null) return false;
+  if (typeof dialog._startInstall !== 'function' || typeof dialog._confirmInstall !== 'function') return false;
+  dialog.__tbStarted = true;
+  dialog._startInstall(false);
+  // Confirm only after the dialog has rendered INSTALL: its willUpdate resets _installConfirmed when
+  // _state changes, and would leave it on "Confirm Installation" while the flash runs.
+  Promise.resolve(dialog.updateComplete).then(() => {
+    if (dialog.isConnected !== false && dialog._state === 'INSTALL' && !dialog._installConfirmed) dialog._confirmInstall();
+  });
+  return true;
+}
+// Nothing follows the install (settings burned in, or an update that kept them): close the installer
+// itself instead of showing "Installation complete!" with a Done button. When Bluetooth follows, its
+// button stays: the Bluetooth list opens only from a click. Waits for the dialog's own reconnect
+// after the flash (_client set again), so the port is not closed while it opens.
+function tbAutoCloseInstall(dialog) {
+  const st = dialog._installState;
+  if (dialog.__tbAutoClosed || !st || st.state !== 'finished' || dialog._client === undefined) return false;
+  if (tbInstallFinishLabel.call(dialog) !== 'Done' || typeof dialog._closeDialog !== 'function') return false;
+  dialog.__tbAutoClosed = true;
+  dialog._closeDialog();
+  return true;
+}
+// The installer's "Installation complete!" button (patched ESP Web Tools: it closes the dialog and
+// uses this label). Its click is the user gesture the Bluetooth list after it needs (tbContinueSetup).
+function tbInstallFinishLabel() {
+  if (tbMode !== 'update') return this && this.__tbBurned ? 'Done' : 'Continue setup';
+  return typeof tbUpdateLosesConfig === 'function' && tbUpdateLosesConfig() ? 'Continue' : 'Done';
+}
+// usb-update (keeps the settings) is only for the display connected now (tbV3Source): pick the
+// image again when that changes, e.g. when it is connected only at the "save the settings" step.
+function tbRefreshInstallFlow() {
+  const b = simpleConfigSelections && simpleConfigSelections.driverBoard;
+  if (tbMode === 'update' && b && b.installConfig && b.installConfig.type === 'esp32') tbApplyFirmwareChoice(b);
 }
 // The installers report success themselves; the button click alone means nothing.
 function initToolboxInstallTracking() {
@@ -3718,20 +3817,28 @@ function initToolboxInstallTracking() {
         node.__tbTracked = true;
         tbWatchInstallerMac();
         let finished = false;
+        node.finishLabel = tbInstallFinishLabel;
+        // The config this install carries (tbPrepareFactoryInstall, on the click that opened it).
+        node.__tbBurned = typeof tbFactoryBurned !== 'undefined' ? tbFactoryBurned : null;
         const watch = setInterval(function() {
           if (!node.isConnected) { clearInterval(watch); return; }
+          tbAutoStartInstall(node);
           tbKeepSettingsOnInstall(node);
           const st = node._installState;
           if (!finished && st && st.state === 'finished') {
             finished = true;
-            markToolboxFirmwareInstalled();
+            markToolboxFirmwareInstalled({ burned: node.__tbBurned });
+            if (typeof node.requestUpdate === 'function') node.requestUpdate();
           }
-        }, 300);
+          tbAutoCloseInstall(node);
+        }, 100);
         node.addEventListener('closed', function() {
           clearInterval(watch);
           const st = node._installState;
-          if (!finished && st && st.state === 'finished') markToolboxFirmwareInstalled();
+          if (!finished && st && st.state === 'finished') markToolboxFirmwareInstalled({ burned: node.__tbBurned });
           tbContinueSetup();
+          // The flash restarted the display (a Bluetooth disconnect, skipped while the dialog was open).
+          tbRefreshInstallFlow();
         });
       });
     });
@@ -3741,13 +3848,19 @@ function initToolboxInstallTracking() {
     onSuccess: function() {
       tbInstalledName = null;
       tbPickAnyDisplay = false;
-      markToolboxFirmwareInstalled();
-      // A board allowed over USB before gives its name without asking.
-      tbFindNameOverUsb(false).then(name => { if (name) updateSettingsScreen(); });
+      const burned = typeof tbNrfBurned !== 'undefined' ? tbNrfBurned : null;
+      markToolboxFirmwareInstalled({ burned });
+      // Nothing follows a burned-in setup: close the installer instead of its "complete" page.
+      if (burned && tbInstallBurned) {
+        if (nrfInstaller && nrfInstaller.modal && typeof nrfInstaller.closeModal === 'function') nrfInstaller.closeModal();
+        if (nrf54Installer && typeof nrf54Installer.closeModal === 'function') nrf54Installer.closeModal();
+      }
+      // A board allowed over USB before gives its name without asking, once the new firmware has started.
+      tbWaitForNameOverUsb();
     },
     onNext: tbContinueSetup,
     nextLabel: function() {
-      if (tbMode !== 'update') return 'Continue setup';
+      if (tbMode !== 'update') return typeof tbNrfBurned !== 'undefined' && tbNrfBurned ? 'Done' : 'Continue setup';
       return typeof tbReconfigAfterUpdate !== 'undefined' && tbReconfigAfterUpdate ? 'Continue' : 'Done';
     }
   };
@@ -4008,7 +4121,9 @@ function showDone(kind) {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
     // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
     // replaces this text's promise once it is made.
-    text.textContent = !tbDeviceSec2() || tbClaimedKeyHex
+    text.textContent = tbInstallBurned && !tbClaimedKeyHex
+      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.'
+      : !tbDeviceSec2() || tbClaimedKeyHex
       ? 'It restarts in a moment.'
       : tbWantsKey()
       ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
@@ -4020,6 +4135,7 @@ function showDone(kind) {
     tester.href = displayTesterUrlForDevice();
     again.textContent = 'Set up another device';
   }
+  renderDoneName();
   showScreen('done');
 }
 function resetSetupFlow() {
@@ -4029,6 +4145,7 @@ function resetSetupFlow() {
   const skipBackup = document.getElementById('tbUpdateSkipBackup');
   if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
+  tbNameWait++;
   if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
   tbPickAnyDisplay = false;
   resetInstallState();
@@ -4895,7 +5012,11 @@ function updateFirmwareScreen() {
   });
   if (typeof tbRenderUpdateBackupStep === 'function') tbRenderUpdateBackupStep();
   const hint = document.getElementById('toolboxStep2Hint');
-  if (hint) hint.textContent = setup
+  // A release with a factory-config region takes the settings into the install (tbPrepareFactoryInstall).
+  const burns = setup && typeof tbFwFactory !== 'undefined' && tbFwFactory;
+  if (hint) hint.textContent = burns
+    ? 'Connect it with a USB cable. The settings are installed with the firmware. With encryption, Wi-Fi or a tracker code, pick it in the Bluetooth list afterwards.'
+    : setup
     ? 'Connect it with a USB cable. After the install, pick it in the Bluetooth list to finish.'
     : 'Connect it with a USB cable.';
 }
@@ -5174,15 +5295,15 @@ async function tbFirmwareOptions(board) {
 // there is not offered, and nothing falls back to another flow.
 //   ESP32:    usb-install through its esp-web-tools manifest (erases the config).
 //   nRF54:    usb-install with one merged .hex (web DAP, as for 2.x).
-//   nRF52840: NOT offered here. Its usb-install is two serial-DFU packages applied in order
-//             (SoftDevice erase, then MCUboot + app); NrfWebTools runs one package, and the
-//             two-step web flow is unbuilt and untested. upgrade-3.html#nrf52840 has the steps.
+//   nRF52840: usb-install is serial-DFU packages applied in order (SoftDevice erase, then MCUboot
+//             + app); NrfWebTools runs them as one install and reopens the bootloader between them.
 //   BG22:     not a USB board here; 3.x arrives by BLE OTA plus a config migration (HA).
 function tbV3Installable(cfg, e) {
   const inst = e && e.flows && e.flows['usb-install'];
   if (!inst || !inst.hosted) return false;
   if (cfg.type === 'esp32') return !!inst.webManifest;
   if (cfg.type === 'nrf54l15' || cfg.type === 'nrf54lm20') return inst.files.length === 1 && inst.types[0] === 'merged-hex';
+  if (cfg.type === 'nrf52840') return inst.files.length >= 1 && inst.types.length === inst.files.length && inst.types.every(t => t === 'nrfutil-dfu-zip');
   return false;
 }
 function tbV3Source(options, v) {
@@ -5194,10 +5315,17 @@ function tbV3Source(options, v) {
     const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
     const flow = flows[key];
     return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
-      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null };
+      keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null,
+      factory: key === 'usb-install' ? OpenDisplayV3.factoryConfigRegion(flow) : null };
   }
   const inst = flows['usb-install'];
-  return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig };
+  const factory = OpenDisplayV3.factoryConfigRegion(inst);
+  if (cfg.type === 'nrf52840') {
+    // The record rides at the end of the last package's image, so the release must say where it starts.
+    return { version: v.tag, url: inst.files.map(f => 'v3/' + f), bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig,
+      factory: factory && factory.imageBase !== undefined ? factory : null };
+  }
+  return { version: v.tag, url: 'v3/' + inst.files[0], bundled: true, generation: 'v3', erasesConfig: inst.erasesConfig, factory };
 }
 // Where the chosen version comes from: { version, url, generation: 'v3' }, or null (no firmware 3 here).
 function tbFirmwareSource(options, tag) {
@@ -5211,6 +5339,7 @@ function tbLatestFirmwareVersion(board) {
 // Points the install button at the chosen version and says which one it installs.
 async function tbApplyFirmwareChoice(board) {
   const gen = ++tbFwGeneration;
+  if (typeof tbFwFactory !== 'undefined' && tbFwFactory) { tbFwFactory = null; updateFirmwareScreen(); }   // set again below for an ESP32 setup install
   const box = document.getElementById('tbFwVersion');
   const cfg = board && board.installConfig;
   const id = board ? board.id : null;
@@ -5252,10 +5381,29 @@ async function tbApplyFirmwareChoice(board) {
       if (gen !== tbFwGeneration) return;
       tbFwKeepSettingsManifest = true;
     }
+    // The setup can burn the config into this install (toolbox-v3.js tbPrepareFactoryInstall).
+    if (src.factory && tbMode === 'setup') {
+      const abs = new URL(src.url, location.href).href;
+      const json = await tbFetchJson(abs, { cache: 'no-cache' });
+      if (gen !== tbFwGeneration) return;
+      if (json) tbFwFactory = { kind: 'esp32', region: src.factory, json, url: abs, plain: url };
+    }
+    updateFirmwareScreen();
     document.getElementById('firmwareInstallButton').setAttribute('manifest', url);
   }
-  else if (cfg.type === 'nrf52840' && nrfInstaller) nrfInstaller.zipPath = src.url;
-  else if (nrf54Installer) nrf54Installer.setHex(src.url);
+  else if (cfg.type === 'nrf52840' && nrfInstaller) {
+    nrfInstaller.zipPath = src.url;
+    if (src.factory && tbMode === 'setup') { tbFwFactory = { kind: 'nrf52840', region: src.factory }; updateFirmwareScreen(); }
+  }
+  else if (nrf54Installer) {
+    nrf54Installer.setHex(src.url);
+    // The record goes into the hex itself: fetched now, so the install click can add it at once.
+    if (src.factory && tbMode === 'setup') {
+      const text = await fetch(new URL(src.url, location.href).href, { cache: 'no-cache' }).then(r => r.ok ? r.text() : null).catch(() => null);
+      if (gen !== tbFwGeneration) return;
+      if (text) { tbFwFactory = { kind: 'nrf54', region: src.factory, hexText: text, plain: src.url }; updateFirmwareScreen(); }
+    }
+  }
   const latest = src.version === options.latest;
   // "Install the latest firmware" would be wrong for an older pick.
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;

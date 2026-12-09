@@ -168,6 +168,100 @@
     return m;
   }
 
+  // ---- factory config: the config burned in by the USB install -----------------------------
+  // Firmware_Unified reads this record from its factory-config partition (odfactory) when nothing
+  // is stored, imports it like a config write (same checks), erases the partition (one-shot) and
+  // boots configured, unclaimed and without claim mode. A record next to a stored config is dropped,
+  // so only an install that replaces the settings writes one, never a settings-keeping update. A
+  // release that has the region says so: flows['usb-install'].factory_config = { offset, size } in
+  // its manifest, factoryConfig in the synced v3/index.json (unified-release.js). Record: u32 magic 0xFAC70A5A, u32 length, the outer config packet
+  // ([len][ver][packets][crc16], as written over Bluetooth), the rest erased (0xFF).
+  const FACTORY_CONFIG_MAGIC = 0xFAC70A5A;
+  /** The factory-config region's bytes for `config`, `size` long. Throws when it doesn't fit. */
+  function factoryConfigRecord(config, size) {
+    const c = config instanceof Uint8Array ? config : Uint8Array.from(config || []);
+    const n = num(size);
+    if (!c.length || (c[0] | (c[1] << 8)) !== c.length) throw new Error('factory config: not an outer config packet');
+    if (c.length > 4096) throw new Error('factory config: ' + c.length + ' bytes, the firmware takes at most 4096');
+    if (!(n > 0) || 8 + c.length > n) throw new Error('factory config: ' + c.length + ' bytes do not fit the ' + n + '-byte region');
+    const out = new Uint8Array(n).fill(0xff);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, FACTORY_CONFIG_MAGIC, true);
+    dv.setUint32(4, c.length, true);
+    out.set(c, 8);
+    return out;
+  }
+  /** The usb-install flow's factory-config region ({ offset, size }), or null when the release has none. */
+  function factoryConfigRegion(flow) {
+    const f = flow && flow.factoryConfig;
+    const offset = f ? num(f.offset) : NaN, size = f ? num(f.size) : NaN;
+    if (!(Number.isInteger(offset) && offset > 0 && Number.isInteger(size) && size > 8)) return null;
+    // nRF52840 serial DFU: the record rides at the end of the install image, which starts at imageBase.
+    const base = f.imageBase !== undefined ? num(f.imageBase) : null;
+    if (base !== null && !(Number.isInteger(base) && base >= 0 && base < offset)) return null;
+    return base !== null ? { offset, size, imageBase: base } : { offset, size };
+  }
+  /** The record without its erased tail: header and packet, rounded up to a flash word. */
+  function factoryRecordUsed(record) {
+    const len = record[4] | (record[5] << 8) | (record[6] << 16) | (record[7] << 24);
+    return record.slice(0, Math.min(record.length, (8 + len + 3) & ~3));
+  }
+  /**
+   * nRF52840 serial DFU (Adafruit bootloader): the install image (`bin`, written from imageBase) padded
+   * with 0xFF (erased flash: MCUboot's trailer at the end of the slot must stay erased) up to the
+   * region, then the record; and its legacy init packet (`dat`, dfu 0.5) with the CRC16 of the new
+   * image in its last two bytes. Nothing in the signed image changes.
+   */
+  function nrfDfuWithRecord(bin, dat, region, record) {
+    if (region.imageBase === undefined) throw new Error('factory config: the release gives no image base for this install');
+    const at = region.offset - region.imageBase;
+    if (bin.length > at) throw new Error('factory config: the image (' + bin.length + ' bytes) reaches past the record region');
+    const used = factoryRecordUsed(record);
+    const out = new Uint8Array(at + used.length).fill(0xff);
+    out.set(bin, 0);
+    out.set(used, at);
+    if (!dat || dat.length < 4) throw new Error('factory config: no init packet');
+    const init = Uint8Array.from(dat);
+    const crc = crc16ccitt(out);
+    init[init.length - 2] = crc & 0xff;
+    init[init.length - 1] = crc >> 8;
+    return { bin: out, dat: init };
+  }
+  /** Intel HEX text with `record` (its used part) at absolute `offset`, before the end-of-file record. */
+  function hexWithRecord(text, offset, record) {
+    const used = factoryRecordUsed(record);
+    const hx = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
+    const line = (addr, type, data) => {
+      let sum = data.length + (addr >> 8) + (addr & 0xff) + type;
+      for (const b of data) sum += b;
+      return ':' + hx(data.length, 2) + hx(addr, 4) + hx(type, 2) + Array.from(data, b => hx(b, 2)).join('') + hx((-sum) & 0xff, 2);
+    };
+    const lines = [];
+    let upper = -1;
+    for (let i = 0; i < used.length; i += 16) {
+      const a = offset + i;
+      if ((a >>> 16) !== upper) { upper = a >>> 16; lines.push(line(0, 4, [upper >> 8, upper & 0xff])); }
+      lines.push(line(a & 0xffff, 0, used.slice(i, Math.min(i + 16, used.length))));
+    }
+    const eof = /^:00000001FF[ \t]*$/im;
+    if (!eof.test(text.replace(/\r/g, ''))) throw new Error('factory config: the image has no end-of-file record');
+    const nl = text.includes('\r\n') ? '\r\n' : '\n';
+    return text.replace(/^:00000001FF/im, () => lines.join(nl) + nl + ':00000001FF');
+  }
+  /**
+   * A copy of the install manifest that also writes `recordUrl` at the region's offset, last (so it
+   * wins over a merged image that would cover it). Part paths are made absolute: the copy is served
+   * from a blob: URL.
+   */
+  function factoryInstallManifest(json, manifestUrl, recordUrl, region) {
+    const m = JSON.parse(JSON.stringify(json || {}));
+    for (const b of m.builds || []) {
+      for (const p of b.parts || []) p.path = new URL(p.path, manifestUrl).href;
+      (b.parts = b.parts || []).push({ path: recordUrl, offset: region.offset });
+    }
+    return m;
+  }
+
   function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
     const upd = flows && flows['usb-update'];
     return keepSettings && connected && deviceGen === 'v3' && upd && upd.hosted && upd.webManifest ? 'usb-update' : 'usb-install';
@@ -332,15 +426,21 @@
   function checkSecretsSupported(packets, target) {
     const res = { ok: true, problems: [] };
     if (targetSupportsEncryption(target)) return res;
+    res.problems = secretProblems(packets);
+    res.ok = !res.problems.length;
+    return res;
+  }
+  /** The secrets in `packets` (editor model) that an unclaimed or keyless device refuses (0x10). */
+  function secretProblems(packets) {
+    const problems = [];
     for (const p of packets || []) {
       if (!p || !p.fields) continue;
       const f = p.fields, pid = String(p.pid);
-      if (pid === '39' && (nonzeroHex(f.encryption_enabled) || nonzeroHex(f.encryption_key))) res.problems.push('encryption (security config 0x27)');
-      if (pid === '38' && f.password != null && String(f.password) !== '') res.problems.push('a Wi-Fi password (0x26)');
-      if (pid === '45' && (nonzeroHex(f.eik) || nonzeroHex(f.net_a_adv_key) || nonzeroHex(f.advertisement_key))) res.problems.push('Find My keys (0x2D)');
+      if (pid === '39' && (nonzeroHex(f.encryption_enabled) || nonzeroHex(f.encryption_key))) problems.push('encryption (security config 0x27)');
+      if (pid === '38' && f.password != null && String(f.password) !== '') problems.push('a Wi-Fi password (0x26)');
+      if (pid === '45' && (nonzeroHex(f.eik) || nonzeroHex(f.net_a_adv_key) || nonzeroHex(f.advertisement_key))) problems.push('Find My keys (0x2D)');
     }
-    res.ok = !res.problems.length;
-    return res;
+    return problems;
   }
 
   // ---- target classes (drive interpreter limits) ------------------------------
@@ -1712,12 +1812,12 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
-    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, factoryRecordUsed, nrfDfuWithRecord, hexWithRecord, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
-    panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported,
+    panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported, secretProblems,
     parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
     buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,

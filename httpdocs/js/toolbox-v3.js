@@ -983,9 +983,9 @@ function tbRenderUpdateRestoreStep() {
   btn.hidden = !(tbMode === 'update' && tbLastBackup);
   const text = document.getElementById('tbDoneText');
   if (tbReconfigAfterUpdate === 'restore') {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Close the installer and choose the display: the saved settings are restored.';
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Press Continue in the installer and choose the display: the saved settings are restored.';
   } else if (tbReconfigAfterUpdate === 'setup') {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Close the installer and choose the display to set it up again.';
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Press Continue in the installer and choose the display to set it up again.';
   } else if (tbMode === 'update' && tbUpdateLosesConfig() && tbInstallGeneration === 'v3') {
     text.textContent = tbLastBackup
       ? 'Firmware 3.x is installed; it started without settings. Connect to restore the saved ones.'
@@ -1010,7 +1010,7 @@ function tbPlanReconfigAfterUpdate() {
   return tbReconfigAfterUpdate;
 }
 /**
- * Run from the installer's close click: a user gesture, so Web Bluetooth may open its device list.
+ * Run from the installer's Continue (or close) click: a user gesture, so Web Bluetooth may open its device list.
  * Returns false when there was nothing to do. Cancelling the device list leaves the done screen
  * with its Restore button (or the setup screen), so nothing is lost.
  */
@@ -1049,8 +1049,103 @@ async function tbReconfigureAfterUpdate() {
   return true;
 }
 
+// ---- the config burned in by the USB install (ESP32) ----------------------------------------
+// A release whose usb-install flow has a factory-config region (V3.factoryConfigRegion) lets the
+// setup put the config into the install itself: the display boots configured, not in claim mode,
+// and the Bluetooth step is skipped. Only for what an unclaimed display may store: no key, no
+// Wi-Fi (it needs the key), no Find My, and drive data that was seen working on glass. Anything
+// else, or a release without the region, keeps the Bluetooth setup after the install.
+let tbFwFactory = null;      // the install loaded now: { kind: 'esp32', region, json, url, plain } | { kind: 'nrf52840', region } | { kind: 'nrf54', region, hexText, plain }
+let tbNrfBurned = null;      // the config the nRF install clicked last carries, or null
+let tbFactoryBurned = null;  // the config put into the install clicked last, or null (copied onto its dialog)
+let tbFactoryBlobs = [];
+/** The config to burn in now, or null (then the Bluetooth setup follows the install). */
+function tbFactoryConfigBytes() {
+  if (!tbFwFactory || tbMode !== 'setup' || tbSharedConfig || tbWantsKey()) return null;
+  const b = simpleConfigSelections;
+  if (!b.driverBoard || !b.display || !b.power) return null;
+  const findMy = document.getElementById('findMyProvisionInput');
+  if (findMy && findMy.value.trim()) return null;
+  const avail = tbDisplayAvailability(b.display);
+  if (!avail.selectable || (avail.needsDrive && !(avail.entry && avail.entry.verified === 'glass'))) return null;
+  newSetupKey();
+  mergeSimpleConfigToFull();
+  // The UI switches are off, but a packet left in the editor model could still carry a secret; the
+  // unclaimed display would refuse the whole record and start without settings.
+  const secrets = V3.secretProblems(instances.packets);
+  if (secrets.length) { addLog('Not installed with the firmware: the settings contain ' + secrets.join(', ') + '.', 'info'); return null; }
+  const bytes = collectPacketBytes();
+  if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
+  return Uint8Array.from(bytes);
+}
+/**
+ * Run on the install click, before ESP Web Tools reads the manifest: points the button at a copy
+ * that also writes the factory-config region, or back at the plain manifest.
+ */
+function tbPrepareFactoryInstall(kind) {
+  tbFactoryBurned = null;
+  if (kind !== 'esp32') tbNrfBurned = null;
+  const f = tbFwFactory && tbFwFactory.kind === kind ? tbFwFactory : null;
+  const btn = document.getElementById('firmwareInstallButton');
+  // Back to the plain install first; the record is added below only when it can be.
+  if (kind === 'esp32' && f) btn.setAttribute('manifest', f.plain);
+  if (kind === 'nrf52840' && nrfInstaller) nrfInstaller.transformFirmware = null;
+  if (kind === 'nrf54' && nrf54Installer && f) nrf54Installer.setHex(f.plain);
+  if (!f) return;
+  let bytes = null, record = null;
+  try {
+    bytes = tbFactoryConfigBytes();
+    record = bytes && V3.factoryConfigRecord(bytes, f.region.size);
+    if (record && kind === 'nrf54') nrf54Installer.setHex(V3.hexWithRecord(f.hexText, f.region.offset, record));
+  } catch (e) {
+    addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+    if (kind === 'nrf54' && nrf54Installer) nrf54Installer.setHex(f.plain);
+    return;
+  }
+  if (!record) return;
+  if (kind === 'esp32') {
+    tbFactoryBlobs.forEach(u => URL.revokeObjectURL(u));
+    const recordUrl = URL.createObjectURL(new Blob([record], { type: 'application/octet-stream' }));
+    const manifest = V3.factoryInstallManifest(f.json, f.url, recordUrl, f.region);
+    const manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/json' }));
+    tbFactoryBlobs = [recordUrl, manifestUrl];
+    btn.setAttribute('manifest', manifestUrl);
+    tbFactoryBurned = bytes;
+  } else if (kind === 'nrf52840') {
+    // The last package is the install image; the ones before it (SoftDevice erase) stay as they are.
+    // tbNrfBurned only once the record is really in the image; a failure installs the plain image
+    // and the settings go over Bluetooth.
+    nrfInstaller.transformFirmware = (fw, i, n) => {
+      if (i !== n - 1) return null;
+      tbNrfBurned = null;
+      if (fw.type !== 'application') return null;
+      try {
+        const out = V3.nrfDfuWithRecord(fw.bin, fw.dat, f.region, record);
+        tbNrfBurned = bytes;
+        return out;
+      } catch (e) {
+        addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+        return null;
+      }
+    };
+  } else {
+    tbNrfBurned = bytes;
+  }
+  addLog('The settings (' + bytes.length + ' bytes) are installed with the firmware.', 'info');
+}
+
 // ---- wiring ----------------------------------------------------------------------------
 function tbInitV3() {
+  // Capture phase: before ESP Web Tools' own click handler reads the manifest attribute.
+  // Only for the ESP32 install button: the box also holds the nRF installers and the version choice.
+  const installBox = document.getElementById('installButtonContainer');
+  if (installBox && installBox.addEventListener) installBox.addEventListener('click', e => {
+    const path = e.composedPath ? e.composedPath() : [];
+    const hit = id => { const el = document.getElementById(id); return !!el && path.includes(el); };
+    if (hit('firmwareInstallButton')) tbPrepareFactoryInstall('esp32');
+    else if (hit('installNrfBtn')) tbPrepareFactoryInstall('nrf52840');
+    else if (hit('installNrf54Btn')) tbPrepareFactoryInstall('nrf54');
+  }, true);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   const guard = fn => async () => {
     try { await fn(); } catch (e) {
