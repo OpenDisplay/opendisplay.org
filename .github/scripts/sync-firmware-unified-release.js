@@ -77,7 +77,14 @@ async function main() {
     try { return JSON.parse(fs.readFileSync(path.join(outDir, 'firmware-version.json'), 'utf8')); } catch (e) { return null; }
   })();
   const plan = planSync(manifest, release);
-  if (prev && prev.version === manifest.version && !arg('force')) {
+  // The same version is synced only when the index it would write is the one vendored: a newer
+  // sync script can read more of the same release (e.g. factory_config, which a 3.4.0 sync by an
+  // older script left out, so the Toolbox fell back to the Bluetooth setup).
+  const prevIndex = (() => {
+    try { return fs.readFileSync(path.join(outDir, 'index.json'), 'utf8'); } catch (e) { return null; }
+  })();
+  const sameIndex = prevIndex === JSON.stringify(plan.outputs['index.json'], null, 2) + '\n';
+  if (prev && prev.version === manifest.version && sameIndex && !arg('force')) {
     console.log(`Already synced to ${manifest.version}`);
     output('changed', 'false');
     return;
