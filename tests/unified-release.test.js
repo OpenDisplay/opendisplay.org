@@ -134,6 +134,13 @@ test('CLI, offline: checks sha256, writes only into its out dir, second run is a
   assert.ok(!files.some(f => R.isLegacyName(f)));
   const again = execFileSync(process.execPath, [SCRIPT, '--manifest', path.join(assets, 'manifest.json'), '--out', out]).toString();
   assert.match(again, /Already synced/);
+  // Same version, but the vendored index lacks what this script writes (an older script's sync):
+  // synced again.
+  const idx = path.join(out, 'index.json');
+  fs.writeFileSync(idx, fs.readFileSync(idx, 'utf8').replace(/"hosted": true/, '"hosted": false'));
+  const third = execFileSync(process.execPath, [SCRIPT, '--manifest', path.join(assets, 'manifest.json'), '--out', out]).toString();
+  assert.match(third, /Synced Firmware_Unified/);
+  assert.doesNotMatch(third, /Already synced/);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

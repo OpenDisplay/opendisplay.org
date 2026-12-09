@@ -109,6 +109,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c3-n16-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -157,6 +161,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c3-n16-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -205,6 +213,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c3-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -253,6 +265,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c3-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -301,6 +317,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c6-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -349,6 +369,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-c6-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -397,6 +421,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-esp32-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -445,6 +473,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-esp32-n4-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -493,6 +525,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-esp32-wrover-e-n4r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -541,6 +577,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-esp32-wrover-e-n4r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -589,6 +629,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n16r8-extuart-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -637,6 +681,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n16r8-extuart-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -685,6 +733,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n16r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -733,6 +785,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n16r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 16703488,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -781,6 +837,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n32r8-extuart-install-manifest.json",
+          "factoryConfig": {
+            "offset": 33480704,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -829,6 +889,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n32r8-extuart-install-manifest.json",
+          "factoryConfig": {
+            "offset": 33480704,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -877,6 +941,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n32r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 33480704,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -925,6 +993,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n32r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 33480704,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -973,6 +1045,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n4r2-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1021,6 +1097,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n4r2-install-manifest.json",
+          "factoryConfig": {
+            "offset": 4120576,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1069,6 +1149,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 8314880,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1117,6 +1201,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n8r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 8314880,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1165,6 +1253,10 @@
           ],
           "erasesConfig": true,
           "webManifest": "opendisplay-s3-n8r8-install-manifest.json",
+          "factoryConfig": {
+            "offset": 8314880,
+            "size": 8192
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1216,6 +1308,11 @@
           "erasesConfig": true,
           "requires": "Adafruit nRF52 bootloader with serial DFU; step 1 only while the s140 SoftDevice is present",
           "protocol": "adafruit-serial-dfu",
+          "factoryConfig": {
+            "offset": 503808,
+            "size": 8192,
+            "imageBase": 4096
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1261,6 +1358,11 @@
           "erasesConfig": true,
           "requires": "Adafruit nRF52 bootloader with serial DFU; step 1 only while the s140 SoftDevice is present",
           "protocol": "adafruit-serial-dfu",
+          "factoryConfig": {
+            "offset": 503808,
+            "size": 8192,
+            "imageBase": 4096
+          },
           "hosted": true
         },
         "usb-update": {
@@ -1303,6 +1405,10 @@
           ],
           "erasesConfig": true,
           "protocol": "swd",
+          "factoryConfig": {
+            "offset": 753664,
+            "size": 8192
+          },
           "hosted": true
         },
         "ble-ota": {
@@ -1345,6 +1451,10 @@
           ],
           "erasesConfig": true,
           "protocol": "swd",
+          "factoryConfig": {
+            "offset": 753664,
+            "size": 8192
+          },
           "hosted": true
         },
         "ble-ota": {
@@ -1387,6 +1497,10 @@
           ],
           "erasesConfig": true,
           "protocol": "swd",
+          "factoryConfig": {
+            "offset": 1015808,
+            "size": 8192
+          },
           "hosted": true
         },
         "ble-ota": {
@@ -1429,6 +1543,10 @@
           ],
           "erasesConfig": true,
           "protocol": "swd",
+          "factoryConfig": {
+            "offset": 1015808,
+            "size": 8192
+          },
           "hosted": true
         },
         "ble-ota": {
