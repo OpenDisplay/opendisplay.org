@@ -7,7 +7,7 @@
  * written against commit 7a3f409 of that file). Every release carries `manifest.json`:
  *   { schema, repository, version (bare X.Y.Z), tag (as pushed), commit, signing,
  *     boards:    [{ board, target, chip, legacy_names[], flows: { <flow>: { files[], web_manifest?,
- *                   erases_config, requires?, protocol? } } }],
+ *                   erases_config, requires?, protocol?, factory_config?: { offset, size } } } }],
  *     artefacts: [{ file, board, type, offset|null, size, sha256, load_address? }] }
  * Rules taken from that document and enforced here:
  *   - read the manifest, never pattern-match file names to find files;
@@ -172,6 +172,13 @@ function planSync(manifest, release = {}, syncedAt = new Date().toISOString()) {
       if (f.requires) out.requires = f.requires;
       if (f.protocol) out.protocol = f.protocol;
       if (f.web_manifest) out.webManifest = f.web_manifest;
+      // The ESP32 factory-config partition the USB install can burn the setup's config into.
+      if (f.factory_config !== undefined) {
+        const fc = f.factory_config;
+        if (name === 'usb-install' && fc && Number.isInteger(fc.offset) && fc.offset > 0 && Number.isInteger(fc.size) && fc.size > 8) {
+          out.factoryConfig = { offset: fc.offset, size: fc.size };
+        } else warnings.push(`${b.board}.${name}: factory_config ignored (usb-install only, integer offset > 0 and size > 8)`);
+      }
       out.hosted = HOSTED_FLOWS.includes(name);
       if (out.hosted) {
         f.files.forEach(x => downloads.add(x));

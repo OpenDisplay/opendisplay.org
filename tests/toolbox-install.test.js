@@ -110,8 +110,8 @@ test('factory config: magic, length, the outer packet, the rest erased', () => {
 });
 
 test('factory config: only a release that names the region offers it', () => {
-  assert.deepEqual(V3.factoryConfigRegion({ factory_config: { offset: 16703488, size: 8192 } }), { offset: 0xfee000, size: 8192 });
-  for (const flow of [{}, null, { factory_config: {} }, { factory_config: { offset: 0, size: 4096 } }, { factory_config: { offset: 4096, size: 4 } }]) {
+  assert.deepEqual(V3.factoryConfigRegion({ factoryConfig: { offset: 16703488, size: 8192 } }), { offset: 0xfee000, size: 8192 });
+  for (const flow of [{}, null, { factoryConfig: {} }, { factoryConfig: { offset: 0, size: 4096 } }, { factoryConfig: { offset: 4096, size: 4 } }]) {
     assert.equal(V3.factoryConfigRegion(flow), null, JSON.stringify(flow));
   }
   assert.match(page, /factory: key === 'usb-install' \? OpenDisplayV3\.factoryConfigRegion\(flow\) : null/);

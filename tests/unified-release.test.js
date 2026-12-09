@@ -160,3 +160,20 @@ test('CLI, offline: a tampered asset or a bad web manifest leaves the out dir un
   assert.ok(!fs.existsSync(d.out));
   fs.rmSync(d.tmp, { recursive: true, force: true });
 });
+
+test('plan: the ESP32 factory-config partition reaches the Toolbox index as factoryConfig', () => {
+  const m = manifest();
+  const s3 = m.boards.find(b => b.board === 's3-n16r8');
+  s3.flows['usb-install'].factory_config = { offset: 16703488, size: 8192 };
+  s3.flows['usb-update'].factory_config = { offset: 16703488, size: 8192 };   // not for an update: it keeps the settings
+  const c3 = m.boards.find(b => b.board === 'c3-n4');
+  c3.flows['usb-install'].factory_config = { offset: '0x3ee000', size: 8192 };   // not an integer
+  const p = R.planSync(m);
+  const idx = p.outputs['index.json'];
+  assert.deepEqual(idx.boards['s3-n16r8'].flows['usb-install'].factoryConfig, { offset: 16703488, size: 8192 });
+  assert.equal(idx.boards['s3-n16r8'].flows['usb-update'].factoryConfig, undefined);
+  assert.equal(idx.boards['c3-n4'].flows['usb-install'].factoryConfig, undefined);
+  assert.equal(p.warnings.filter(w => /factory_config ignored/.test(w)).length, 2);
+  // Without the key (firmware without the partition): nothing.
+  assert.equal(R.planSync(manifest()).outputs['index.json'].boards['s3-n16r8'].flows['usb-install'].factoryConfig, undefined);
+});
