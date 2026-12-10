@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.30.2](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.1...1.30.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **kits:** the 7.3" kit has the EN04; both kits under their Seeed names ([c3d1099](https://github.com/OpenDisplay/opendisplay.org/commit/c3d10997d9a926f9ce9e3058a3789738bca214cc))
+* **kits:** the 7.3" kit has the EN04; both kits under their Seeed names ([989d066](https://github.com/OpenDisplay/opendisplay.org/commit/989d066d536e9e54570896add5f006fcf77f67b9))
+
 ## [1.30.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.0...1.30.1) (2026-12-09)
 
 
