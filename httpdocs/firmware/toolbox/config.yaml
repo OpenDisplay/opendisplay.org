@@ -249,10 +249,10 @@ ble_proto:
                 description: reTerminal Sticky
               10:
                 name: OpenDisplay_426_Mono_Kit
-                description: OpenDisplay 4.26" Mono Kit
+                description: EN05 4.26" Mono E-Paper
               11:
                 name: OpenDisplay_73_Color_Kit
-                description: OpenDisplay 7.3" Color Kit
+                description: EN04 7.3" Color E-Paper
               12:
                 name: reTerminal_E1001
                 description: reTerminal E1001
