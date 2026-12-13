@@ -158,6 +158,12 @@ test('factory config: burned in only for what an unclaimed display may store', (
   assert.equal(run({ tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'converted' } }) }), null, 'untested drive data asks first');
   assert.equal(run({ tbCheckConfigSize: () => ({ ok: false }) }), null);
   assert.equal(run({ instances: { packets: [{ pid: '38', fields: { password: 'x' } }] } }), null, 'a secret left in the editor model');
+  let bindingNotice;
+  assert.equal(run({
+    instances: { packets: [{ pid: '182', raw: '000111', fields: {} }] },
+    tbFlash(message) { bindingNotice = message; }
+  }), null);
+  assert.match(bindingNotice, /additional storage after connecting/);
   assert.equal(run({ tbMode: 'update' }), null);
   assert.equal(run({ tbSharedConfig: Uint8Array.of(1) }), null);
   assert.equal(run({ tbFwFactory: null }), null, 'a release without the region');

@@ -503,6 +503,8 @@
       }
       const ref = S.parseRefusal(o.plaintext);
       if (ref) {
+        // STORE correlates dispatcher refusals separately from its application NACKs.
+        if (ref.cmdLo === 0x58 && los.has(0x58)) return { deliver: o.plaintext };
         if (ref.code === S.REFUSAL.OVERSIZE) return { error: new Sec2SessionError('frame_too_long', 'frame_too_long', 'oversize refusal (sealed)'), fatal: true };
         if (ref.code === S.REFUSAL.CLAIM_MODE) return { error: new Sec2SessionError('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode'), fatal: true };
         return { error: new Sec2SessionError('refused_' + ref.name.toLowerCase(), null, 'record refused (' + ref.name + ')'), fatal: true };

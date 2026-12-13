@@ -45,6 +45,29 @@ test('notifications reach the handler chain in arrival order even when opening o
   assert.deepEqual(seen, [0x01, 0x02, 0x03]);
 });
 
+test('a new SEC2 record opens replies queued behind the handshake that installs it', async () => {
+  const b = ble();
+  const seen = [];
+  const oldRecord = {};
+  const newRecord = {};
+  b.onNotification = bytes => seen.push(Array.from(bytes));
+  b.sec2Link = {
+    session: { rl: oldRecord },
+    async incoming(bytes) {
+      if (bytes[1] === 0x56) {
+        this.session.rl = newRecord;
+        return null;
+      }
+      assert.equal(this.session.rl, newRecord);
+      return Uint8Array.of(0x00, 0x30, 0x01);
+    }
+  };
+  b._onNotification(ev([0x00, 0x56]));
+  b._onNotification(ev([0xe5, 0x01]));
+  await b._rxChain;
+  assert.deepEqual(seen, [[0x00, 0x30, 0x01]]);
+});
+
 test('a notification view with an offset is read as its own bytes, copied at once', async () => {
   const b = ble();
   const seen = [];

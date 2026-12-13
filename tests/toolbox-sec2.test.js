@@ -32,7 +32,7 @@ function el(tag) {
 /**
  * answers: list of functions (dialog, world) -> {button, value?, checked?}; one per dialog in order.
  */
-function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/toolbox/', v1Keys = {}, persisted = true, persist = false, beforeLoad = null }) {
+function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/toolbox/', v1Keys = {}, persisted = true, persist = false, beforeLoad = null, bindings = false }) {
   const shown = [];
   const flashes = [];
   const logs = [];
@@ -93,6 +93,17 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
   `, Object.assign(ctx, { __logs: logs, __flashes: flashes }));
   for (const f of ['od-v3.js', 'od-sec2.js', 'od-sec2-policy.js', 'od-keystore.js', 'od-sec2-session.js', 'ble-sec2.js',
     'od-texts.js', 'od-wizard.js', 'od-setup-url.js', 'sec2-downgrade.js', 'toolbox-sec2.js']) run(f);
+
+  if (bindings) {
+    document.readyState = 'loading';
+    document.addEventListener = () => {};
+    ctx.schema = { packet_types: {} };
+    ctx.tbFirmwareVersion = '3.0.0';
+    ctx.instances = { packets: [] };
+    ctx.simpleConfigSelections = {};
+    vm.runInContext('function isAuthError(error) { return OpenDisplayBLE.isAuthError(error); }', ctx);
+    for (const f of ['od-stores.js', 'od-store-bindings.js', 'toolbox-v3.js']) run(f);
+  }
 
   // A connected OpenDisplayBLE whose characteristic is the reference device.
   vm.runInContext('bleLib = new OpenDisplayBLE({}); bleLib.log = () => {}; bleLib.setStatus = () => {};', ctx);
@@ -588,4 +599,32 @@ test('Low: the Security button reports a failure instead of an unhandled rejecti
   w.ble.sec2Link.own = async () => { throw new Error('link lost'); };
   await btn.onclick();
   assert.ok(w.flashes.some(m => /link lost/.test(m)));
+});
+
+test('a binding save goes through the sealed config writer with the live security read view', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const sec = { number: 12, type: 0x27, body: new Uint8Array(64) };
+  sec.body[19] = 4; // A reset pin remains active.
+  sec.body[20] = 3;
+  const endpoint = { number: 13, type: 0xB6, body: Uint8Array.of(0, 1, 17) };
+  const dev = new RefDevice({ kDev, config: P.buildBlob([sysPkt(), sec, endpoint]) });
+  const ident = dev.ident.bind(dev);
+  dev.ident = () => { const bytes = ident(); bytes[2] = 15; return bytes; };
+  dev.handlers[0x0058] = () => Uint8Array.of(0x00, 0x58, 1, 0x10, 0, 0xff, 2, 0, 17);
+  const w = world({ dev, bindings: true, v1Keys: { [NAME]: S.bytesToHex(kDev) } });
+
+  await w.connect();
+  await w.ctx.tbRefreshIdent();
+  const discovery = await w.ble.stores.discover();
+  assert.ok(w.ble.stores.owner);
+  assert.equal(discovery.capabilities, 0x10);
+  const before = await w.ctx.tbReadRawConfig();
+  const B = w.ctx.OpenDisplayStoreBindings;
+  const next = B.replace(before, [], discovery, w.ble.stores.ident);
+  await w.ble.writeConfig(next, undefined, { bytes: before, ids: [], generation: 0 });
+
+  const kept = P.walk(dev.config).packets;
+  assert.deepEqual(kept.map(packet => packet.type), [0x01, 0x27]);
+  assert.deepEqual(kept[1].body, P.walk(before).packets[1].body);
+  assert.deepEqual(w.ble.lastWrittenConfig, next);
 });

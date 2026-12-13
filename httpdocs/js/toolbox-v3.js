@@ -60,6 +60,7 @@ async function tbRefreshIdent() {
   try { tbDeviceIdent = V3.parseReadIdent(await bleLib.readIdent()); } catch (e) { tbDeviceIdent = null; }
   if (tbDeviceIdent) bleLib.deviceNeedsMigration = tbDeviceIdent.needsMigration;
   tbApplyStandardUi();
+  tbRenderStoreBindings();
   return tbDeviceIdent;
 }
 
@@ -75,11 +76,13 @@ function tbModelFirmwareFlags() {
   return p && p.fields ? (V3.num(p.fields.firmware_flags) || 0) : 0;
 }
 /** Called after a config was read from the device into the editor model. */
-function tbNoteDeviceConfigRead() {
+function tbNoteDeviceConfigRead(bytes) {
+  if (bytes) tbRememberStoreBindings(bytes);
   tbReadFirmwareFlags = tbModelFirmwareFlags();
   tbClearStaleThirdParty = false;
   tbThirdPartyWriteConfirmed = false;
   tbApplyStandardUi();
+  tbRenderStoreBindings();
 }
 function tbStandardKind() {
   if (!tbConnected() || tbReadFirmwareFlags == null && !tbDeviceIdent) return null;
@@ -496,11 +499,15 @@ function tbReadRawConfigOnce() {
   });
 }
 async function tbReadRawConfig() {
-  try { return await tbReadRawConfigOnce(); } catch (e) {
+  const generation = tbBindingsGeneration;
+  let bytes;
+  try { bytes = await tbReadRawConfigOnce(); } catch (e) {
     if (!isAuthError(e)) throw e;
     await ensureAuthenticatedOnDemand();
-    return tbReadRawConfigOnce();
+    bytes = await tbReadRawConfigOnce();
   }
+  if (generation === tbBindingsGeneration) tbRememberStoreBindings(bytes);
+  return bytes;
 }
 async function tbWriteRawConfig(bytes) {
   tbAssertConfigurable();
@@ -552,6 +559,181 @@ async function tbWriteBytesAndVerify(bytes, expectDrive) {
     if (!v.ok) throw new Error('Read-back check failed: ' + v.reason + '.');
   }
   return back;
+}
+
+// Storage binding changes use a fresh device configuration as their baseline.
+let tbBindingsView = null;
+let tbBindingsBusy = false;
+let tbBindingsGeneration = 0;
+let tbKnownStoreBinding = false;
+
+function tbRememberStoreBindings(bytes) {
+  if (typeof OpenDisplaySec2Policy === 'undefined') return;
+  const cfg = OpenDisplaySec2Policy.walk(bytes);
+  if (cfg.packets.some(packet => packet.type === 0xB6)) tbKnownStoreBinding = true;
+  else if (cfg.ok) tbKnownStoreBinding = false;
+}
+
+function tbResetStoreBindings(disconnected = false) {
+  tbBindingsGeneration++;
+  if (disconnected) tbKnownStoreBinding = false;
+  tbBindingsView = null;
+  tbRenderStoreBindings('');
+}
+
+function tbRenderStoreBindings(message) {
+  const panel = document.getElementById('tbStoreBindings');
+  if (!panel) return;
+  panel.hidden = tbDeviceGeneration() !== 'v3' || !(tbDeviceIdent?.protoMinor >= 15) || !tbStandardPermissions().configWrite;
+  if (panel.hidden) return;
+  const controls = document.getElementById('tbStoreBindingChoices');
+  controls.replaceChildren();
+  controls.hidden = !tbBindingsView?.entries.length;
+  controls.disabled = tbBindingsBusy || !tbBindingsView?.editable;
+  document.getElementById('tbReadStoreBindings').disabled = tbBindingsBusy;
+  const save = document.getElementById('tbSaveStoreBindings');
+  save.hidden = !tbBindingsView?.editable || !tbBindingsView.entries.length;
+  save.disabled = true;
+  const status = document.getElementById('tbStoreBindingStatus');
+  if (message !== undefined) status.textContent = message;
+  if (!tbBindingsView) return;
+  for (const entry of tbBindingsView.entries) {
+    const label = document.createElement('label');
+    label.className = 'tb-field';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = entry.id;
+    input.checked = tbBindingsView.ids.includes(entry.id);
+    input.onchange = () => {
+      const changed = Array.from(controls.querySelectorAll('input')).some(
+        checkbox => checkbox.checked !== tbBindingsView.ids.includes(Number(checkbox.value)));
+      save.disabled = !changed;
+    };
+    label.append(input, document.createTextNode(' ' + entry.label));
+    controls.append(label);
+  }
+}
+
+async function tbLoadStoreBindings() {
+  if (tbBindingsBusy) return;
+  const generation = tbBindingsGeneration;
+  tbBindingsBusy = true;
+  tbBindingsView = null;
+  tbRenderStoreBindings('Reading storage bindings…');
+  let message = '';
+  try {
+    const B = OpenDisplayStoreBindings;
+    const bytes = await tbReadRawConfig();
+    if (generation !== tbBindingsGeneration || !tbConnected()) return;
+    const discovery = await bleLib.stores.discover();
+    if (!B.enabled(discovery)) {
+      message = 'This device has not confirmed support for additional storage.';
+      return;
+    }
+    const ids = B.idsOf(B.inspect(bytes).binding);
+    if (generation !== tbBindingsGeneration || !tbConnected()) return;
+    const approved = B.catalogFor(bleLib.stores.ident);
+    const entries = ids.map(id => approved.find(entry => entry.id === id) || { id, label: 'Storage endpoint ' + id });
+    entries.push(...approved.filter(entry => !ids.includes(entry.id) && !discovery.ids.includes(entry.id)));
+    const confirmed = ids.every(id => discovery.ids.includes(id));
+    const editable = confirmed && bleLib.stores.owner;
+    tbBindingsView = { bytes, ids, entries, editable };
+    if (!confirmed) message = 'The device could not confirm its configured endpoints.';
+    else if (!editable) message = 'An owner session is required to change storage bindings.';
+    else if (!entries.length) message = 'There are no approved additional endpoints for this board in Toolbox.';
+  } catch (error) {
+    message = error.noConfig ? 'Set up the device before changing storage bindings.' : error.message;
+  } finally {
+    tbBindingsBusy = false;
+    tbRenderStoreBindings(generation === tbBindingsGeneration ? message : undefined);
+  }
+}
+
+// Routine writes carry forward the connected device's binding packet. New
+// binding values must come from the Additional storage editor.
+async function tbGuardStorageBindings(bytes, edit) {
+  const B = OpenDisplayStoreBindings;
+  const candidate = OpenDisplaySec2Policy.walk(bytes);
+  const hasBinding = candidate.packets.some(packet => packet.type === B.TYPE);
+  if (!edit && !hasBinding && !tbKnownStoreBinding && !(tbDeviceIdent?.protoMinor >= 15)) return bytes;
+  const generation = tbBindingsGeneration;
+  let current;
+  try { current = await tbReadRawConfig(); } catch (error) {
+    if (!error.noConfig || edit) throw error;
+  }
+  if (generation !== tbBindingsGeneration || !tbConnected()) throw new Error('The device connection changed.');
+  if (!edit) {
+    if (!candidate.ok) throw new Error('The proposed configuration could not be checked for storage bindings.');
+    const stored = current && OpenDisplaySec2Policy.walk(current);
+    if (stored && !stored.ok) {
+      if (hasBinding) {
+        throw new Error('The complete storage bindings could not be verified in the stored configuration.');
+      }
+      const name = toolboxDeviceName();
+      const answer = await tbAskMigration({
+        title: 'Replace the unreadable configuration?',
+        text: 'The stored configuration on ' + (name || 'the display') + ' could not be read completely.',
+        lines: ['Storage bindings in the unreadable configuration cannot be carried over. Their endpoints may become unavailable.'],
+        okLabel: 'Replace configuration'
+      });
+      if (!answer.ok) throw new Error('Write cancelled.');
+      if (generation !== tbBindingsGeneration || !tbConnected()) throw new Error('The device connection changed.');
+      return bytes;
+    }
+    const guarded = B.preserve(current, bytes);
+    const fit = tbCheckConfigSize(guarded.length);
+    if (!fit.ok) throw new Error(fit.message);
+    return guarded;
+  }
+
+  tbAssertConfigurable();
+  if (edit.generation !== generation || !bleLib.stores.owner || !B.equal(edit.bytes, current)) {
+    throw new Error('The connection or configuration changed. Read the storage bindings again.');
+  }
+  const discovery = bleLib.stores.discovery;
+  const next = B.replace(current, edit.ids, discovery, bleLib.stores.ident);
+  if (!B.equal(bytes, next)) throw new Error('The storage binding changes could not be verified.');
+  const fit = V3.checkConfigSize(next.length, tbConfigTarget(), tbDeviceGeneration(), { deviceMax: tbDeviceIdent.maxConfig });
+  if (!fit.ok) throw new Error(fit.message);
+  return next;
+}
+
+async function tbSaveStoreBindings() {
+  const edit = tbBindingsView;
+  if (!edit?.editable || tbBindingsBusy) return;
+  const controls = document.getElementById('tbStoreBindingChoices');
+  const ids = Array.from(controls.querySelectorAll('input:checked'), checkbox => Number(checkbox.value));
+  const B = OpenDisplayStoreBindings;
+  if (B.equal(edit.ids, ids)) return;
+  const name = toolboxDeviceName() || 'the connected display';
+  if (!window.confirm('Save these additional storage endpoints on ' + name + '? Removed endpoints become unavailable. Stored images are kept.')) return;
+  tbBindingsBusy = true;
+  tbRenderStoreBindings('Saving storage bindings…');
+  let message;
+  const generation = tbBindingsGeneration;
+  try {
+    const next = B.replace(edit.bytes, ids, bleLib.stores.discovery, bleLib.stores.ident);
+    await bleLib.writeConfig(next, undefined, { bytes: edit.bytes, ids, generation });
+    if (generation !== tbBindingsGeneration) return;
+    const back = await tbReadBackAfterWrite();
+    if (generation !== tbBindingsGeneration) return;
+    const written = bleLib.lastWrittenConfig || next;
+    if (!back || !V3.compareConfigs(written, back, tbLegacySize).equal) {
+      throw new Error('The device accepted the write, but the settings could not be verified. Read them again to check.');
+    }
+    const { binding, packets } = B.inspect(back);
+    if (binding && packets.at(-1) !== binding) throw new Error('The device did not keep the storage bindings at the end of the configuration.');
+    instances.packets = instances.packets.filter(packet => Number(packet.pid) !== B.TYPE);
+    if (binding) instances.packets.push({ pid: String(B.TYPE), raw: V3.bytesToHex(binding.body), number: binding.number, fields: {} });
+    renderEditor();
+    message = 'Storage bindings saved.';
+  } catch (error) {
+    message = error.message;
+  } finally {
+    tbBindingsBusy = false;
+    tbBindingsView = null;
+    tbRenderStoreBindings(generation === tbBindingsGeneration ? message : undefined);
+  }
 }
 
 // ---- migration dialog --------------------------------------------------------------
@@ -1125,6 +1307,10 @@ function tbFactoryConfigBytes() {
   if (secrets.length) { addLog('Not installed with the firmware: the settings contain ' + secrets.join(', ') + '.', 'info'); return null; }
   const bytes = collectPacketBytes();
   if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
+  if (instances.packets.some(packet => Number(packet.pid) === 0xB6)) {
+    tbFlash('Install the firmware first. Change additional storage after connecting to the display.', 'info');
+    return null;
+  }
   const index = tbCheckConfigIndex(bytes);
   if (!index.ok) { tbFlash(index.message); return null; }
   return Uint8Array.from(bytes);
@@ -1205,6 +1391,8 @@ function tbInitV3() {
       tbFlash((e && e.tbFriendly ? '' : 'That didn’t work: ') + (e && e.message ? e.message : e));
     }
   };
+  on('tbReadStoreBindings', tbLoadStoreBindings);
+  on('tbSaveStoreBindings', tbSaveStoreBindings);
   on('tbHomeBackupBtn', guard(tbBackupConfig));
   on('tbHomeRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('editorBackupBtn', guard(tbBackupConfig));

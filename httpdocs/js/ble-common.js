@@ -172,6 +172,7 @@ class OpenDisplayBLE {
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this._gattConnecting = null;
+    this._storeConnection = {};
     this.autoReconnectEnabled = true; // disabled by explicit user disconnect
     // Bound once so add/removeEventListener share the same reference.
     this._onDisconnect = () => this.handleDisconnect();
@@ -188,11 +189,15 @@ class OpenDisplayBLE {
     this._rxChain = Promise.resolve();
     this._onNotification = (event) => {
       const v = event && event.target && event.target.value;
-      if (!v || v.byteLength === 0) return;
+      if (!v || v.byteLength === 0 || (this.characteristic && event.target !== this.characteristic)) return;
       const copy = new DataView(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
       const ev = { target: { value: copy } };
+      const connection = this._storeConnection;
       this._rxChain = this._rxChain
-        .then(() => this.handleNotification(ev))
+        .then(() => {
+          // A queued handshake reply may install the record that opens the next notification.
+          if (connection === this._storeConnection) return this.handleNotification(ev);
+        })
         .catch(e => this.log(`Notification handler failed: ${e && e.message}`, 'error'));
     };
     this.configYAML = null;
@@ -1049,6 +1054,8 @@ class OpenDisplayBLE {
    * Disconnect from device
    */
   async disconnect() {
+    this._storeConnection = {};
+    this._stores?.invalidate();
     // User initiated disconnect; don't attempt auto-reconnect from the ensuing
     // gattserverdisconnected event.
     this.autoReconnectEnabled = false;
@@ -1158,6 +1165,13 @@ class OpenDisplayBLE {
    * Reset internal state
    */
   resetState() {
+    this._storeConnection = {};
+    this._stores?.invalidate();
+    clearTimeout(this.identState.timer);
+    this.identState.active = false;
+    this.identState.resolve?.(null);
+    this.identState.resolve = null;
+    this._identPending = null;
     this.gattServer = null;
     this.service = null;
     this.characteristic = null;
@@ -1184,6 +1198,7 @@ class OpenDisplayBLE {
    * inside a session and the v1 encryption layer is never used for this connection.
    */
   attachSec2(link) {
+    if (this.sec2Link !== link) this._stores?.invalidate();
     this.sec2Link = link || null;
     if (link) this.invalidateEncryptionSession(false);
   }
@@ -1209,6 +1224,7 @@ class OpenDisplayBLE {
    * lingering directWriteState.active blocked the next sendCanvasToDisplay).
    */
   abortInFlightOperations(err) {
+    this._stores?.abort(err);
     this.actionInfoRead?.finish(null);
     // Config read ("Read Toolbox").
     if (this.configReadState.active) {
@@ -1258,14 +1274,31 @@ class OpenDisplayBLE {
     }
   }
   
+  get stores() {
+    const api = typeof module === 'object' && module.exports ? require('./od-stores.js') : globalThis.OpenDisplayStores;
+    if (!this._stores && api) this._stores = new api.StoreClient(this);
+    return this._stores;
+  }
+
+  sendStoreCommand(cmd, context) {
+    return this.sendCommand(cmd, { storeContext: context });
+  }
+
   /**
    * Send command (Uint8Array)
    */
-  async sendCommand(cmd) {
+  async sendCommand(cmd, { storeContext = null } = {}) {
     if (!this.characteristic || !this.isConnected) {
       throw new Error('Not connected');
     }
     
+    const checkStoreContext = () => {
+      if (!this._stores?.sameContext(storeContext) || this.sec2Link?.tapActive > 0) {
+        throw new Error('The storage connection or session changed.');
+      }
+    };
+    if (storeContext) checkStoreContext();
+
     // Check if command should be encrypted
     let commandToSend = cmd;
     if (this.sec2Link) {
@@ -1286,6 +1319,11 @@ class OpenDisplayBLE {
       }
     }
     
+    if (storeContext) {
+      checkStoreContext();
+      return this.writeCommandValue(commandToSend, checkStoreContext);
+    }
+
     let retries = 0;
     while (retries <= this.gattMaxRetries) {
       try {
@@ -1323,21 +1361,22 @@ class OpenDisplayBLE {
    * keep retrying the unsupported path). The firmware uses application-level
    * acks (0x41/0x42), so the ATT write type does not change protocol behaviour.
    */
-  async writeCommandValue(data) {
-    const props = this.characteristic.properties;
+  async writeCommandValue(data, checkContext = null) {
+    const characteristic = this.characteristic;
+    const props = characteristic.properties;
     const canWriteWithout =
       !this._writeWithoutResponseUnsupported &&
-      typeof this.characteristic.writeValueWithoutResponse === 'function' &&
+      typeof characteristic.writeValueWithoutResponse === 'function' &&
       (!props || props.writeWithoutResponse !== false);
 
     if (canWriteWithout) {
       try {
-        await this.characteristic.writeValueWithoutResponse(data);
+        await characteristic.writeValueWithoutResponse(data);
         return;
       } catch (error) {
         // Only fall back on "not supported"; propagate transient errors
         // (e.g. NetworkError) so the caller's retry loop can handle them.
-        const canFallback = typeof this.characteristic.writeValueWithResponse === 'function';
+        const canFallback = typeof characteristic.writeValueWithResponse === 'function';
         if (error && error.name === 'NotSupportedError' && canFallback) {
           this._writeWithoutResponseUnsupported = true;
           this.log('writeValueWithoutResponse unsupported; using writeValueWithResponse', 'warning');
@@ -1347,12 +1386,13 @@ class OpenDisplayBLE {
       }
     }
 
-    if (typeof this.characteristic.writeValueWithResponse === 'function') {
-      await this.characteristic.writeValueWithResponse(data);
+    if (checkContext) checkContext();
+    if (typeof characteristic.writeValueWithResponse === 'function') {
+      await characteristic.writeValueWithResponse(data);
       return;
     }
     // Legacy engines expose only writeValue().
-    await this.characteristic.writeValue(data);
+    await characteristic.writeValue(data);
   }
   
   /**
@@ -2422,8 +2462,11 @@ class OpenDisplayBLE {
     if (!value || value.byteLength === 0) return;
     
     let bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const storeContext = this._stores?.sessionContext();
+    let sealed = false;
 
     if (this.sec2Link) {
+      sealed = bytes[0] === 0xe5;
       const plain = await this.sec2Link.incoming(bytes);
       if (!plain) return;
       bytes = Uint8Array.from(plain);
@@ -2444,6 +2487,7 @@ class OpenDisplayBLE {
       if (commandId !== 0x0050 && commandId !== 0x0043 && commandId !== 0x0046) {
         try {
           bytes = await this.decryptResponse(bytes);
+          sealed = true;
         } catch (error) {
           this.log(`Decryption failed: ${error.message}`, 'error');
           // If decryption fails, the response might be unencrypted (e.g., error response)
@@ -2453,6 +2497,11 @@ class OpenDisplayBLE {
       }
     }
     
+    if (bytes[1] === 0x58 && this._stores) {
+      if (this._stores.sameContext(storeContext)) this._stores.receive(bytes, sealed);
+      return;
+    }
+
     // Handle authentication responses
     if (this.authResponseHandler) {
       const commandId = (bytes[0] << 8) | bytes[1];
@@ -2499,6 +2548,12 @@ class OpenDisplayBLE {
       return;
     }
     
+    const transfer = this.pipeWriteState || this.directWriteState;
+    if (transfer?.qualifiedStore && bytes[1] >= 0x70 && bytes[1] <= 0x85) {
+      if (!this._stores?.sameContext(storeContext) || !this._stores.sameContext(transfer.storeContext)) return;
+      if (!sealed && bytes[0] !== 0xFF) return;
+    }
+
     // Built-in pipe write (sliding-window) handler. Pipe and legacy direct-write
     // states are never simultaneously active, so this is checked before the
     // directWrite branch below.
@@ -3564,6 +3619,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
 
+    this._stores?.invalidate();
     if (configBytes.length > 200) {
       // Use chunked write for large configs (it owns the write-state lifecycle).
       return await this.writeConfigChunked(configBytes, onComplete);
@@ -3672,6 +3728,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
 
+    this._stores?.invalidate();
     this._beginConfigWrite(onComplete);
     try {
       const chunkSize = 200;
@@ -3873,6 +3930,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    this._stores?.invalidate();
     const responsePromise = this._waitForCommandResponse(0x0F, 3000);
     await this.sendHexCommand('000F');
     await responsePromise;
@@ -3885,6 +3943,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    this._stores?.invalidate();
     const responsePromise = this._waitForCommandResponse(0x45, 8000, { fireAndForget: false });
     await this.sendHexCommand('0045');
     await responsePromise;
@@ -5134,12 +5193,16 @@ class OpenDisplayBLE {
       driveEtagEndSent: false,
       // OpenDisplay § 11.2: a client that compresses retries once uncompressed on FF 70.
       prepared,
+      qualifiedStore: !!prepared.storeTarget,
       startAcked: false,
       retriedUncompressed: !!prepared.retriedUncompressed
     };
     this.directWriteState = state;
     if (prepared.onStatusChange) {
       prepared.onStatusChange(prepared.statusMessage || `Starting upload: ${prepared.chunks.length} chunks`);
+    }
+    if (state.qualifiedStore) {
+      return this._sendQualifiedStoreStart(state, prepared, prepared.startCommandHex, this._abortDirectWrite);
     }
     const sendPromise = this.sendHexCommand(prepared.startCommandHex);
     if (prepared.startCarriesData) {
@@ -5148,6 +5211,79 @@ class OpenDisplayBLE {
       this._armDirectWriteAckTimer('start');
     }
     return sendPromise;
+  }
+
+  async _sendQualifiedStoreStart(state, prepared, startHex, abort) {
+    const { info, slot, guard } = prepared.storeTarget;
+    const startCmd = parseInt(startHex.slice(0, 4), 16);
+    const startBody = Uint8Array.from(startHex.slice(4).match(/../g) || [], byte => parseInt(byte, 16));
+    const isPipe = startCmd === 0x80;
+    const current = () => (isPipe ? this.pipeWriteState : this.directWriteState) === state;
+    try {
+      state.storeContext = this.stores.sessionContext();
+      state.storeStartPending = true;
+      const body = await this.stores.writeStart(info, slot, { guard, startCmd, startBody });
+      if (!current()) return;
+      state.storeStartPending = false;
+      state.storeAccepted = true;
+      if (isPipe) {
+        this._processPipeStartAck(Uint8Array.of(0, startCmd, ...body));
+      } else {
+        state.startAcked = true;
+        this.sendNextDirectWriteChunk();
+      }
+    } catch (err) {
+      state.storeStartPending = err.kind === 'ambiguous';
+      if (current()) abort.call(this, err);
+    }
+  }
+
+  _sendUploadFrame(state, hex) {
+    return state.qualifiedStore
+      ? this.sendStoreCommand(this.hexToBytes(hex), state.storeContext)
+      : this.sendHexCommand(hex);
+  }
+
+  _startQualifiedStoreUpload(prepared, storeTarget, driveModeIndex, passes) {
+    const { FLAG } = OpenDisplayStores;
+    const { info } = storeTarget;
+    const { rawUncompressed, rawData, useCompressed, uncompressedSize } = prepared;
+    const named = passes > 1;
+    if (named && (!(info.flags & FLAG.WRITE_NAMED) || passes > 8 || driveModeIndex === 0)) {
+      throw new Error('This store cannot save images in the selected drive mode.');
+    }
+    if (!named && (driveModeIndex || uncompressedSize !== info.frameBytes)) {
+      throw new Error('This store requires a standard-mode image that matches its frame size.');
+    }
+
+    prepared.storeTarget = storeTarget;
+    prepared.statusMessage = 'Starting storage upload…';
+    if (!named && (info.flags & FLAG.WRITE_PIPE)
+        && (prepared.transmissionModes & TRANSMISSION_MODE_PIPE_WRITE)) {
+      return this._activatePipeWrite(prepared);
+    }
+    if (!named && !(info.flags & FLAG.WRITE_DIRECT)) {
+      throw new Error('This store has no compatible image transfer.');
+    }
+
+    let start = new Uint8Array(useCompressed ? 4 : 0);
+    if (useCompressed) new DataView(start.buffer).setUint32(0, uncompressedSize, true);
+    if (named) {
+      const body = new Uint8Array(9 + start.length);
+      body.set([driveModeIndex, 0, useCompressed ? 0x21 : 0x20, storeTarget.slot.slot, passes]);
+      body.set(start, 5);
+      let crc = 0xFFFFFFFF;
+      for (const byte of rawUncompressed) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xEDB88320 : 0);
+      }
+      new DataView(body.buffer).setUint32(body.length - 4, (crc ^ 0xFFFFFFFF) >>> 0, true);
+      start = body;
+    }
+    prepared.startCommandHex = (named ? '0085' : '0070') + this.bytesToHex(start).replace(/\s+/g, '');
+    prepared.chunks = this._prepareDirectWriteChunks(rawData, prepared.chunkSize);
+    prepared.compressed = !!useCompressed;
+    return this._activateFullDirectWrite(prepared);
   }
 
   _beginPartialDirectWrite(region, palette, imageWidth, imageHeight, prepared) {
@@ -5377,6 +5513,7 @@ class OpenDisplayBLE {
       // Internal: the encoded frame of a held write the device refused (etag mismatch), sent again
       // whole without a claim.
       _frameOverride = null,
+      storeTarget = null,
       onProgress = null,
       onComplete = null,
       onStatusChange = null
@@ -5396,7 +5533,7 @@ class OpenDisplayBLE {
       this.log(`Encryption enabled: Using reduced chunk size ${DIRECT_WRITE_CHUNK_SIZE} bytes (encrypted size: ${DIRECT_WRITE_CHUNK_SIZE + ENCRYPTION_OVERHEAD} bytes)`, 'info');
     }
 
-    let partialMode = partialUpdateSupport === true
+    let partialMode = storeTarget ? PARTIAL_UPDATE_NONE : partialUpdateSupport === true
       ? PARTIAL_UPDATE_REGION
       : (Number(partialUpdateSupport) || PARTIAL_UPDATE_NONE);
     // A partial window is sent row-major and linear. With any frame layout other than the
@@ -5412,12 +5549,12 @@ class OpenDisplayBLE {
     // A single-pass drive write on firmware that checks etags names the frame it draws (END), and
     // the client keeps that frame: the next write in a mode with hold codes sends only what changed.
     const hasDriveMode = driveModeIndex !== null && driveModeIndex !== undefined;
-    const keepsDriveFrame = !!driveEtag && colorScheme !== 10 && hasDriveMode && (namedMode || !!keepDriveFrame);
+    const keepsDriveFrame = !storeTarget && !!driveEtag && colorScheme !== 10 && hasDriveMode && (namedMode || !!keepDriveFrame);
     const trackPartial = partialMode > PARTIAL_UPDATE_NONE && colorScheme === 0 && !namedMode && !keepsDriveFrame;
     // Whatever happens now, the panel no longer surely shows the kept frame; a successful
     // etag-naming write records the new one.
     const priorDrive = this.driveFrameState;
-    this.driveFrameState = null;
+    if (!storeTarget) this.driveFrameState = null;
     let paletteBuffer = null;
     let paletteWidth = 0;
     let paletteHeight = 0;
@@ -5429,6 +5566,7 @@ class OpenDisplayBLE {
     }
     
     try {
+      if (storeTarget && DIRECT_WRITE_CHUNK_SIZE < 1) throw new Error('The connection cannot carry image data.');
       // Colour scheme 10 (bwry16) is multi-pass: one 2bpp frame PER PASS,
       // concatenated into a single session. Packing per frame is identical to
       // BWRY, so the difference is the frame COUNT, which comes from the
@@ -5475,7 +5613,8 @@ class OpenDisplayBLE {
       const uncompressedSize = byteData.length;
       const byteDataUint8 = new Uint8Array(byteData);
       
-      const supportsCompression = transmissionModesSupportCompression(transmissionModes);
+      const supportsCompression = storeTarget ? (transmissionModes & 0x01) !== 0
+        : transmissionModesSupportCompression(transmissionModes);
       
       let compressedBytes = null;
       if (supportsCompression && typeof pako !== 'undefined') {
@@ -5493,6 +5632,17 @@ class OpenDisplayBLE {
 
       const useCompressed = supportsCompression && compressedBytes;
       
+      if (storeTarget) {
+        const passes = isMultipass ? (multipassPalette.codes[0].length || 1) : 1;
+        await this._startQualifiedStoreUpload({
+          onProgress, onComplete, onStatusChange,
+          chunkSize: DIRECT_WRITE_CHUNK_SIZE, pipelineSize: DIRECT_WRITE_PIPELINE_SIZE,
+          rawUncompressed: byteDataUint8, rawData: useCompressed ? compressedBytes : byteDataUint8,
+          useCompressed, uncompressedSize, transmissionModes
+        }, storeTarget, sendMode, passes);
+        return;
+      }
+
       const dataToSend = useCompressed ? Array.from(compressedBytes) : byteData;
       const chunks = this._prepareDirectWriteChunks(dataToSend, DIRECT_WRITE_CHUNK_SIZE);
       const newEtag = (trackPartial || keepsDriveFrame) ? this.generateEtag() : null;
@@ -5675,13 +5825,13 @@ class OpenDisplayBLE {
         }
       }
       
-      this.sendHexCommand('0071' + chunkHex).catch(err => {
+      this._sendUploadFrame(state, '0071' + chunkHex).catch(err => {
         this.log('Error sending chunk: ' + err.message, 'error');
         // The send failed terminally (sendHexCommand already retries GATT-busy
         // errors). chunkIndex/pendingAcks advanced synchronously, so no 0x71 ACK
         // will ever arrive for this chunk and the upload would otherwise hang
         // forever with onComplete never called. Abort and surface the error.
-        this._abortDirectWrite(err);
+        if (this.directWriteState === state) this._abortDirectWrite(err);
       });
       state.chunkIndex++;
       state.pendingAcks++;
@@ -5747,6 +5897,16 @@ class OpenDisplayBLE {
     }
 
     if (state.chunkIndex >= state.chunks.length && state.pendingAcks === 0) {
+      if (state.qualifiedStore) {
+        if (state.storeEndSent) return;
+        state.storeEndSent = true;
+        state.onStatusChange?.('Verifying stored image…');
+        this._armDirectWriteAckTimer('store END', DIRECT_WRITE_END_ACK_TIMEOUT_MS);
+        this._sendUploadFrame(state, '007200').catch(err => {
+          if (this.directWriteState === state) this._abortDirectWrite(err);
+        });
+        return;
+      }
       state.uploadEndTime = Date.now();
       if (!state.refreshStartTime) {
         state.refreshStartTime = state.uploadEndTime;
@@ -5866,7 +6026,20 @@ class OpenDisplayBLE {
     state.active = false;
     const onComplete = state.onComplete;
     this.directWriteState = null;
-    if (onComplete) onComplete(false, err);
+    this._finishUploadFailure(state, onComplete, err);
+  }
+
+  _finishUploadFailure(state, onComplete, err) {
+    if (!state.storeAccepted && !state.storeStartPending) {
+      onComplete?.(false, err);
+      return;
+    }
+    const error = new Error('Storage upload could not be confirmed. Reconnect and inspect the original store. ' + err.message);
+    if (!this.isConnected) {
+      onComplete?.(false, error);
+      return;
+    }
+    void this.disconnect().then(() => onComplete?.(false, error), () => onComplete?.(false, error));
   }
 
   /**
@@ -5878,6 +6051,31 @@ class OpenDisplayBLE {
   handleDirectWriteNotification(bytes, hexString) {
     if (!this.directWriteState || !this.directWriteState.active) {
       return false;
+    }
+
+    const state = this.directWriteState;
+    if (state.qualifiedStore) {
+      const opcode = bytes[1];
+      if (opcode === 0x70 || opcode === 0x76 || opcode === 0x85) return true;
+      if (!state.startAcked) return false;
+      if (bytes[0] === 0 && opcode >= 0x71 && opcode <= 0x74
+          && !OpenDisplayBLE.isAuthRequiredResponse(bytes)) {
+        const lastDataSent = state.chunkIndex === state.chunks.length;
+        if (bytes.length !== 2 || (opcode === 0x71 ? state.pendingAcks === 0
+            : !lastDataSent || (opcode >= 0x73 && !state.storeEndAcked))) {
+          this._abortDirectWrite(new Error('Unexpected storage transfer acknowledgement.'));
+          return true;
+        }
+        if (opcode === 0x72) {
+          state.storeEndAcked = true;
+          state.onStatusChange?.('Verifying stored image…');
+        } else if (opcode === 0x74) {
+          this._abortDirectWrite(new Error('Image verification failed.'));
+          return true;
+        }
+      } else if (bytes[0] !== 0xFF && !OpenDisplayBLE.isAuthRequiredResponse(bytes)) {
+        return false;
+      }
     }
 
     if (OpenDisplayBLE.isAuthRequiredResponse(bytes) &&
@@ -6079,7 +6277,7 @@ class OpenDisplayBLE {
       const st = this.directWriteState;
       if (!st.refreshStartTime) {
         st.refreshStartTime = Date.now();
-        this.log('Display is refreshing...', 'info');
+        if (!st.qualifiedStore) this.log('Display is refreshing...', 'info');
       }
       if (!st.refreshTimerArmed) {
         st.refreshTimerArmed = true;
@@ -6102,9 +6300,11 @@ class OpenDisplayBLE {
         ? ((refreshEndTime - state.uploadStartTime) / 1000).toFixed(2)
         : "?";
       const modeLabel = state.mode === 'partial' ? 'Partial update' : 'Direct write';
-      this.log(`${modeLabel} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s, Total: ${totalTime}s`, 'success');
-      if (state.onStatusChange) {
-        state.onStatusChange(`${modeLabel} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s`);
+      if (state.qualifiedStore) {
+        state.onStatusChange?.('Image stored.');
+      } else {
+        this.log(`${modeLabel} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s, Total: ${totalTime}s`, 'success');
+        state.onStatusChange?.(`${modeLabel} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s`);
       }
 
       if (state.mode === 'partial') {
@@ -6299,6 +6499,7 @@ class OpenDisplayBLE {
     const state = {
       active: true,
       phase: 'start',
+      qualifiedStore: !!prepared.storeTarget,
       partial: !!partial,
       compressed: useCompressed,
       totalSize,
@@ -6356,6 +6557,9 @@ class OpenDisplayBLE {
       state.compressed, state.totalSize, PIPE_REQ_WINDOW, PIPE_REQ_ACK_EVERY,
       state.clientMaxFrame, partialGeom
     );
+    if (state.qualifiedStore) {
+      return this._sendQualifiedStoreStart(state, prepared, startHex, this._abortPipeWrite);
+    }
     const kind = partial ? 'pipe-partial' : 'PIPE_WRITE';
     this.log(
       `${kind} probe: START compressed=${state.compressed} total=${state.totalSize}B` +
@@ -6471,7 +6675,9 @@ class OpenDisplayBLE {
       return;
     }
     if (state.phase === 'refresh') {
-      this._abortPipeWrite(new Error('No refresh result (0x73/0x74) from the display'));
+      this._abortPipeWrite(new Error(state.qualifiedStore
+        ? 'No storage verification result from the device.'
+        : 'No refresh result (0x73/0x74) from the display'));
       return;
     }
     // Data/end stall: dup-probe the oldest unacked chunk (fresh nonce) to draw an
@@ -6503,7 +6709,7 @@ class OpenDisplayBLE {
     this.pipeWriteState = null;
     this.log(`PIPE_WRITE aborted: ${err && err.message ? err.message : err}`, 'error');
     if (state.onStatusChange) state.onStatusChange('Upload failed');
-    if (onComplete) onComplete(false, err);
+    this._finishUploadFailure(state, onComplete, err);
   }
 
   /** Send one 0x0081 DATA frame (fire-and-forget; used by the PTO dup-probe). */
@@ -6514,9 +6720,9 @@ class OpenDisplayBLE {
     // authenticated the CCM envelope wraps [seq][data] downstream via sendCommand.
     const seqHex = (idx % 256).toString(16).padStart(2, '0');
     const dataHex = this.bytesToHex(state.chunks[idx]).replace(/\s+/g, '');
-    this.sendHexCommand('0081' + seqHex + dataHex).catch(err => {
+    this._sendUploadFrame(state, '0081' + seqHex + dataHex).catch(err => {
       this.log('Error sending pipe data frame: ' + err.message, 'error');
-      this._abortPipeWrite(err);
+      if (this.pipeWriteState === state) this._abortPipeWrite(err);
     });
   }
 
@@ -6525,7 +6731,8 @@ class OpenDisplayBLE {
     const state = this.pipeWriteState;
     const seqHex = (idx % 256).toString(16).padStart(2, '0');
     const dataHex = this.bytesToHex(state.chunks[idx]).replace(/\s+/g, '');
-    await this.sendHexCommand('0081' + seqHex + dataHex);
+    if (state.qualifiedStore && idx === state.chunks.length - 1) state.storeLastDataSent = true;
+    await this._sendUploadFrame(state, '0081' + seqHex + dataHex);
   }
 
   /**
@@ -6535,6 +6742,17 @@ class OpenDisplayBLE {
     const state = this.pipeWriteState;
     if (!state || !state.active || bytes.length < 2) return false;
     const b0 = bytes[0], b1 = bytes[1];
+    if (state.qualifiedStore) {
+      if (b1 === 0x80) return true;
+      if (!state.storeAccepted) return false;
+      if (b0 === 0x00 && ((b1 === 0x81 && bytes.length !== 7)
+          || ((b1 === 0x82 || b1 === 0x73 || b1 === 0x74) && bytes.length !== 2)
+          || (b1 === 0x82 && (!state.storeLastDataSent || (state.compressed && state.phase === 'data')))
+          || (b1 === 0x73 && state.phase !== 'refresh'))) {
+        this._abortPipeWrite(new Error('Unexpected storage PIPE acknowledgement.'));
+        return true;
+      }
+    }
 
     // START ACK: [00][80][ver][dev_w][dev_n][dev_frame:2 LE][flags] (>= 8B)
     if (b0 === 0x00 && b1 === 0x80) {
@@ -6664,7 +6882,7 @@ class OpenDisplayBLE {
       return true;
     }
     if (b0 === 0x00 && b1 === 0x74) {
-      this._abortPipeWrite(new Error('Display refresh timed out'));
+      this._abortPipeWrite(new Error(state.qualifiedStore ? 'Image verification failed.' : 'Display refresh timed out'));
       return true;
     }
 
@@ -6781,7 +6999,7 @@ class OpenDisplayBLE {
       }
     } catch (err) {
       state.sending = false;
-      this._abortPipeWrite(err);
+      if (this.pipeWriteState === state) this._abortPipeWrite(err);
       return;
     }
     state.sending = false;
@@ -6911,7 +7129,9 @@ class OpenDisplayBLE {
           : 'PIPE_WRITE all chunks acked, sending explicit END',
         'info'
       );
-      this.sendHexCommand(endHex).catch(err => this._abortPipeWrite(err));
+      this._sendUploadFrame(state, endHex).catch(err => {
+        if (this.pipeWriteState === state) this._abortPipeWrite(err);
+      });
       this._armPipeTimer('end', PIPE_ACK_TIMEOUT_MS);
     } else {
       this.log('PIPE_WRITE all chunks acked (uncompressed); awaiting auto-complete END_ACK', 'info');
@@ -6936,9 +7156,11 @@ class OpenDisplayBLE {
     const uploadTime = state.uploadStartTime
       ? ((state.uploadEndTime - state.uploadStartTime) / 1000).toFixed(2)
       : '?';
-    this.log('PIPE_WRITE data complete, display refreshing...', 'info');
-    if (state.onStatusChange) {
-      state.onStatusChange(`Upload complete (${uploadTime}s), refreshing display...`);
+    if (state.qualifiedStore) {
+      state.onStatusChange?.('Verifying stored image…');
+    } else {
+      this.log('PIPE_WRITE data complete, display refreshing...', 'info');
+      state.onStatusChange?.(`Upload complete (${uploadTime}s), refreshing display...`);
     }
     // The refresh phase (0x73/0x74) is bounded on the client too (OpenDisplay § 11.2 MUST 3).
     this._armPipeTimer('refresh', DIRECT_WRITE_REFRESH_TIMEOUT_MS);
@@ -6959,9 +7181,11 @@ class OpenDisplayBLE {
       ? ((refreshEndTime - state.uploadStartTime) / 1000).toFixed(2)
       : '?';
     const label = state.partial ? 'pipe-partial' : 'PIPE_WRITE';
-    this.log(`${label} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s, Total: ${totalTime}s`, 'success');
-    if (state.onStatusChange) {
-      state.onStatusChange(`${state.partial ? 'Partial' : 'Pipe'} upload completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s`);
+    if (state.qualifiedStore) {
+      state.onStatusChange?.('Image stored.');
+    } else {
+      this.log(`${label} completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s, Total: ${totalTime}s`, 'success');
+      state.onStatusChange?.(`${state.partial ? 'Partial' : 'Pipe'} upload completed! Upload: ${uploadTime}s, Refresh: ${refreshTime}s`);
     }
 
     // Partial-tracking interplay.
