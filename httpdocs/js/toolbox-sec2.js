@@ -151,7 +151,11 @@
   let link = null;
   let lastStored = null;   // the config last read or written on this device (for the confirmations)
   let pendingSecrets = null;
-  let holdClaim = false;   // the user held the display's button: claim it on the reconnect
+  // The user is holding this display's button: claim it when it reconnects in claim mode.
+  // {name, until}; the display restarts within seconds, so a stale one is ignored.
+  let holdClaim = null;
+  const HOLD_CLAIM_MS = 120000;
+  function holdClaimFor(name) { return !!(holdClaim && holdClaim.name === name && Date.now() < holdClaim.until); }
   function deviceName() { return typeof toolboxDeviceName === 'function' ? toolboxDeviceName() : ''; }
   function attachLink() {
     const name = deviceName();
@@ -280,8 +284,8 @@
     let ident = null;
     try { ident = root.OpenDisplayV3 ? root.OpenDisplayV3.parseReadIdent(await l.own(ss => ss.readIdent())) : null; } catch (e) { ident = null; }
     // After the entry hold the display restarted into claim mode; carry on with the claim.
-    const asked = holdClaim && st.claimMode && !st.claimed;
-    holdClaim = false;
+    const asked = holdClaimFor(deviceName()) && st.claimMode && !st.claimed;
+    if (asked) holdClaim = null;
     await runWizard({ status: st, ident, asked });
     return 'sec2';
   }
@@ -417,16 +421,18 @@
    */
   async function holdIntoClaimMode() {
     // Set before the dialog: the display may restart, and the page reconnect, while it is open.
-    holdClaim = true;
+    const name = deviceName();
+    holdClaim = { name, until: Date.now() + HOLD_CLAIM_MS };
     bleLib.maxReconnectAttempts = Math.max(bleLib.maxReconnectAttempts || 0, 5);
     const sess = link.session;
     const g = await ask({ title: 'Claim mode', lines: [txt('button_hold')],
       buttons: [CANCEL, { id: 'ok', label: 'I held it and let go', primary: true }] });
-    if (!g) { holdClaim = false; return; }
-    if (!holdClaim) return;   // already reconnected in claim mode: onConnect carries on
+    if (!g) { holdClaim = null; return; }
+    if (!holdClaimFor(name)) return;   // already reconnected in claim mode: onConnect carries on
     let restarted = false;
-    try { restarted = await sess.waitForButtonHold(15000); } catch (e) { restarted = false; }
-    if (!restarted && holdClaim) { holdClaim = false; tbFlash(txt('hold_not_seen')); }
+    try { restarted = await sess.waitForButtonHold(60000); } catch (e) { restarted = false; }
+    // Not cleared on a timeout: a late restart still reconnects into the claim until it expires.
+    if (!restarted && holdClaimFor(name)) tbFlash(txt('hold_not_seen'));
   }
 
   /**

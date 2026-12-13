@@ -102,6 +102,27 @@ test('claim, kind HOLD: the accept window closes -> claim_not_accepted, the stag
   assert.equal(r.store.keysToTry(NAME).length, 1, 'never deleted on the display\'s word (§ 8.8)');
 });
 
+test('claim, kind HOLD: the third code\'s window closes with ATTEMPTS_EXHAUSTED -> claim_not_accepted', async () => {
+  const r = rig({ claimMode: 'gesture', dflags: 0x11 });
+  r.dev.acceptPending = 1;
+  await r.s.select();
+  const realReceive = r.dev.receive.bind(r.dev);
+  let confirms = 0;
+  r.dev.receive = async f => (f[1] === 0x55 && f[2] === S.CLAIM_SUB.CONFIRM && ++confirms === 2
+    ? [Uint8Array.of(0xff, 0x55, S.CLAIM_SUB.CONFIRM, S.SEC_ERR.ATTEMPTS_EXHAUSTED)] : realReceive(f));
+  await assert.rejects(r.s.claim({ askCode: typed('right'), acknowledge: ack(false) }), e => e.code === 'claim_not_accepted');
+  assert.equal(r.store.keysToTry(NAME).length, 1);
+});
+
+test('claim, kind HOLD: the link drops while waiting -> claim_unconfirmed, the key is kept', async () => {
+  const r = rig({ claimMode: 'gesture', dflags: 0x11 });
+  r.dev.acceptPending = Infinity;
+  await r.s.select();
+  r.s.sleep = async () => { r.tr.connected = false; };
+  await assert.rejects(r.s.claim({ askCode: typed('right'), acknowledge: ack(false) }), e => e.code === 'claim_unconfirmed');
+  assert.equal(r.store.keysToTry(NAME).length, 1);
+});
+
 test('claim, kind HOLD: no accept hold within our own limit -> ABORT and claim_not_accepted', async () => {
   let t = 0;
   const r = rig({ claimMode: 'gesture', dflags: 0x11 });

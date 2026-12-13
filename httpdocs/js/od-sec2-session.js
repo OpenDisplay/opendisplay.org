@@ -327,7 +327,8 @@
         try { return await this._handshake(0x55, S.CLAIM_SUB.CONFIRM, body); } catch (e) {
           const err = e instanceof S.Sec2Error ? e.err : null;
           if (err !== S.SEC_ERR.ACCEPT_PENDING) {
-            if (waitingSince !== null && err === S.SEC_ERR.BAD_STATE) fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
+            // The window closed: BAD_STATE, or ATTEMPTS_EXHAUSTED when it was the third code (§ 8.9).
+            if (waitingSince !== null && (err === S.SEC_ERR.BAD_STATE || err === S.SEC_ERR.ATTEMPTS_EXHAUSTED)) fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
             throw e;
           }
         }
