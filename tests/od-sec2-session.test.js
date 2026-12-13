@@ -77,6 +77,60 @@ test('claim with the typed code, then a sealed config read-back', async () => {
   assert.ok(after.length >= 1 && after.every(f => f[0] === 0x00 && f[1] === 0x40 && f.length >= S.H2D_OVERHEAD));
 });
 
+test('claim, kind HOLD: CONFIRM is repeated until the accept hold, and the prompt shows once', async () => {
+  const r = rig({ claimMode: 'gesture', dflags: 0x11 });
+  r.dev.acceptPending = 3;
+  await r.s.select();
+  let prompts = 0;
+  const res = await r.s.claim({ askCode: typed('right'), acknowledge: ack(false), onAcceptPending: () => { prompts++; } });
+  assert.equal(prompts, 1);
+  assert.equal(r.dev.confirmsWaiting, 3);
+  const confirms = r.tr.sent.filter(f => f[1] === 0x55 && f[2] === S.CLAIM_SUB.CONFIRM);
+  assert.equal(confirms.length, 4);
+  assert.ok(confirms.every(f => S.bytesToHex(f) === S.bytesToHex(confirms[0])), 'the same CONFIRM each time');
+  assert.equal(S.bytesToHex(r.dev.kDev), res.key);
+  assert.ok(r.s.hasSession);
+});
+
+test('claim, kind HOLD: the accept window closes -> claim_not_accepted, the staged key stays', async () => {
+  const r = rig({ claimMode: 'gesture', dflags: 0x11 });
+  r.dev.acceptPending = 2; r.dev.acceptWindowCloses = true;
+  await r.s.select();
+  await assert.rejects(r.s.claim({ askCode: typed('right'), acknowledge: ack(false) }),
+    e => e.code === 'claim_not_accepted' && e.textKey === 'claim_not_accepted');
+  assert.equal(r.dev.claimed, false);
+  assert.equal(r.store.keysToTry(NAME).length, 1, 'never deleted on the display\'s word (§ 8.8)');
+});
+
+test('claim, kind HOLD: no accept hold within our own limit -> ABORT and claim_not_accepted', async () => {
+  let t = 0;
+  const r = rig({ claimMode: 'gesture', dflags: 0x11 });
+  r.dev.acceptPending = Infinity;
+  r.s.now = () => t; r.s.sleep = async ms => { t += ms; };
+  await r.s.select();
+  await assert.rejects(r.s.claim({ askCode: typed('right'), acknowledge: ack(false) }), e => e.code === 'claim_not_accepted');
+  assert.equal(r.tr.sent[r.tr.sent.length - 1][2], S.CLAIM_SUB.ABORT);
+  assert.equal(r.store.keysToTry(NAME).length, 1);
+});
+
+test('the button hold: true once the link drops, false when it stays up', async () => {
+  let t = 0;
+  const r = rig({ dflags: 0x11 });
+  r.s.now = () => t; r.s.sleep = async ms => { t += ms; if (t >= 1000) r.tr.connected = false; };
+  assert.equal(await r.s.waitForButtonHold(5000), true);
+  const up = rig({ dflags: 0x11 });
+  up.s.now = () => t; up.s.sleep = async ms => { t += ms; };
+  assert.equal(await up.s.waitForButtonHold(2000), false);
+});
+
+test('SEC_STATUS: HOLD marks a button claim only while unclaimed and in normal mode', async () => {
+  const st = async opts => { const r = rig(opts); return r.s.readStatus(); };
+  assert.equal((await st({ dflags: 0x11 })).buttonClaim, true);
+  assert.equal((await st({ dflags: 0x11, claimMode: 'gesture' })).buttonClaim, false);
+  assert.equal((await st({ dflags: 0x01 })).buttonClaim, false);
+  assert.equal((await st({ dflags: 0x11, kDev: new Uint8Array(16).fill(3) })).buttonClaim, false);
+});
+
 test('claim: a wrong code aborts, nothing is stored, the device stays unclaimed', async () => {
   const r = rig({ claimMode: 'fresh' });
   await r.s.select();
@@ -544,4 +598,11 @@ test('L2: the firmware version patch comes after the SHA, not from the SHA lengt
   const s = new Sec2Session({ transport: t, keyStore: null, name: NAME, sleep: noSleep });
   s._plainRequest = async () => Uint8Array.of(0x00, 0x43, 3, 1, 2, 0x61, 0x62);
   assert.equal((await s.readFirmwareVersion()).text, '3.1.0');
+});
+
+test('QUARANTINED: an unclaimed display after a failed claim refuses with FB; the text says why', async () => {
+  const r = rig();
+  await r.s.select();
+  r.dev.handlers[0x0070] = () => Uint8Array.of(0xff, 0x70, 0xfb);
+  await assert.rejects(r.s.request(Uint8Array.of(0x00, 0x70, 0x00)), e => e.code === 'quarantined' && e.textKey === 'quarantined');
 });

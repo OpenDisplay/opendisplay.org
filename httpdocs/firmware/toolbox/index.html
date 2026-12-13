@@ -4122,12 +4122,12 @@ function showDone(kind) {
     // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
     // replaces this text's promise once it is made.
     text.textContent = tbInstallBurned && !tbClaimedKeyHex
-      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.'
+      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice, or hold its button on a display that has one) and press Security.'
       : !tbDeviceSec2() || tbClaimedKeyHex
       ? 'It restarts in a moment.'
       : tbWantsKey()
       ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
-      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.';
+      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice, or hold its button on a display that has one) and press Security.';
     tbRenderDoneKey();
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';

@@ -40,6 +40,11 @@
   const REPLY_TIMEOUT_MS = 5000;
   const IDENT_TIMEOUT_MS = 2000;
   const HANDSHAKE_TIMEOUT_MS = 8000;
+  // Kind HOLD (§ 7.11): CONFIRM is repeated this often while the display waits for the accept
+  // hold (the device asks for 1 to 2 s), for at most this long (its window is 60 s).
+  const ACCEPT_POLL_MS = 1500;
+  const ACCEPT_WAIT_MS = 70000;
+  const HOLD_POLL_MS = 250;
   // BUSY back-off, the same policy as py-opendisplay (sec2/client.py): the device counts
   // every BEGIN / HELLO it answers (BUSY included), every AUTH_FAILED on FINISH and every failed
   // CONFIRM tag in a ring of RATE_RING per RATE_WINDOW_MS (§ 8.7); RATE_LIMITED is not counted.
@@ -252,6 +257,8 @@
      * @param {function} [ui.beforeOnlyKey] async ({kind, keyHex, persisted}) => boolean; called after
      *                                  the key is stored and before CONFIRM; return false to abort.
      *                                  Use it to offer a key download when persisted is false.
+     * @param {function} [ui.onAcceptPending] () => void; called once when a display with a button
+     *                                  accepted the code and waits for the second hold (kind HOLD).
      */
     async claim(ui) {
       const st = await this.readStatus();
@@ -292,8 +299,9 @@
       }
       let done;
       try {
-        done = await cc.onConfirmReply(await this._handshake(0x55, S.CLAIM_SUB.CONFIRM, await cc.confirm()));
+        done = await cc.onConfirmReply(await this._confirmClaim(cc, ui));
       } catch (e) {
+        if (e instanceof Sec2SessionError && e.code === 'claim_not_accepted') throw e;  // the key stays a candidate
         if (e instanceof S.Sec2Error && e.err === S.SEC_ERR.AUTH_FAILED) this.budget.note(st.uid);  // failed CONFIRM tag (§ 8.7)
         // CONFIRM was sent: the device may hold the key now. Keep it as a candidate.
         throw new Sec2SessionError('claim_unconfirmed', null, 'the claim was not confirmed; the new key is kept and tried next time', { cause: e });
@@ -307,6 +315,44 @@
       // session open. No plaintext SEC_STATUS here: everything after the claim goes sealed.
       this.status = Object.assign({}, st, { state: S.STATE.CLAIMED, stateName: 'CLAIMED', claimed: true, unclaimed: false, sessionActive: true });
       return { key: keyHex, codeChecked: checked, timeoutS: done.timeoutS };
+    }
+    /**
+     * Send CONFIRM; a display with a button answers ACCEPT_PENDING until the user holds it again,
+     * so the same CONFIRM is repeated. BAD_STATE after that means the accept window closed.
+     */
+    async _confirmClaim(cc, ui) {
+      const body = await cc.confirm();
+      let waitingSince = null;
+      for (;;) {
+        try { return await this._handshake(0x55, S.CLAIM_SUB.CONFIRM, body); } catch (e) {
+          const err = e instanceof S.Sec2Error ? e.err : null;
+          if (err !== S.SEC_ERR.ACCEPT_PENDING) {
+            if (waitingSince !== null && err === S.SEC_ERR.BAD_STATE) fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
+            throw e;
+          }
+        }
+        if (waitingSince === null) {
+          waitingSince = this.now();
+          if (ui && ui.onAcceptPending) ui.onAcceptPending();
+        } else if (this.now() - waitingSince > ACCEPT_WAIT_MS) {
+          try { await this._handshake(0x55, S.CLAIM_SUB.ABORT, new Uint8Array(0), REPLY_TIMEOUT_MS); } catch (e) { /* best effort */ }
+          fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
+        }
+        await this.sleep(ACCEPT_POLL_MS);
+      }
+    }
+    /**
+     * A display with a button (status.buttonClaim): the user holds it for about 5 s while this
+     * link is open, and the display restarts into claim mode, which drops the link. Resolves
+     * true once it dropped, false when timeoutMs passed first. The caller reconnects.
+     */
+    async waitForButtonHold(timeoutMs = 60000) {
+      const deadline = this.now() + timeoutMs;
+      while (this.t.connected !== false) {
+        if (this.now() >= deadline) return false;
+        await this.sleep(HOLD_POLL_MS);
+      }
+      return true;
     }
     async _abortClaim(cc) {
       cc.abort();
@@ -411,6 +457,7 @@
         if (r.length === 3 && r[0] === 0x00 && r[2] === 0xfe) { this.feSeen++; fail('needs_session', 'not_authorised', 'the display needs a session (FE)'); }
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfe) fail('frame_too_long', 'frame_too_long', 'oversize refusal');
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfd) fail('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode');
+        if (r.length === 3 && r[0] === 0xff && r[2] === 0xfb) fail('quarantined', 'quarantined', 'refused: a claim failed less than 10 minutes ago');
         return r;
       }
       if (f.length - 2 + S.H2D_OVERHEAD > this.maxFrame) fail('frame_too_long', 'frame_too_long', 'sealed frame of ' + (f.length - 2 + S.H2D_OVERHEAD) + ' B');

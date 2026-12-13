@@ -1355,6 +1355,8 @@ class OpenDisplayBLE {
    * 0x08 = NEEDS_MIGRATION and 0x09 = PANEL_BUSY; for 0x0085, 0x08 = DRIVE_PANEL_BUSY.
    */
   static uploadNackReason(opcode, err) {
+    // QUARANTINED (firmware 3.5, SECURITY_V2 § 7.12): an unclaimed display after a failed claim.
+    if (err === 0xFB) return 'A claim of this display failed less than 10 minutes ago, so it refuses images until then. Wait, or switch it off and on.';
     if (opcode === 0x70 || opcode === 0x76 || opcode === 0x80) {
       if (err === 0x08) return 'The display has no drive data for its panel. Open it in the Toolbox to add it, then send the image again.';
       if (err === 0x09) return 'The panel stayed busy. Wait a moment and send the image again.';
@@ -2707,6 +2709,7 @@ class OpenDisplayBLE {
       // 0x02 OD_ERR_CONFIG_READ_ONLY (OpenDisplay § 11.2 MUST 12): the configuration is read-only.
       const why = { 0x01: ' (display busy drawing; retry)', 0x02: ' (the configuration is read-only)',
         0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
+        0xFB: ' (a claim failed less than 10 minutes ago; wait, or switch the display off and on)',
         0xFE: ' (frame too long for the display)' }[code] || '';
       this.log('Config write failed on device' + why, 'error');
       const err = new Error('Config write failed' + why);

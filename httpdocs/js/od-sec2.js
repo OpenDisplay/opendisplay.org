@@ -325,11 +325,14 @@
   const SEC_ERR = Object.freeze({
     MALFORMED: 0x01, BAD_STATE: 0x02, RATE_LIMITED: 0x03, NOT_IN_CLAIM_MODE: 0x04, ALREADY_CLAIMED: 0x05,
     NOT_CLAIMED: 0x06, AUTH_FAILED: 0x07, EXPIRED: 0x08, BAD_POINT: 0x09, CRYPTO_ERROR: 0x0a,
-    STORAGE_ERROR: 0x0b, BUSY: 0x0c, ATTEMPTS_EXHAUSTED: 0x0d, LOCKED: 0x0e, WRONG_TRANSPORT: 0x0f
+    STORAGE_ERROR: 0x0b, BUSY: 0x0c, ATTEMPTS_EXHAUSTED: 0x0d, LOCKED: 0x0e, WRONG_TRANSPORT: 0x0f,
+    // Kind HOLD (§ 7.11): CONFIRM is right; the display waits for the accept hold. Repeat CONFIRM.
+    ACCEPT_PENDING: 0x10
   });
   const SEC_ERR_NAME = Object.freeze(Object.fromEntries(Object.entries(SEC_ERR).map(([k, v]) => [v, k])));
   // Sealed NACK codes inside a D->H record (§ 9.5) and the dispatcher refusals (§ 3.4).
-  const REFUSAL = Object.freeze({ ENGINE_FAULT: 0x00, RECORD: 0xf1, REPLAY: 0xf2, INTEGRITY: 0xf3, CLAIM_MODE: 0xfd, OVERSIZE: 0xfe });
+  // QUARANTINED (§ 7.12) and CLAIM_FIRST (ENTER_DFU on an unclaimed display) are plaintext gates.
+  const REFUSAL = Object.freeze({ ENGINE_FAULT: 0x00, RECORD: 0xf1, REPLAY: 0xf2, INTEGRITY: 0xf3, QUARANTINED: 0xfb, CLAIM_FIRST: 0xfc, CLAIM_MODE: 0xfd, OVERSIZE: 0xfe });
   // § 6 rule 1: always plaintext, never sealed, even inside a session.
   const PLAINTEXT_SET = Object.freeze([0x0043, 0x0044, 0x0046, 0x0050, 0x0054, 0x0055, 0x0056]);
   function isPlaintextOpcode(cmd) { return PLAINTEXT_SET.includes(cmd & 0xffff); }
@@ -344,7 +347,8 @@
     CLAIM_MODE: 0x01, SESSION_ACTIVE: 0x02, RESET_PENDING: 0x04, LEGACY_SECRETS_OPEN: 0x08,
     ROTATION_SUGGESTED: 0x10, CLAIM_MODE_FRESH: 0x20, CONFIG_LOCKED: 0x40
   });
-  const DFLAG = Object.freeze({ HAS_PANEL: 0x01, HAS_RESET_PIN: 0x02, KEY_LEGACY: 0x04, CLAIM_MODE_FRESH: 0x08 });
+  // HOLD: claim mode starts with a button hold, and a second hold accepts the claim (§ 7.11).
+  const DFLAG = Object.freeze({ HAS_PANEL: 0x01, HAS_RESET_PIN: 0x02, KEY_LEGACY: 0x04, CLAIM_MODE_FRESH: 0x08, HOLD: 0x10 });
   /** Parse [00][54][19 B body]; null when it is not a SEC_STATUS reply. Unauthenticated: advisory. */
   function parseSecStatus(frame) {
     const b = u8(frame);
@@ -359,6 +363,9 @@
       legacySecretsOpen: !!(flags & STATUS_FLAG.LEGACY_SECRETS_OPEN), rotationSuggested: !!(flags & STATUS_FLAG.ROTATION_SUGGESTED),
       claimModeFresh: !!(flags & STATUS_FLAG.CLAIM_MODE_FRESH), configLocked: !!(flags & STATUS_FLAG.CONFIG_LOCKED),
       hasPanel: !!(dflags & DFLAG.HAS_PANEL), hasResetPin: !!(dflags & DFLAG.HAS_RESET_PIN), keyLegacy: !!(dflags & DFLAG.KEY_LEGACY),
+      hold: !!(dflags & DFLAG.HOLD),
+      // Unclaimed, in normal mode, with the button hold armed: a hold on an open link starts claim mode.
+      buttonClaim: !!(dflags & DFLAG.HOLD) && b[3] === STATE.UNCLAIMED && !(flags & STATUS_FLAG.CLAIM_MODE),
       claimed: b[3] === STATE.CLAIMED, locked: b[3] === STATE.LOCKED, unclaimed: b[3] === STATE.UNCLAIMED || b[3] === STATE.CLAIM_PENDING
     };
   }
@@ -490,7 +497,8 @@
       this.kNew = kNew;
       this.code = codeFromRaw(await codeRaw(this.nc, this.uid, this.qc, this.qd, nd));
       this.state = 'code';
-      return { code: this.code, display: formatCode(this.code), hasPanel: !!(this.dflags & DFLAG.HAS_PANEL), dflags: this.dflags };
+      return { code: this.code, display: formatCode(this.code), hasPanel: !!(this.dflags & DFLAG.HAS_PANEL),
+        acceptHold: !!(this.dflags & DFLAG.HOLD), dflags: this.dflags };
     }
     /** Compare what the user typed with the client's own code (constant time not needed, § 8.4). */
     codeMatches(typed) { const c = normalizeTypedCode(typed); return c !== null && c === this.code; }
@@ -675,7 +683,7 @@
   function parseRefusal(plain) {
     const b = u8(plain);
     if (b.length !== 3 || b[0] !== 0xff) return null;
-    const names = { 0x00: 'ENGINE_FAULT', 0xf1: 'RECORD', 0xf2: 'REPLAY', 0xf3: 'INTEGRITY', 0xfd: 'CLAIM_MODE', 0xfe: 'OVERSIZE' };
+    const names = { 0x00: 'ENGINE_FAULT', 0xf1: 'RECORD', 0xf2: 'REPLAY', 0xf3: 'INTEGRITY', 0xfb: 'QUARANTINED', 0xfc: 'CLAIM_FIRST', 0xfd: 'CLAIM_MODE', 0xfe: 'OVERSIZE' };
     return names[b[2]] ? { cmdLo: b[1], code: b[2], name: names[b[2]] } : null;
   }
 
