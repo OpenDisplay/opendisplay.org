@@ -6,9 +6,14 @@
 
   const SUB = Object.freeze({ LIST: 1, INFO: 2, SLOT_LIST: 3, SLOT_DETAIL: 4, ADOPT: 5,
     INITIALIZE_PREPARE: 6, INITIALIZE_CONFIRM: 7, WRITE_START: 8, DISPLAY: 9, ERASE: 10,
-    ERASE_ALL: 11, RESET_REPORT: 12, RESET_RETRY: 13, RETIRE: 14 });
+    ERASE_ALL: 11, RESET_REPORT: 12, RESET_RETRY: 13, RETIRE: 14, SLIDESHOW_INFO: 15,
+    SLIDESHOW_CONFIG: 16 });
   const CAP = Object.freeze({ RESET_REPORT: 1, RESET_RETRY: 2, RETIRE: 4,
     SLIDESHOW: 8, BINDINGS: 16, ACTION: 32 });
+  const SLIDESHOW_PROTO_MINOR = 15;
+  const SLIDESHOW_MODE = Object.freeze({ LEGACY: 0, ORDERED: 1 });
+  const SLIDESHOW_SOURCE_MAX = 8;
+  const CURSOR = 1, GLASS = 2;
   const FLAG = Object.freeze({ LEGACY: 1, SLOT_LIST: 2, SLOT_DETAIL: 4, ADOPT: 8,
     INITIALIZE: 16, WRITE_DIRECT: 32, WRITE_PIPE: 64, WRITE_NAMED: 128, DISPLAY: 256,
     ERASE: 512, ERASE_ALL: 1024, ADOPTED: 2048 });
@@ -99,6 +104,33 @@
     valid(ids.every((id, i) => id < 255 && id >= start && (!i || ids[i - 1] < id)));
     valid(next === 255 || (count > 0 && next === ids[count - 1] + 1));
     return { capabilities, next, ids };
+  }
+
+  function validSources(mode, ids) {
+    if (mode === SLIDESHOW_MODE.LEGACY) return ids.length === 0;
+    return mode === SLIDESHOW_MODE.ORDERED && inRange(ids.length, 1, SLIDESHOW_SOURCE_MAX) &&
+      ids.every(id => inRange(id, 0, 254)) && new Set(ids).size === ids.length;
+  }
+
+  function readSlideshowIdentity(b, offset) {
+    const id = b[offset], binding = frozenBytes(b.subarray(offset + 1, offset + 9));
+    const slot = b[offset + 9];
+    valid(id < 255 && nonzero(binding) && slot < 240);
+    return { id, binding, slot };
+  }
+
+  function readSlideshowStatus(b) {
+    const mode = b[3], count = b[4], flagsOffset = 5 + count;
+    valid(b.length > flagsOffset);
+    const ids = frozenBytes(b.subarray(5, flagsOffset));
+    const flags = b[flagsOffset], cursorSize = flags & CURSOR ? 10 : 0;
+    valid(validSources(mode, ids) && !(flags & ~(CURSOR | GLASS)) &&
+      b.length === flagsOffset + 1 + cursorSize + (flags & GLASS ? 18 : 0));
+    const cursor = cursorSize ? Object.freeze(readSlideshowIdentity(b, flagsOffset + 1)) : null;
+    const glassOffset = flagsOffset + 1 + cursorSize;
+    const glass = flags & GLASS ? Object.freeze({ ...readSlideshowIdentity(b, glassOffset),
+      digest: u32(b, glassOffset + 10), fingerprint: u32(b, glassOffset + 14) }) : null;
+    return Object.freeze({ mode, ids, cursor, glass });
   }
 
   function slotPage(b, info, start, limit) {
@@ -233,6 +265,7 @@
       this.slots = new WeakMap();
       this.report = null;
       this.preparation = null;
+      this.slideshowStatus = null;
       this.serial = {};
       this.abort(new Error('The storage context changed.'));
     }
@@ -286,8 +319,10 @@
       if (this.pending) throw local('Another storage request is in progress.');
       const request = Uint8Array.of(0, 0x58, sub, ...body);
       const sealed = !!(context.record || context.legacyKey);
-      const session = context.link?.session;
-      if (session && request.length + (context.record ? 16 : 0) > session.maxFrame) {
+      const maxFrame = context.link?.session.maxFrame ?? Infinity;
+      const responseOverhead = context.record ? 17 : 0;
+      if (request.length + (context.record ? 16 : 0) > maxFrame ||
+          (sub === SUB.SLIDESHOW_CONFIG && request.length + responseOverhead > maxFrame)) {
         throw new StoreError('local', reasons[ERROR.MTU], ERROR.MTU);
       }
       let pending, timer;
@@ -307,6 +342,9 @@
         ]);
         if (!this.sameContext(context)) throw invalid();
         gateOrAck(result.bytes, sub, result.sealed, sealed);
+        if (sub === SUB.SLIDESHOW_INFO || sub === SUB.SLIDESHOW_CONFIG) {
+          valid(result.bytes.length + responseOverhead <= maxFrame);
+        }
         return decode(result.bytes);
       } catch (error) {
         // REPLAY can follow execution of the original command and loss of its ACK.
@@ -319,7 +357,8 @@
             this.invalidate();
           } else if (error.kind === 'refused' && [ERROR.STALE, ERROR.UNKNOWN_STORE].includes(error.code)) {
             this.preparation = null;
-            if (sub >= SUB.RESET_REPORT) this.report = null;
+            if (sub === SUB.SLIDESHOW_INFO || sub === SUB.SLIDESHOW_CONFIG) this.invalidate();
+            else if (sub >= SUB.RESET_REPORT) this.report = null;
             else if (sub !== SUB.LIST) this.infos.delete(body[0]);
           }
           throw error;
@@ -351,6 +390,10 @@
           raw.length < 5 + raw[4] * 7) return null;
       const ident = V3.parseReadIdent(raw);
       if (!ident || ident.protoMinor < 14) return null;
+      if (ident.protoMinor >= SLIDESHOW_PROTO_MINOR) {
+        const boardLengthOffset = 5 + raw[4] * 7 + 6;
+        if (raw[boardLengthOffset] > 0 && !ident.board) return null;
+      }
       try {
         const ids = [];
         let next = 0, capabilities;
@@ -366,7 +409,7 @@
           ids.push(...page.ids);
           next = page.next;
         } while (next !== 255);
-        if (ident.protoMinor < 15) capabilities &= ~(CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION);
+        if (ident.protoMinor < SLIDESHOW_PROTO_MINOR) capabilities &= ~(CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION);
         this.context = context;
         this.ident = ident;
         this.cached = Object.freeze({ protoMinor: ident.protoMinor, capabilities, ids: Object.freeze(ids) });
@@ -410,6 +453,44 @@
       if (!this.sameContext(context)) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
       this.infos.set(id, result);
       return result;
+    }
+
+    async slideshowInfo() {
+      this.requireDiscovery();
+      if (!(this.discovery.capabilities & CAP.SLIDESHOW)) {
+        throw local('The device does not offer slideshow sources.');
+      }
+      const context = this.context;
+      const status = await this.exchange(SUB.SLIDESHOW_INFO, [], readSlideshowStatus, context);
+      if (!this.sameContext(context)) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
+      this.slideshowStatus = status;
+      return status;
+    }
+
+    async configureSlideshow(status, mode, ids) {
+      this.requireOwner();
+      if (!(this.discovery.capabilities & CAP.SLIDESHOW)) {
+        throw local('The device does not offer slideshow sources.');
+      }
+      if (!status || status !== this.slideshowStatus) {
+        throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
+      }
+      const selected = Array.isArray(ids) ? frozenBytes(ids) : null;
+      if (!selected || !validSources(mode, selected)) {
+        throw local('Choose a valid slideshow mode and source order.');
+      }
+      if (selected.some(id => !this.discovery.ids.includes(id))) {
+        throw local('Remove locations that are no longer configured before saving slideshow sources.');
+      }
+      const body = [mode, selected.length, ...selected];
+      const context = this.context;
+      const preference = await this.exchange(SUB.SLIDESHOW_CONFIG, body, b => {
+        valid(b.length === 3 + body.length && matches(b, 3, body));
+        return Object.freeze({ mode, ids: selected });
+      }, context);
+      if (!this.sameContext(context)) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
+      if (this.slideshowStatus === status) this.slideshowStatus = null;
+      return preference;
     }
 
     async slotListPage(info, start = 0, limit = 32) {
@@ -575,5 +656,5 @@
   }
 
   return { StoreClient, StoreError, CAP, FLAG, STATE, BACKEND, LOCATION, OUTCOME, REPORT,
-    GUARD, SLOT_STATE, ERROR };
+    GUARD, SLOT_STATE, ERROR, SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX };
 });

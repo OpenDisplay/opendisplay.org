@@ -226,6 +226,7 @@ function tbApplyStandardUi() {
   const write = document.getElementById('editorWriteBtn');
   if (write && !perm.configWrite) { write.disabled = true; write.title = 'The configuration is read-only'; }
   tbLockEditor(!perm.configWrite);
+  tbRenderSlideshowSources();
 }
 /** Every field disabled and labelled read-only (the config stays readable and exportable). */
 function tbLockEditor(locked) {
@@ -615,7 +616,7 @@ function tbRenderStoreBindings(message) {
 }
 
 async function tbLoadStoreBindings() {
-  if (tbBindingsBusy) return;
+  if (tbBindingsBusy || tbSourcesOperation) return;
   const generation = tbBindingsGeneration;
   tbBindingsBusy = true;
   tbBindingsView = null;
@@ -700,7 +701,7 @@ async function tbGuardStorageBindings(bytes, edit) {
 
 async function tbSaveStoreBindings() {
   const edit = tbBindingsView;
-  if (!edit?.editable || tbBindingsBusy) return;
+  if (!edit?.editable || tbBindingsBusy || tbSourcesOperation) return;
   const controls = document.getElementById('tbStoreBindingChoices');
   const ids = Array.from(controls.querySelectorAll('input:checked'), checkbox => Number(checkbox.value));
   const B = OpenDisplayStoreBindings;
@@ -733,6 +734,210 @@ async function tbSaveStoreBindings() {
     tbBindingsBusy = false;
     tbBindingsView = null;
     tbRenderStoreBindings(generation === tbBindingsGeneration ? message : undefined);
+  }
+}
+
+// Source preferences are written to device-owned metadata, independently of the config blob.
+let tbSourcesView = null;
+let tbSourcesOperation = null;
+let tbSourcesMessage = '';
+
+function tbResetSlideshowSources() {
+  if (tbSourcesOperation && !tbConnected()) tbSourcesOperation.disconnected = bleLib?._storeConnection;
+  tbSourcesView = null;
+  tbSourcesOperation = null;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+}
+
+function tbSlideshowSourceName(id, info) {
+  if (info?.backend === OpenDisplayStores.BACKEND.SD) return 'SD card (store ' + id + ')';
+  const { LOCATION } = OpenDisplayStores;
+  const location = { [LOCATION.INTERNAL]: 'Internal flash', [LOCATION.MODULE]: 'Module flash',
+    [LOCATION.CARRIER]: 'Carrier flash' }[info?.location];
+  return location ? location + ' (store ' + id + ')' : 'Store ' + id;
+}
+
+function tbSlideshowSourceState(info, ordered = true) {
+  const { STATE, FLAG } = OpenDisplayStores;
+  if (!info) return 'Removed from this device';
+  if (ordered && (info.state === STATE.READ_ONLY || info.state === STATE.AVAILABLE) && !(info.flags & FLAG.ADOPTED)) {
+    return 'Media not adopted';
+  }
+  return { [STATE.ABSENT]: 'Media absent', [STATE.BLANK]: 'Blank media', [STATE.FOREIGN]: 'Unrecognized format',
+    [STATE.INCOMPATIBLE]: 'Incompatible layout', [STATE.AVAILABLE]: 'Available', [STATE.READ_ONLY]: 'Read-only',
+    [STATE.QUARANTINED]: 'Quarantined pending recovery' }[info.state] || 'Media state unknown';
+}
+
+function tbSlideshowSourceClientBusy(client) {
+  return client.pending || client.probe || tbBindingsBusy || configureRunning || bleLib.configWriteState?.active ||
+    bleLib.configReadState?.active;
+}
+
+function tbRenderSlideshowSources() {
+  const el = id => document.getElementById(id);
+  const panel = el('tbSlideshowSources');
+  if (!panel) return;
+  panel.hidden = !tbConnected() || !(tbDeviceIdent?.protoMinor >= 15);
+  if (panel.hidden) return;
+
+  const { SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX } = OpenDisplayStores;
+  const view = tbSourcesView;
+  const current = !!view && view.client.discovery === view.discovery;
+  const editable = current && view.client.owner && !tbSourcesOperation;
+  const info = current ? view.info : null;
+  const sourceName = id => tbSlideshowSourceName(id, view.inventory.get(id));
+  const position = image => image ? sourceName(image.id) + ', slot ' + image.slot : 'Unknown';
+
+  el('tbReadSlideshowSources').disabled = !!tbSourcesOperation;
+  el('tbSlideshowSourcesStatus').textContent = tbSourcesOperation?.message || tbSourcesMessage || (current && !view.client.owner
+    ? 'A secure owner session is required to change slideshow sources.' : '');
+  el('tbSlideshowSourcesSnapshot').hidden = !info;
+  const legacy = info?.mode === SLIDESHOW_MODE.LEGACY;
+  const defaultId = current ? [...view.inventory.values()].find(item => item.flags & OpenDisplayStores.FLAG.LEGACY)?.id : null;
+  el('tbSlideshowSavedMode').textContent = !info ? '' : legacy
+    ? 'Saved selection uses the default store' + (defaultId == null ? '.' :
+      ' · ' + sourceName(defaultId) + ' · ' + tbSlideshowSourceState(view.inventory.get(defaultId), false))
+    : 'Saved selection uses an ordered list.';
+  el('tbSlideshowCursor').textContent = info ? position(info.cursor) : '';
+  el('tbSlideshowGlass').textContent = info ? position(info.glass) : '';
+
+  const list = el('tbSlideshowSourceOrder');
+  list.replaceChildren();
+  if (info) view.ids.forEach((id, index) => {
+    const li = document.createElement('li');
+    const label = sourceName(id);
+    li.textContent = label + ' · ' + tbSlideshowSourceState(view.inventory.get(id));
+    if (editable) {
+      const actions = document.createElement('div');
+      actions.className = 'tb-actions';
+      const button = (title, disabled, action) => {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'bt-btn bt-btn--quiet';
+        control.textContent = title;
+        control.setAttribute('aria-label', title + ' ' + label);
+        control.disabled = disabled;
+        control.onclick = () => {
+          action();
+          tbRenderSlideshowSources();
+          const replacement = el('tbSlideshowSourceOrder').querySelectorAll('button');
+          const next = Array.from(replacement).find(item => !item.disabled && item.getAttribute('aria-label') === title + ' ' + label);
+          (next || el('tbReadSlideshowSources')).focus();
+        };
+        actions.appendChild(control);
+      };
+      const move = offset => { view.ids.splice(index, 1); view.ids.splice(index + offset, 0, id); };
+      button('Move up', index === 0, () => move(-1));
+      button('Move down', index === view.ids.length - 1, () => move(1));
+      button('Remove', false, () => view.ids.splice(index, 1));
+      li.appendChild(actions);
+    }
+    list.appendChild(li);
+  });
+
+  const choice = el('tbSlideshowSourceChoice');
+  choice.replaceChildren();
+  if (editable) {
+    for (const id of view.discovery.ids.filter(id => !view.ids.includes(id))) {
+      choice.appendChild(new Option(sourceName(id) + ' · ' + tbSlideshowSourceState(view.inventory.get(id)), id));
+    }
+  }
+  const add = el('tbAddSlideshowSource');
+  add.disabled = !editable || !choice.options.length || view.ids.length >= SLIDESHOW_SOURCE_MAX;
+  choice.disabled = add.disabled;
+  el('tbSlideshowSourceEdit').hidden = !editable;
+  const changed = current && (info.ids.length !== view.ids.length || info.ids.some((id, i) => id !== view.ids[i]));
+  const removed = current && view.ids.some(id => !view.discovery.ids.includes(id));
+  el('tbSlideshowSourceWarning').textContent = editable && removed
+    ? 'Remove each deconfigured store explicitly before saving an ordered list.'
+    : editable && changed && !view.ids.length ? 'Add at least one source or choose Use default store.' : '';
+  el('tbSaveSlideshowSources').disabled = !editable || !changed || !view.ids.length || removed;
+  el('tbResetSlideshowSources').hidden = legacy;
+  el('tbDiscardSlideshowSources').disabled = !editable || !changed;
+}
+
+async function tbReadSlideshowSources() {
+  if (tbSourcesOperation || !tbConnected() || !(tbDeviceIdent?.protoMinor >= 15)) return;
+  const client = bleLib.stores;
+  if (tbSlideshowSourceClientBusy(client)) return;
+  const operation = tbSourcesOperation = { message: 'Reading slideshow sources…' };
+  tbSourcesView = null;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+  try {
+    const discovery = await client.discoverCurrent();
+    if (tbSourcesOperation !== operation) return;
+    if (!(discovery?.capabilities & OpenDisplayStores.CAP.SLIDESHOW)) {
+      tbSourcesMessage = 'This display has not confirmed support for ordered slideshow sources.';
+      return;
+    }
+    const info = await client.slideshowInfo();
+    const inventory = new Map();
+    for (const id of discovery.ids) {
+      if (tbSourcesOperation !== operation || client.discovery !== discovery) break;
+      inventory.set(id, await client.info(id));
+    }
+    if (tbSourcesOperation !== operation) return;
+    if (client.discovery !== discovery) throw new Error('Storage changed while reading slideshow sources. Read them again.');
+    tbSourcesView = { client, discovery, info, inventory, ids: [...info.ids] };
+    tbSourcesMessage = '';
+  } catch (error) {
+    if (tbSourcesOperation === operation) tbSourcesMessage = error.message;
+  } finally {
+    if (tbSourcesOperation === operation) {
+      tbSourcesOperation = null;
+      tbRenderSlideshowSources();
+    }
+  }
+}
+
+async function tbSaveSlideshowSources(reset = false) {
+  const view = tbSourcesView;
+  if (!view || tbSourcesOperation || view.client.discovery !== view.discovery || !view.client.owner ||
+      tbSlideshowSourceClientBusy(view.client)) return;
+  const { SLIDESHOW_MODE } = OpenDisplayStores;
+  const mode = reset ? SLIDESHOW_MODE.LEGACY : SLIDESHOW_MODE.ORDERED;
+  const ids = reset ? [] : [...view.ids];
+  if (mode === view.info.mode && ids.length === view.info.ids.length &&
+      ids.every((id, i) => id === view.info.ids[i])) return;
+  if (reset) {
+    if (!window.confirm('Use the default slideshow store on ' + (toolboxDeviceName() || 'this display') +
+      ' and clear the saved source order?')) return;
+  } else if (!ids.length || ids.some(id => !view.discovery.ids.includes(id))) return;
+
+  const operation = tbSourcesOperation = { message: 'Saving slideshow sources…' };
+  const ble = bleLib, connection = ble._storeConnection;
+  const sameConnection = () => bleLib === ble && ble._storeConnection === connection;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+  let saved = false, message = '';
+  try {
+    const preference = await view.client.configureSlideshow(view.info, mode, ids);
+    saved = true;
+    message = 'Slideshow sources were saved. Read them again to update slideshow status.';
+    if (tbSourcesOperation !== operation || !sameConnection()) return;
+    tbSourcesView = null;
+    const info = await view.client.slideshowInfo();
+    if (tbSourcesOperation !== operation || !sameConnection() || view.client.discovery !== view.discovery) return;
+    tbSourcesView = { ...view, info, ids: [...info.ids] };
+    message = info.mode === preference.mode && info.ids.length === preference.ids.length &&
+      info.ids.every((id, i) => id === preference.ids[i])
+      ? 'Slideshow sources saved.' : 'Slideshow sources changed after saving. The current selection is shown.';
+  } catch (error) {
+    if (!saved) {
+      message = error.kind === 'ambiguous' ? 'The save result is uncertain. Reconnect and read slideshow sources before trying again.'
+        : error.message + ' Read slideshow sources again before retrying.';
+    }
+  } finally {
+    if (tbSourcesOperation === operation) {
+      tbSourcesOperation = null;
+      if (tbSourcesView === view) tbSourcesView = null;
+      if (sameConnection()) tbSourcesMessage = message;
+      tbRenderSlideshowSources();
+    } else if (sameConnection() || (bleLib === ble && !tbConnected() && ble._storeConnection === operation.disconnected)) {
+      tbFlash(message);
+    }
   }
 }
 
@@ -1393,6 +1598,20 @@ function tbInitV3() {
   };
   on('tbReadStoreBindings', tbLoadStoreBindings);
   on('tbSaveStoreBindings', tbSaveStoreBindings);
+  on('tbReadSlideshowSources', tbReadSlideshowSources);
+  on('tbSaveSlideshowSources', () => tbSaveSlideshowSources());
+  on('tbResetSlideshowSources', () => tbSaveSlideshowSources(true));
+  on('tbAddSlideshowSource', () => {
+    const choice = document.getElementById('tbSlideshowSourceChoice');
+    if (choice.disabled || !tbSourcesView || tbSourcesView.client.discovery !== tbSourcesView.discovery) return;
+    tbSourcesView.ids.push(Number(choice.value));
+    tbRenderSlideshowSources();
+  });
+  on('tbDiscardSlideshowSources', () => {
+    if (!tbSourcesView || tbSourcesOperation) return;
+    tbSourcesView.ids = [...tbSourcesView.info.ids];
+    tbRenderSlideshowSources();
+  });
   on('tbHomeBackupBtn', guard(tbBackupConfig));
   on('tbHomeRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('editorBackupBtn', guard(tbBackupConfig));

@@ -628,3 +628,40 @@ test('a binding save goes through the sealed config writer with the live securit
   assert.deepEqual(kept[1].body, P.walk(before).packets[1].body);
   assert.deepEqual(w.ble.lastWrittenConfig, next);
 });
+
+test('a source save excludes config preflight and a later config write clears the source view', async () => {
+  const config = P.buildBlob([sysPkt()]);
+  const w = world({ dev: new RefDevice({ config }), bindings: true, answers: [() => ({ button: 'no_key' })] });
+  await w.connect();
+  const client = w.ble.stores;
+  const discovery = { ids: [7] };
+  const info = { mode: 0, ids: [] };
+  Object.defineProperties(client, {
+    discovery: { value: discovery },
+    owner: { value: true },
+  });
+  let complete;
+  client.configureSlideshow = () => new Promise(resolve => { complete = resolve; });
+  client.slideshowInfo = async () => ({ mode: 1, ids: [7] });
+  let checked = 0, finishPreflight;
+  w.ctx.tbGuardStorageBindings = async blob => {
+    if (++checked === 1) await new Promise(resolve => { finishPreflight = resolve; });
+    return blob;
+  };
+  const preparing = w.ble.writeConfig(config);
+  assert.equal(typeof finishPreflight, 'function');
+  w.ctx.configureRunning = false;
+  w.ctx.sourceView = { client, discovery, info, ids: [7] };
+  const save = vm.runInContext('tbSourcesView = sourceView; tbSaveSlideshowSources()', w.ctx);
+  assert.equal(typeof complete, 'function');
+  finishPreflight();
+  await assert.rejects(preparing, /Wait for the slideshow source request/);
+  await assert.rejects(w.ble.writeConfig(config), /Wait for the slideshow source request/);
+  assert.equal(checked, 1, 'a new config write must stop before preflight touches the connection');
+  complete({ mode: 1, ids: [7] });
+  await save;
+  assert.equal(vm.runInContext('tbSourcesView.info.mode', w.ctx), 1);
+  await w.ble.writeConfig(config);
+  assert.equal(checked, 2);
+  assert.equal(vm.runInContext('tbSourcesView', w.ctx), null);
+});
