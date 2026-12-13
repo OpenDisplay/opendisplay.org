@@ -19,6 +19,10 @@ const FUNCTIONS = [
 ];
 const CONSTANTS = ['OD_COMM_MODE_WIFI', 'OD_LED_FLAG_BUTTON_PRESS', 'OD_BUZZER_FLAG_BUTTON_PRESS'];
 
+function compositionSource() {
+  return CONSTANTS.map(constant).concat(FUNCTIONS.map(cut)).join('\n');
+}
+
 function storageSource() {
   return [constant('TB_ONE_SD_CARD'), ...[
     'editorFlashByte', 'editorIsSdCard', 'tbStorageConfigError', 'tbAssertStorageConfig',
@@ -97,14 +101,14 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
       if (!d) return;
       const t = V3.displayPanelIcType(d, gen, cls);
       const entry = driveDb ? V3.driveEntryFor(driveDb, t, cls) : null;
-      ctx.instances.packets = V3.syncDrivePackets(ctx.instances.packets, entry, gen, () => 'u', cls);
+      ctx.instances.packets = V3.syncDrivePackets(ctx.instances.packets, entry, gen, () => 'u', cls, ctx.simpleConfigSelections.driverBoard, d);
       const disp = ctx.instances.packets.find(p => String(p.pid) === '32' && p.fields);
       const change = disp && V3.v3DisplayFields(disp.fields, entry, gen);
       if (change) disp.fields = Object.assign({}, disp.fields, change.fields);
     }
   };
   vm.createContext(ctx);
-  const src = storageSource() + '\n' + CONSTANTS.map(constant).join('\n') + '\n' + FUNCTIONS.map(cut).join('\n')
+  const src = storageSource() + '\n' + compositionSource()
     + '\nthis.__api = { mergeSimpleConfigToFull, collectPacketBytes };';
   vm.runInContext(src, ctx);
   // collectPacketBytes reads the version from the builder container.
@@ -128,4 +132,4 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
   };
 }
 
-module.exports = { makeToolbox, schemaOf, cut, storageSource };
+module.exports = { makeToolbox, schemaOf, cut, storageSource, compositionSource };

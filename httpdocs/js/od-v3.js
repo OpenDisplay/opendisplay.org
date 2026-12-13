@@ -46,7 +46,7 @@
   const PID = Object.freeze({
     SYSTEM: '1', MANUFACTURER: '2', POWER: '4', DISPLAY: '32',
     DISPLAY_MODE: '174', DISPLAY_LUT: '175', DISPLAY_CALIBRATION: '176', DISPLAY_PANEL: '177',
-    ACTION_TABLE: '178', DISPLAY_CONTROLLER: '179'
+    ACTION_TABLE: '178', DISPLAY_CONTROLLER: '179', DISPLAY_CANDIDATE: '180', DISPLAY_ALT: '181'
   });
   /** 0xAE-0xB1: the packets that describe ONE panel. 0xB2 (actions) is not panel data. */
   const DRIVE_PIDS = Object.freeze(['174', '175', '176', '177']);
@@ -62,6 +62,10 @@
     return n == null ? null : String(n);
   }
   function isDrivePid(pid) { return DRIVE_PIDS.includes(normalizePid(pid)); }
+  function isPanelCandidatePid(pid) {
+    const id = normalizePid(pid);
+    return id === PID.DISPLAY_CANDIDATE || id === PID.DISPLAY_ALT;
+  }
   function isBurnedPid(pid) { return Object.prototype.hasOwnProperty.call(BURNED_SIZES, normalizePid(pid)); }
 
   // ---- firmware generation gate --------------------------------------------
@@ -1114,33 +1118,119 @@
   }
 
   // ---- drive packets in a config ---------------------------------------------
+  function unreadablePanelData(packets) {
+    return packets?.some(p => p.rawTail != null && hexToBytes(p.rawTail).some(b => isPanelCandidatePid(b)))
+      ? 'The panel data can’t be changed because part of the configuration can’t be read.' : null;
+  }
+  function panelOwner(p) { return p && p.raw != null ? hexToBytes(p.raw.slice(0, 2))[0] : undefined; }
+  function displayInstance(p) { return num(p?.fields?.instance_number) ?? 0; }
+  function panelOwners(packets) {
+    return new Set((packets || []).filter(p => p?.fields && normalizePid(p.pid) === PID.DISPLAY).map(displayInstance));
+  }
+  function isPanelDrivePacket(p) {
+    return p?.raw != null && (isDrivePid(p.pid) || normalizePid(p.pid) === PID.DISPLAY_CONTROLLER);
+  }
+  function orphanedDrivePackets(packets) {
+    const owners = panelOwners(packets);
+    return (packets || []).filter(p => isPanelDrivePacket(p) && !owners.has(panelOwner(p)));
+  }
+  function replacesPanel(p) {
+    return p && p.raw != null && [PID.DISPLAY_PANEL, PID.DISPLAY_MODE, PID.DISPLAY_CONTROLLER].includes(normalizePid(p.pid));
+  }
+  function stalePanelCandidates(packets, changes) {
+    const owners = panelOwners(packets);
+    const replaced = new Set(changes.filter(replacesPanel).map(panelOwner));
+    return (packets || []).filter(p => isPanelCandidatePid(p?.pid)
+      && (replaced.has(panelOwner(p)) || !owners.has(panelOwner(p))));
+  }
+  function stampPanelPacket(p, instance) {
+    if (!instance || !p.raw) return p;
+    const b = hexToBytes(p.raw);
+    b[0] = instance;
+    if (normalizePid(p.pid) === PID.DISPLAY_ALT) b[2] = instance;
+    return { ...p, raw: bytesToHex(b) };
+  }
+  function panelModeContract(pid, b) {
+    if (pid === PID.DISPLAY_PANEL) {
+      return b.length >= 13 ? (b[1] & 4) + ':' + bytesToHex(b.subarray(7, 11)) : null;
+    }
+    const mode = parseModeBody(b);
+    return mode ? bytesToHex(b.subarray(14, 16)) + ':' + bytesToHex(mode.tail) : null;
+  }
+  /** The alternate uses the default's colour map and wire mode contract. */
+  function panelCandidatesFor(board, display, entry, cls, defaults, instance = 0) {
+    const packets = board?.panelCandidates?.[display?.id];
+    const panel = num(display?.drive?.[cls]?.panel_ic_type);
+    if (!packets || board.driveClass !== cls || panel !== num(entry.panelIcType)) return [];
+    const own = defaults.filter(p => panelOwner(p) === instance);
+    if (own.some(p => normalizePid(p.pid) === PID.DISPLAY_CONTROLLER)) return [];
+    for (const p of packets) {
+      if (p.pid !== PID.DISPLAY_ALT) continue;
+      const b = hexToBytes(p.raw);
+      const id = String(b[1]), body = b.subarray(2);
+      if (id === PID.DISPLAY_LUT) continue;
+      const reference = own.find(q => normalizePid(q.pid) === id
+        && (id !== PID.DISPLAY_MODE || hexToBytes(q.raw.slice(0, 4))[1] === body[1]));
+      if (!reference || panelModeContract(id, body) !== panelModeContract(id, hexToBytes(reference.raw))) return [];
+    }
+    return packets.map(p => stampPanelPacket(p, instance));
+  }
+  function findPanelCandidatePreset(packets, presets, panel, cls) {
+    const mfr = findPacket(packets, PID.MANUFACTURER)?.fields;
+    const system = findPacket(packets, PID.SYSTEM)?.fields;
+    const display = findPacket(packets, PID.DISPLAY)?.fields;
+    const matches = [];
+    let related = false;
+    if (unreadablePanelData(packets) || !mfr || !system || !display || num(mfr.manufacturer_id) == null
+        || num(mfr.board_type) == null) return { match: null, related };
+    for (const board of presets?.driverBoards || []) {
+      if (!board.panelCandidates || !['manufacturer_id', 'board_type'].every(k =>
+        num(mfr[k]) === num(board.manufacturerData?.[k]))) continue;
+      for (const preset of presets.displays || []) {
+        if (!board.panelCandidates[preset.id] || num(preset.drive?.[board.driveClass]?.panel_ic_type) !== panel) continue;
+        related = true;
+        const previous = num(display.panel_ic_type);
+        if (num(mfr.board_revision) === num(board.manufacturerData.board_revision)
+            && [0, num(board.index)].includes(num(mfr.simple_config_driver_index) ?? 0)
+            && [0, num(preset.index)].includes(num(mfr.simple_config_display_index) ?? 0)
+            && num(system.ic_type) != null && num(system.ic_type) === num(board.systemConfig?.ic_type) && board.driveClass === cls
+            && (previous === panel || previous != null && previous === num(preset.panelIcType))
+            && ['pixel_width', 'pixel_height', 'color_scheme'].every(k => num(display[k]) != null && num(display[k]) === num(preset.config[k]))) {
+          matches.push({ board, display: preset });
+        }
+      }
+    }
+    return { match: matches.length === 1 ? matches[0] : null, related };
+  }
+
   function drivePacketsOf(packets) { return (packets || []).filter(p => p && p.raw != null && isDrivePid(p.pid)); }
   function hasPanelPacket(packets) { return drivePacketsOf(packets).some(p => normalizePid(p.pid) === PID.DISPLAY_PANEL); }
   function hasModePacket(packets) { return drivePacketsOf(packets).some(p => normalizePid(p.pid) === PID.DISPLAY_MODE); }
 
   /**
    * Make a config's drive packets match `entry` (the selected panel) for generation `gen`.
-   * - Always removes EVERY 0xAE-0xB1 and 0xB3 packet: they all describe the previously configured
-   *   panel, whether a preset or the device put them there. `entry` may be a nativeDriveEntry().
+   * Replaces the preset display's default and alternate data. Other displays keep their data.
    * - v3: removes burned 0x2E-0x31 (ignored by 3.x, up to 850 B against a 3120 B cap) and appends
    *   the entry's packets.
    * - v2 / unknown: adds nothing, keeps burned packets byte-for-byte.
    * 0xB2 and every other packet are left untouched.
    */
-  function syncDrivePackets(packets, entry, gen, makeUid, cls) {
+  function syncDrivePackets(packets, entry, gen, makeUid, cls, board, display) {
     const uid = makeUid || (() => Math.random().toString(36).slice(2, 10));
     const v3 = isConfigDriven(gen);
+    const owners = panelOwners(packets);
     const kept = (packets || []).filter(p => {
-      if (isDrivePid(p.pid) && p.raw != null) return false;
-      // A built-in controller's 0xB3 belongs to the previously configured panel as well.
-      if (normalizePid(p.pid) === PID.DISPLAY_CONTROLLER && p.raw != null) return false;
+      const instance = panelOwner(p);
+      if ((instance === 0 || !owners.has(instance)) && p.raw != null
+          && (isPanelDrivePacket(p) || isPanelCandidatePid(p.pid))) return false;
       if (v3 && isBurnedPid(p.pid)) return false;
       return true;
     });
     // Packets that do not run on the device's class (no class given = the restrictive one)
     // are not added: the device would refuse them and stay blank anyway.
     if (v3 && entry && entry.usable !== false && entry.packets && checkDrivePacketsFit(entry.packets, cls).ok) {
-      for (const dp of entry.packets) kept.push({ uid: uid(), pid: dp.pid, raw: dp.raw, fields: {}, _simpleDrive: true });
+      const alternate = panelCandidatesFor(board, display, entry, cls, entry.packets);
+      for (const dp of [...entry.packets, ...alternate]) kept.push({ ...dp, uid: uid(), fields: {}, _simpleDrive: true });
     }
     return kept;
   }
@@ -1187,6 +1277,10 @@
       const cls = ['command', 'IT8951', 'parallel'][b[2]] || ('class ' + b[2]);
       out.kind = 'display_controller'; out.instance = b[0]; out.controllerClass = cls;
       out.text = `Display controller (${cls})`;
+    } else if (isPanelCandidatePid(pid)) {
+      out.kind = id === 0xB4 ? 'display_candidate' : 'display_alt';
+      out.instance = b[0];
+      out.text = id === 0xB4 ? 'Panel identification check' : 'Alternate panel data';
     } else {
       out.kind = 'unknown'; out.text = `Packet ${out.id} (${b.length} bytes)`;
     }
@@ -1299,19 +1393,37 @@
    */
   function planMigration(opts = {}) {
     const plan = planDriveMigration(opts);
-    if (plan.native || !isConfigDriven(opts.gen)) return plan;
+    if (!isConfigDriven(opts.gen)) return plan;
     // Firmware 3.2: 0x20 must also carry the panel's frame layout, and scheme 8 is retired.
     const disp = findPacket(opts.packets, PID.DISPLAY);
     if (!disp) return plan;
     const entry = plan.entry || (plan.panelIcType != null ? driveEntryFor(opts.db, plan.panelIcType, plan.targetClass) : null);
-    const change = v3DisplayFields(disp.fields, entry, opts.gen);
-    if (!change) return plan;
-    plan.display = change;
-    if (!plan.needed) {
-      plan.needed = true;
-      plan.reason = num(disp.fields.color_scheme) === SCHEME_BWGBRY_SPLIT
-        ? 'colour scheme 8 is retired: firmware 3.2 refuses uploads until the display settings use colour scheme 4 with frame split "halves"'
-        : 'the display settings do not carry this panel\'s frame layout (firmware 3.2)';
+    const change = !plan.native && v3DisplayFields(disp.fields, entry, opts.gen);
+    if (change) {
+      plan.display = change;
+      if (!plan.needed) {
+        plan.needed = true;
+        plan.reason = num(disp.fields.color_scheme) === SCHEME_BWGBRY_SPLIT
+          ? 'colour scheme 8 is retired: firmware 3.2 refuses uploads until the display settings use colour scheme 4 with frame split "halves"'
+          : 'the display settings do not carry this panel\'s frame layout (firmware 3.2)';
+      }
+    }
+    if (!plan.needed || plan.blocked) return plan;
+    const unreadable = [...plan.remove, ...plan.add].some(replacesPanel) && unreadablePanelData(opts.packets);
+    if (unreadable) return { ...plan, blocked: true, reason: unreadable };
+    const instance = displayInstance(disp);
+    plan.add = plan.add.map(p => stampPanelPacket(p, instance));
+    plan.remove.push(...stalePanelCandidates(opts.packets, [...plan.remove, ...plan.add]));
+    if (!plan.native && plan.add.length && entry) {
+      const { match, related } = findPanelCandidatePreset(opts.packets, opts.presets, num(entry.panelIcType), plan.targetClass);
+      if (match) {
+        const defaults = opts.packets.filter(p => !plan.remove.includes(p)).concat(plan.add);
+        const alternate = panelCandidatesFor(match.board, match.display, entry, plan.targetClass, defaults, instance);
+        if (alternate.length) plan.add.push(...alternate);
+        else plan.alternateNote = 'Alternate panel data was left out because it does not match the panel settings.';
+      } else if (related) {
+        plan.alternateNote = 'Alternate panel data was left out because the board or display could not be matched to one preset.';
+      }
     }
     return plan;
   }
@@ -1329,9 +1441,14 @@
     const remapped = disp && panelIcType == null && t !== num(disp.fields.panel_ic_type);
     if (!disp && panelIcType == null) { plan.reason = 'no display configured'; return plan; }
     const burned = (packets || []).filter(p => isBurnedPid(p.pid));
-    const missing = !hasPanelPacket(packets) || !hasModePacket(packets);
+    const own = (packets || []).filter(p => panelOwner(p) === displayInstance(disp));
+    const missing = !hasPanelPacket(own) || !hasModePacket(own);
     const native = nativeControllerFor(db, t);
-    if (native) return planNativeController(plan, packets, native, burned, { chip, builtinDriver, deviceSaysNeedsMigration });
+    if (native) {
+      planNativeController(plan, own, native, burned, { chip, builtinDriver, deviceSaysNeedsMigration });
+      if (plan.add.length) plan.remove.push(...orphanedDrivePackets(packets));
+      return plan;
+    }
     if (!panelNeedsDriveData(t)) {
       plan.reason = 'this panel is not driven by drive packets';
       if (burned.length) { plan.needed = true; plan.remove = burned; plan.reason = 'remove burned lab packets'; }
@@ -1339,7 +1456,7 @@
     }
     // Drive packets already present but not runnable on this class (e.g. default-class data on a
     // BG22): they must be replaced, the device refuses them.
-    const present = drivePacketsOf(packets);
+    const present = drivePacketsOf(own);
     const presentFit = present.length ? checkDrivePacketsFit(present, cls) : { ok: true };
     if (!missing && presentFit.ok && !deviceSaysNeedsMigration && panelIcType == null && !remapped) {
       if (burned.length) { plan.needed = true; plan.remove = burned; plan.reason = 'remove burned lab packets'; }
@@ -1359,7 +1476,7 @@
     plan.reason = missing ? 'config has no drive packets (carried over from 2.x)'
       : !presentFit.ok ? 'stored drive packets do not run on this target (' + presentFit.problems.join('; ') + ')'
       : 'device asked for migration';
-    plan.remove = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid)));
+    plan.remove = [...new Set(burned.concat(present, orphanedDrivePackets(packets)))];
     plan.add = entry.packets.map(p => Object.assign({}, p, { summary: decodeDrivePacket(p.pid, p.raw) }));
     return plan;
   }
@@ -1390,7 +1507,7 @@
    * @returns {{packets:Array, dropped:Array<{modeIndex:number,name:string}>}}
    */
   function dropModesNeedingWindow(packets) {
-    const dropped = [], out = [];
+    const dropped = [], out = [], owners = new Set();
     for (const p of packets || []) {
       if (p && p.raw != null && normalizePid(p.pid) === PID.DISPLAY_MODE) {
         const b = hexToBytes(p.raw);
@@ -1398,12 +1515,15 @@
         if (m && !m.native && !m.compressed && walkSequence(m.seq).window) {
           const d = decodeDrivePacket(p.pid, p.raw);
           dropped.push({ modeIndex: d.modeIndex, name: d.modeName });
+          owners.add(b[0]);
           continue;
         }
       }
       out.push(p);
     }
-    return { packets: out, dropped };
+    const unreadable = dropped.length && unreadablePanelData(packets);
+    if (unreadable) throw new Error(unreadable);
+    return { packets: out.filter(p => !isPanelCandidatePid(p?.pid) || !owners.has(panelOwner(p))), dropped };
   }
   function planNativeController(plan, packets, native, burned, { chip, builtinDriver, deviceSaysNeedsMigration }) {
     plan.native = true;
@@ -1418,7 +1538,7 @@
     // palettes belong to it; every other drive packet (a sequence mode, 0xAF, other 0xB0, 0xB1)
     // does not.
     const natModes = nativeModeIndexes(packets);
-    const stale = (packets || []).filter(p => isBurnedPid(p.pid) || (p.raw != null && isDrivePid(p.pid)
+    const stale = burned.concat((packets || []).filter(p => p.raw != null && isDrivePid(p.pid)
       && !isNativeModePacket(p) && !isNativeCalibrationPacket(p, natModes)));
     if (has && builtinDriver !== false && !deviceSaysNeedsMigration) {
       if (stale.length) { plan.needed = true; plan.remove = stale; plan.reason = 'remove packets a native-controller panel does not use'; }
@@ -1441,8 +1561,10 @@
     if (!fit.ok) throw new Error('Refusing to write drive data that does not run on this target: ' + fit.problems.join('; ') + '.');
     const uid = makeUid || (() => Math.random().toString(36).slice(2, 10));
     const drop = new Set(plan.remove || []);
+    for (const p of stalePanelCandidates(packets, [...drop, ...(plan.add || [])])) drop.add(p);
     const out = (packets || []).filter(p => !drop.has(p));
-    for (const p of plan.add || []) out.push({ uid: uid(), pid: p.pid, raw: p.raw, fields: {}, _simpleDrive: true });
+    for (const p of plan.add || []) out.push({ uid: uid(), pid: p.pid, raw: p.raw, fields: {}, _simpleDrive: true,
+      ...(p.number != null ? { number: p.number } : {}) });
     if (plan.panelIcType != null) {
       const disp = findPacket(out, PID.DISPLAY);
       if (disp && num(disp.fields.panel_ic_type) !== plan.panelIcType) {
@@ -1457,6 +1579,7 @@
   }
   function describePlan(plan) {
     const lines = plan.display && plan.display.lines ? plan.display.lines.slice() : [];
+    if (plan.alternateNote) lines.push(plan.alternateNote);
     for (const p of plan.add || []) lines.push('Add: ' + (p.summary ? p.summary.text : decodeDrivePacket(p.pid, p.raw).text));
     for (const p of plan.remove || []) {
       const id = Number(normalizePid(p.pid));
@@ -1501,7 +1624,8 @@
         if (o + 4 > end) { res.error = 'truncated header'; return res; }
         const len = bytes[o + 2] | (bytes[o + 3] << 8);
         if (o + 4 + len > end) { res.error = 'truncated 0x' + id.toString(16); return res; }
-        res.packets.push({ id, lengthPrefixed: true, body: bytesToHex(bytes.subarray(o + 4, o + 4 + len)) });
+        res.packets.push({ id, lengthPrefixed: true, body: bytesToHex(bytes.subarray(o + 4, o + 4 + len)),
+          ...(isPanelCandidatePid(id) ? { number: bytes[o] } : {}) });
         o += 4 + len;
         continue;
       }
@@ -1513,6 +1637,14 @@
     }
     res.ok = true;
     return res;
+  }
+  function checkConfigIndex(bytes, legacySize, target) {
+    const { packets } = walkConfig(bytes, legacySize);
+    const count = packets.filter(p => p.body.length && (
+      isDrivePid(p.id) || p.id === Number(PID.ACTION_TABLE) || p.id === Number(PID.DISPLAY_ALT)
+      || (target === 'esp32' && p.id === Number(PID.DISPLAY_CONTROLLER)))).length;
+    return { ok: count <= 32 || !packets.some(p => isPanelCandidatePid(p.id)), count, message: 'This configuration needs room for ' + count
+      + ' panel and action records. The device has room for 32.' };
   }
   /**
    * Did the device store what we wrote? Byte equality first; otherwise packet-by-packet
@@ -1531,6 +1663,8 @@
     }
     for (let i = 0; i < s27a.length; i++) if (!sameSec27(s27a[i].body, s27b[i].body)) return { equal: false, reason: 'packet 0x27 differs' };
     const key = p => p.id + ':' + p.body;
+    const candidates = w => w.packets.filter(p => isPanelCandidatePid(p.id)).map(key).join(',');
+    if (candidates(wa) !== candidates(wb)) return { equal: false, reason: 'alternate panel data differs' };
     const not27 = p => p.id !== 0x27;
     const ka = wa.packets.filter(not27).map(key).sort(), kb = wb.packets.filter(not27).map(key).sort();
     if (ka.length !== kb.length) return { equal: false, reason: `packet count differs (${ka.length} written, ${kb.length} read back)` };
@@ -1810,7 +1944,7 @@
 
   return {
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
-    num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isBurnedPid,
+    num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isPanelCandidatePid, isBurnedPid, unreadablePanelData,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
     firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, factoryRecordUsed, nrfDfuWithRecord, hexWithRecord, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
@@ -1822,9 +1956,9 @@
     buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
     decodeDrivePacket, codeMapFromPackets, wireMapFromCodeMap,
-    identifyPreset, planMigration, applyMigration, describePlan,
+    identifyPreset, findPanelCandidatePreset, planMigration, applyMigration, describePlan,
     FRAME_LAYOUT_FIELDS, frameLayoutOfEntry, frameLayoutOfFields, v3DisplayFields, v2DisplayFields,
-    crc16ccitt, outerCrc, walkConfig, compareConfigs, sameSec27, verifyDriveReadback,
+    crc16ccitt, outerCrc, walkConfig, checkConfigIndex, compareConfigs, sameSec27, verifyDriveReadback,
     parseReadIdent, NACK, explainNack,
     isOpenDisplayTarget, STANDARD_PROTO_MINOR, FW_FLAG, ERR_CONFIG_READ_ONLY, MANUFACTURER_FIRMWARE_FLAGS_OFFSET, firmwareFlagsOf, manufacturerIdOf,
     firmwareKind, standardPermissions, manufacturerInfo, preserveFirmwareFlags, honoursFrameLayout, parseActionInfo, RECONNECT_AFTER_CONFIG_MS,

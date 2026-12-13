@@ -356,13 +356,24 @@ function tbAnnotateDisplayOptions() {
   }
 }
 /** Hook for mergeSimpleConfigToFull: make the drive packets match the selected display. */
-function tbSyncDrivePackets() {
+function tbSyncDrivePackets(candidateSource) {
   const d = simpleConfigSelections && simpleConfigSelections.display;
   if (!d) return;
   const gen = tbTargetGeneration();
+  const cls = tbTargetClass();
   const entry = tbDriveEntryFor(d) || tbNativeEntryFor(d);
+  const board = simpleConfigSelections.driverBoard;
+  let candidateBoard = board;
+  if (candidateSource && board?.panelCandidates?.[d.id] && entry) {
+    const { match } = V3.findPanelCandidatePreset(candidateSource, simpleConfigPresets, entry.panelIcType, cls);
+    if (match?.board !== board || match.display !== d) candidateBoard = null;
+  }
   instances.packets = V3.syncDrivePackets(instances.packets, entry, gen,
-    () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tbTargetClass());
+    () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cls, candidateBoard, d);
+  if (board?.panelCandidates?.[d.id] && V3.isConfigDriven(gen)
+      && !instances.packets.some(p => V3.isPanelCandidatePid(p.pid) && p.raw?.startsWith('00'))) {
+    addLog('Alternate panel data was left out because it does not match the panel settings.', 'info');
+  }
   // Firmware 3.2: the 0x20 the preset writes carries the panel's frame layout, and colour scheme
   // 4 + frame split "halves" in place of the retired scheme 8. 2.x keeps the preset as it is.
   const disp = instances.packets.find(p => String(p.pid) === '32' && p.fields);
@@ -451,14 +462,18 @@ function tbAssertConfigurable() {
 function tbAssertConfigFits(bytes) {
   tbAssertConfigurable();
   const c = tbCheckConfigSize(bytes.length);
-  const d = c.ok ? tbCheckDriveFit() : { ok: true };
-  const sx = c.ok && d.ok ? tbCheckSecrets() : { ok: true };
-  if (!c.ok || !d.ok || !sx.ok) {
-    const err = new Error(!c.ok ? c.message : !d.ok ? d.message : sx.message);
-    err.tbFriendly = true;
-    throw err;
+  for (const check of [() => c, () => tbCheckConfigIndex(bytes), tbCheckDriveFit, tbCheckSecrets]) {
+    const result = check();
+    if (!result.ok) {
+      const err = new Error(result.message);
+      err.tbFriendly = true;
+      throw err;
+    }
   }
   return c;
+}
+function tbCheckConfigIndex(bytes) {
+  return V3.checkConfigIndex(bytes, tbLegacySize, tbMigrationFacts().chip);
 }
 
 // ---- schema-derived legacy sizes for the byte-level walker ----------------------
@@ -681,7 +696,7 @@ function tbApplyCurrentPreset(ident) {
   const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
   applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
   instances.packets = old.filter(p => !owned.has(String(p.pid)));
-  mergeSimpleConfigToFull({ hardwareOnly: true });
+  mergeSimpleConfigToFull({ hardwareOnly: true, candidateSource: old });
   const ext = instances.packets.find(p => String(p.pid) === '44');
   if (ext && oldExt && oldExt.fields) {
     for (const k of TB_USER_EXTENDED_FIELDS) {
@@ -776,7 +791,8 @@ async function tbMigrateIfNeeded(opts = {}) {
   // never wait on a silent opcode). Without it the config check and the chip family decide.
   await tbRefreshIdent();
   const targetClass = tbTargetClass();
-  let plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, deviceSaysNeedsMigration: tbDeviceSaysNeedsMigration(), targetClass, ...tbMigrationFacts() });
+  let plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, presets: simpleConfigPresets,
+    deviceSaysNeedsMigration: tbDeviceSaysNeedsMigration(), targetClass, ...tbMigrationFacts() });
   if (!plan.needed) return 'none';
   const ident = V3.identifyPreset(instances.packets, simpleConfigPresets);
   const name = toolboxDeviceName() || 'This display';
@@ -791,7 +807,8 @@ async function tbMigrateIfNeeded(opts = {}) {
     });
     if (!ans.ok) return 'declined';
     const d = simpleConfigPresets.displays.find(x => x.id === ans.pick);
-    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, panelIcType: d && V3.displayPanelIcType(d, gen, targetClass), targetClass, ...tbMigrationFacts() });
+    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, presets: simpleConfigPresets,
+      panelIcType: d && V3.displayPanelIcType(d, gen, targetClass), targetClass, ...tbMigrationFacts() });
   }
   if (plan.blocked) {
     await tbAskMigration({ title: 'This display can’t be driven by firmware 3.x yet', text: plan.reason, infoOnly: true });
@@ -1108,6 +1125,8 @@ function tbFactoryConfigBytes() {
   if (secrets.length) { addLog('Not installed with the firmware: the settings contain ' + secrets.join(', ') + '.', 'info'); return null; }
   const bytes = collectPacketBytes();
   if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
+  const index = tbCheckConfigIndex(bytes);
+  if (!index.ok) { tbFlash(index.message); return null; }
   return Uint8Array.from(bytes);
 }
 /**

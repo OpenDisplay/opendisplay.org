@@ -77,6 +77,7 @@ function runPresetScript(script, fn, doc) {
 test('sync slim keeps v1 and v2 board fields and packets, strips framed_hex, and rejects v3', () => {
   for (const version of [1, 2]) {
     const fixture = flashPresets(version);
+    if (version === 2) fixture.boards[0].panel_candidates = { panel: [{ id: 180, number: 0, body_hex: '000601000912010000ffff' }] };
     fixture.displays.push({ id: 'panel', drive: { default: { packets: [], framed_hex: '' } } });
     const result = runPresetScript('sync-simple-config-presets.py', 'slim', fixture);
     assert.equal(result.status, 0, result.stderr);

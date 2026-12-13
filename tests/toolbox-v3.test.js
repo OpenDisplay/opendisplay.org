@@ -44,6 +44,7 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
       d._onShow = (dlg) => {
         const n = asked.length;
         asked.push({ title: dlg.querySelector('#tbMigrateTitle').textContent, ok: dlg.querySelector('#tbMigrateOk').textContent, lines: [] });
+        if (pick) dlg.querySelector('#tbMigratePick').value = pick;
         const a = Array.isArray(answer) ? answer[n] : answer;
         setImmediate(() => {
           if (a === 'ok') dlg.querySelector('#tbMigrateForm').onsubmit({ preventDefault() {} });
@@ -525,7 +526,8 @@ test('H3: migrating a built-in controller panel passes the read-back check (0xB3
   const w = makeWorld({ packets: [
     { uid: 'a', pid: '1', fields: { ic_type: '0x2' } },
     { uid: 'b', pid: '2', fields: {} },
-    { uid: 'c', pid: '32', fields: { panel_ic_type: '3000' } }
+    { uid: 'c', pid: '32', fields: { panel_ic_type: '3000' } },
+    { uid: 'old', pid: '177', raw: '01000000000000000000000000', fields: {} }
   ] });
   assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
   const ids = V3.walkConfig(w.stored, id => SIZES[id] ?? null).packets.map(p => p.id);
@@ -655,9 +657,9 @@ const SD_NOR_ENABLED = 'Open More settings on the SD card and turn off "NOR enab
 const NOR_BYTES = '270001002b010000011200000000000000340000abcdef0000000000000000000000000000555b';
 const flashPacket = (type, fields = {}) => ({ id: '43', fields: { flash_ic_type: type, ...fields } });
 
-function makeStorageWorld() {
+function makeStorageWorld(page = {}, driveDoc = drive) {
   const { cut, schemaOf } = require('./helpers/toolbox-compose.js');
-  const w = makeWorld({ packets: [], page: { schema: schemaOf() } });
+  const w = makeWorld({ packets: [], driveDoc, page: { schema: schemaOf(), ...page } });
   const { ctx } = w;
   const downloads = [];
   const classes = { add() {}, toggle() {}, contains: () => false };
@@ -711,6 +713,124 @@ function makeStorageWorld() {
   w.importPackets = (...packets) => ctx.importJsonConfig({ packets });
   return Object.assign(w, { downloads, toolbar, notice, builder });
 }
+
+test('the editor round-trips panel alternatives verbatim and keeps their order after the defaults', () => {
+  const w = makeStorageWorld();
+  const { ctx } = w;
+  const raw = [
+    { id: '181', number: 23, body: '0x00b100' },
+    { id: '174', number: 9, body: '0x00' },
+    { id: '180', number: 24, body: '0x000601000912010000ffff' },
+    { id: '179', number: 25, body: '0x01' },
+    { id: '181', number: 26, body: '0x00ae00' }
+  ];
+  ctx.importJsonConfig({ packets: [], length_prefixed_packets: raw });
+  ctx.exportJsonConfig();
+  assert.deepEqual(w.exported.length_prefixed_packets.map(p => Number(p.id)), [174, 179, 181, 180, 181]);
+  const bytes = Uint8Array.from(ctx.collectPacketBytes());
+  const walk = V3.walkConfig(bytes);
+  assert.deepEqual(walk.packets.map(p => p.id), [174, 179, 181, 180, 181]);
+  const kept = walk.packets.filter(p => V3.isPanelCandidatePid(p.id)).map(p => [p.id, p.number, p.body]);
+  assert.deepEqual(kept, raw.filter(p => V3.isPanelCandidatePid(p.id)).map(p => [Number(p.id), p.number, p.body.slice(2)]));
+  ctx.parseRawBytes(bytes);
+  ctx.exportJsonConfig();
+  ctx.importJsonConfig(w.exported);
+  assert.deepEqual(Uint8Array.from(ctx.collectPacketBytes()), bytes);
+  ctx.instances.packets.reverse();
+  assert.equal(V3.compareConfigs(bytes, Uint8Array.from(ctx.collectPacketBytes())).equal, false);
+  ctx.importJsonConfig({ packets: [], length_prefixed_packets: [raw[1]] });
+  ctx.exportJsonConfig();
+  assert.equal(w.exported.length_prefixed_packets, undefined);
+});
+
+test('malformed panel data is skipped without losing the rest of a JSON import', () => {
+  const { ctx, flashes } = makeStorageWorld();
+  const packets = [{ id: '1', fields: { ic_type: '2' } }];
+  const valid = { id: '180', number: 9, body: '0x00' };
+  for (const list of [null, {}, [valid, null], [valid, { ...valid, id: 32 }], [valid, { ...valid, number: 256 }],
+    [valid, { ...valid, body: '0x123' }], [valid, { ...valid, body: 12 }], [valid, { ...valid, body: '00'.repeat(65536) }]]) {
+    ctx.importJsonConfig({ packets, length_prefixed_packets: list });
+    assert.deepEqual(Array.from(ctx.instances.packets, p => p.pid), ['1']);
+    assert.match(flashes.at(-1), /panel data in the file was left out/);
+  }
+});
+
+function alternateFixture() {
+  const from = presets.driverBoards.find(b => b.id === 'ee04');
+  const display = { ...presets.displays.find(d => d.id === 'ep29yr-168x384'), panelIcType: '999' };
+  const packets = display.drive[from.driveClass].packets;
+  const board = { ...from, panelCandidates: { [display.id]: [
+    { pid: '180', raw: '000601000912010000ffff' },
+    { pid: '181', raw: '00b1' + packets.find(p => p.pid === '177').raw },
+    { pid: '181', raw: '00ae' + packets.find(p => p.pid === '174' && p.raw.startsWith('0000')).raw }
+  ] } };
+  const stored = [
+    { pid: '1', fields: { ...board.systemConfig } }, { pid: '2', fields: { ...board.manufacturerData,
+      simple_config_driver_index: String(board.index), simple_config_display_index: String(display.index) } },
+    { pid: '32', fields: { ...display.config, panel_ic_type: String(display.drive[from.driveClass].panel_ic_type) } }
+  ];
+  const page = {
+    OpenDisplaySimplePresets: require('../httpdocs/js/od-simple-presets.js'),
+    simpleConfigPresets: { driverBoards: [board], displays: [display] },
+    simpleConfigSelections: { driverBoard: board, display, power: null }
+  };
+  return { page, stored, display };
+}
+
+test('migration writes the matching alternate with a known panel or after picking the display', async () => {
+  for (const choose of [false, true]) {
+    const { stored, display, page } = alternateFixture();
+    if (choose) stored[2].fields.panel_ic_type = display.panelIcType;
+    const w = makeWorld({ packets: stored, page, pick: display.id, driveDoc: null });
+    assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+    assert.equal(w.asked[0].title === 'Which display is connected?', choose);
+    assert.deepEqual(V3.walkConfig(w.stored, id => SIZES[id] ?? null).packets.filter(p => V3.isPanelCandidatePid(p.id))
+      .map(p => p.id), [180, 181, 181]);
+  }
+});
+
+test('a recommended preset only adds an alternate if the original settings match', async () => {
+  const { compositionSource } = require('./helpers/toolbox-compose.js');
+  for (const matching of [true, false]) {
+    const { stored, page } = alternateFixture();
+    if (!matching) stored[1].fields.board_revision = '255';
+    const w = makeStorageWorld({ ...page, applySimpleSelection() {},
+      isWifiEnabledInUi: () => false, isLedButtonPressEnabledInUi: () => false, isBuzzerButtonPressEnabledInUi: () => false,
+      getEspDeepSleepSeconds: () => 300 }, null);
+    vm.runInContext(compositionSource(), w.ctx);
+    w.ctx.instances.packets = stored;
+    assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+    assert.equal(w.asked[0].ok, 'Use the current preset (recommended)');
+    assert.equal(w.ctx.instances.packets.filter(p => V3.isPanelCandidatePid(p.pid)).length, matching ? 3 : 0);
+  }
+});
+
+test('installing a shared configuration writes the matching alternate with the new defaults', async () => {
+  const { stored, page } = alternateFixture();
+  const w = makeStorageWorld({ ...page, configureRunning: false, configKeyHex: () => '',
+    updateBackButton() {}, setSimpleConfigStatus() {}, tbSetBusy() {}, tbClearBusy() {}, updateStepStates() {},
+    TOOLBOX_CONFIGURE_BTN_LABEL: '', tbSyncKeyAfterWrite() {}, reboot: async () => {}, updateProgressBar() {},
+    updateLeaveWarning() {}, showDone() {} }, null);
+  const { ctx } = w;
+  ctx.instances.packets = stored;
+  ctx.tbSharedConfig = Uint8Array.from(ctx.collectPacketBytes());
+  await w.api.tbLoadDriveDb();
+  await ctx.startSimpleAutoInstall();
+  assert.equal(w.writes.length, 1, JSON.stringify(w.logs));
+  assert.deepEqual(V3.walkConfig(w.stored, ctx.tbLegacySize).packets.filter(p => V3.isPanelCandidatePid(p.id))
+    .map(p => p.id), [180, 181, 181]);
+});
+
+test('the Toolbox refuses an alternate set that exceeds the device packet index', () => {
+  const { ctx } = makeStorageWorld();
+  ctx.instances.packets = Array.from({ length: 32 }, () => ({ pid: '178', raw: '00', fields: {} }));
+  ctx.instances.packets.push({ pid: '180', raw: '00', fields: {} });
+  assert.doesNotThrow(() => ctx.tbAssertConfigFits(ctx.collectPacketBytes()));
+  ctx.instances.packets.push({ pid: '181', raw: '00ae00', fields: {} });
+  assert.throws(() => ctx.tbAssertConfigFits(ctx.collectPacketBytes()), /room for 33 panel and action records/);
+  ctx.instances.packets.splice(-2, 2, { pid: '178', raw: '00', fields: {} });
+  assert.doesNotThrow(() => ctx.tbAssertConfigFits(ctx.collectPacketBytes()));
+});
 
 test('Add hardware refuses a second SD and allows additional NOR records', () => {
   const { ctx, flashes, builder, importPackets } = makeStorageWorld();
