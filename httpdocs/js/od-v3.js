@@ -1757,6 +1757,10 @@
     if (o + 3 <= b.length) res.maxConfig = b[o + 1] | (b[o + 2] << 8);
     if (o + 5 <= b.length) res.maxSeqSteps = b[o + 3] | (b[o + 4] << 8);
     if (o + 6 <= b.length) res.escapes = b[o + 5];
+    if (o + 7 <= b.length && b[o + 6] > 0 && b[o + 6] <= 32 && o + 7 + b[o + 6] <= b.length) {
+      const board = String.fromCharCode(...b.subarray(o + 7, o + 7 + b[o + 6]));
+      if (/^[a-z0-9_-]+$/.test(board)) res.board = board;
+    }
     return res;
   }
 

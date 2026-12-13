@@ -516,8 +516,10 @@
   function wrapWrites() {
     if (!bleLib || bleLib._sec2Wrapped) return;
     const orig = bleLib.writeConfig.bind(bleLib);
-    bleLib.writeConfig = async function (bytes, onComplete) {
-      const blob = await checkWrite(bytes);
+    bleLib.writeConfig = async function (bytes, onComplete, bindingEdit) {
+      if (!bindingEdit && typeof tbGuardStorageBindings === 'function') bytes = await tbGuardStorageBindings(bytes);
+      let blob = await checkWrite(bytes);
+      if (bindingEdit) blob = await tbGuardStorageBindings(blob, bindingEdit);
       try {
         await orig(blob, onComplete);
       } catch (e) {
@@ -528,6 +530,7 @@
       // The bytes actually sent (checkWrite may zero or strip 0x27 fields): what a read-back is compared with.
       bleLib.lastWrittenConfig = blob;
       lastStored = blob;
+      if (!bindingEdit && typeof tbResetStoreBindings === 'function') tbResetStoreBindings();
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
       const st = link && link.mode === 'sec2' ? (link.session.status || {}) : null;
       if (st && s27 && s27.showKeyOnScreen && (!st.claimed || st.locked)) {

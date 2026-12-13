@@ -441,6 +441,15 @@
 
       <div class="bt-notice" id="editorStorageNotice" role="status" hidden></div>
       <div id="tbEditorSlideshow"></div>
+      <details class="tb-fold" id="tbStoreBindings" hidden>
+        <summary>Additional storage</summary>
+        <div class="tb-fold__body">
+          <button type="button" class="bt-btn bt-btn--outline" id="tbReadStoreBindings">Read storage bindings</button>
+          <fieldset class="tb-fields" id="tbStoreBindingChoices" aria-label="Additional storage endpoints"></fieldset>
+          <button type="button" class="bt-btn bt-btn--primary" id="tbSaveStoreBindings" hidden>Save storage bindings</button>
+          <p class="tb-field__hint" id="tbStoreBindingStatus" role="status"></p>
+        </div>
+      </details>
       <div id="builderUIPanel"><div id="builderUI" class="tb-editor">(Loading…)</div></div>
 
       <details class="tb-fold tb-devfold" id="editorDeveloperFold">
@@ -499,6 +508,7 @@
 <script type="module" src="/js/dither.js?v=2"></script>
 <script src="/js/od-v3.js"></script>
 <script src="/js/od-slideshow.js"></script>
+<script src="/js/od-stores.js"></script>
 <script src="/js/od-simple-presets.js"></script>
 <script>
 let bleLib = null;
@@ -822,6 +832,7 @@ function ensureToolboxBleLib(namePrefix) {
       tbRenderSlideshowResult();
       if (tbScreen === 'settings') tbRenderSlideshow();
       if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
+      if (typeof tbResetStoreBindings === 'function') tbResetStoreBindings(true);
       setStatus("Disconnected");
       if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
@@ -917,7 +928,7 @@ async function readDeviceConfig(onProgress) {
     // parseRawBytes already rendered against the previous read's baseline; render again against this one.
     editorMarkClean();
     // OpenDisplay § 7: firmware_flags as read (kept on write-back; third-party / locked UI).
-    if (typeof tbNoteDeviceConfigRead === 'function') tbNoteDeviceConfigRead();
+    if (typeof tbNoteDeviceConfigRead === 'function') tbNoteDeviceConfigRead(configBytes);
     renderEditor();
     addLog('Config loaded (' + configBytes.length + ' bytes)', 'success');
     return 'ok';
@@ -2067,6 +2078,8 @@ function comparePacketInstancesById(a, b) {
   if ((a.rawTail != null) !== (b.rawTail != null)) return a.rawTail != null ? 1 : -1;
   const pidA = parseInt(a.pid, 10) || 0;
   const pidB = parseInt(b.pid, 10) || 0;
+  // Additional storage follows the entire baseline config, including opaque extended packets.
+  if ((pidA === 0xB6) !== (pidB === 0xB6)) return pidA === 0xB6 ? 1 : -1;
   if (OpenDisplayV3.isPanelCandidatePid(pidA) && OpenDisplayV3.isPanelCandidatePid(pidB)) return 0;
   if (pidA !== pidB) return pidA - pidB;
   const instA = parseValueToNumber(a.fields && a.fields.instance_number);
@@ -2102,7 +2115,7 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
     }
     if (inst.raw != null) {
       const body = parseValueToBytes(inst.raw);
-      pktBytes.push(((OpenDisplayV3.isPanelCandidatePid(inst.pid) || OpenDisplaySlideshow.isTable(inst)) ? inst.number ?? seq : seq) & 0xFF);
+      pktBytes.push(((OpenDisplayV3.isPanelCandidatePid(inst.pid) || OpenDisplaySlideshow.isTable(inst) || Number(inst.pid) === 0xB6) ? inst.number ?? seq : seq) & 0xFF);
       pktBytes.push(parseInt(inst.pid) & 0xFF);
       pktBytes.push(body.length & 0xFF);
       pktBytes.push((body.length >> 8) & 0xFF);
@@ -2529,7 +2542,7 @@ function parseRawBytes(bytes){
         uid: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
         pid: String(idNum),
         raw: p.rawBody,
-        ...((OpenDisplayV3.isPanelCandidatePid(idNum) || String(idNum) === OpenDisplayV3.PID.ACTION_TABLE) ? { number: p.number } : {}),
+        ...((OpenDisplayV3.isPanelCandidatePid(idNum) || String(idNum) === OpenDisplayV3.PID.ACTION_TABLE || idNum === 0xB6) ? { number: p.number } : {}),
         fields: {}
       });
       continue;
@@ -5997,6 +6010,7 @@ tbWatchBluetooth();
 <script src="/js/toolbox-v3.js"></script>
 <script src="/js/od-sec2.js"></script>
 <script src="/js/od-sec2-policy.js"></script>
+<script src="/js/od-store-bindings.js"></script>
 <script src="/js/od-keystore.js"></script>
 <script src="/js/od-sec2-session.js"></script>
 <script src="/js/ble-sec2.js"></script>
