@@ -1118,8 +1118,11 @@
   }
 
   // ---- drive packets in a config ---------------------------------------------
+  function hasUnreadableTail(packets, matches = () => true) {
+    return packets?.some(p => p.rawTail != null && matches(p.rawTail));
+  }
   function unreadablePanelData(packets) {
-    return packets?.some(p => p.rawTail != null && hexToBytes(p.rawTail).some(b => isPanelCandidatePid(b)))
+    return hasUnreadableTail(packets, tail => hexToBytes(tail).some(b => isPanelCandidatePid(b)))
       ? 'The panel data can’t be changed because part of the configuration can’t be read.' : null;
   }
   function panelOwner(p) { return p && p.raw != null ? hexToBytes(p.raw.slice(0, 2))[0] : undefined; }
@@ -1944,7 +1947,7 @@
 
   return {
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
-    num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isPanelCandidatePid, isBurnedPid, unreadablePanelData,
+    num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isPanelCandidatePid, isBurnedPid, hasUnreadableTail, unreadablePanelData,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
     firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, factoryRecordUsed, nrfDfuWithRecord, hexWithRecord, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,

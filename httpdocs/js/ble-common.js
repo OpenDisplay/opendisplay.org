@@ -267,6 +267,7 @@ class OpenDisplayBLE {
     // READ_IDENT (0x0046, firmware 3.x, pre-auth): see readIdent().
     this.identState = { active: false, resolve: null, timer: null };
     this._identPending = null;
+    this.actionInfoRead = null;
     
     this.msdReadState = {
       active: false,
@@ -1208,6 +1209,7 @@ class OpenDisplayBLE {
    * lingering directWriteState.active blocked the next sendCanvasToDisplay).
    */
   abortInFlightOperations(err) {
+    this.actionInfoRead?.finish(null);
     // Config read ("Read Toolbox").
     if (this.configReadState.active) {
       this._clearConfigReadTimer();
@@ -2487,6 +2489,11 @@ class OpenDisplayBLE {
       return;
     }
     
+    if (this.actionInfoRead && bytes[1] === 0x4C && (bytes[0] === 0x00 || bytes[0] === 0xFF)) {
+      this.actionInfoRead.finish(Uint8Array.from(bytes));
+      return;
+    }
+
     // MSD read (0x0044) response: 0x00 0x44 + 16 bytes
     if (this.msdReadState.active && this.handleMSDReadNotification(bytes)) {
       return;
@@ -3600,6 +3607,25 @@ class OpenDisplayBLE {
     const clear = () => { if (this._identPending === p) this._identPending = null; };
     p.then(clear, clear);
     return p;
+  }
+
+  // Return the reply as sent so the caller can distinguish a refusal from a missing reply.
+  readActionInfo(timeoutMs = READ_IDENT_TIMEOUT_MS) {
+    if (!this.isConnected) return Promise.resolve(null);
+    if (this.actionInfoRead) return this.actionInfoRead.promise;
+    const read = {};
+    read.promise = new Promise(resolve => {
+      const timer = setTimeout(() => read.finish(null), timeoutMs);
+      read.finish = bytes => {
+        if (this.actionInfoRead !== read) return;
+        clearTimeout(timer);
+        this.actionInfoRead = null;
+        resolve(bytes);
+      };
+    });
+    this.actionInfoRead = read;
+    this.sendHexCommand('004C').catch(() => read.finish(null));
+    return read.promise;
   }
 
   /**
