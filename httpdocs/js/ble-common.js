@@ -104,6 +104,8 @@ const PIPE_START_NACK_COMPRESSION = 0x02;
 const PIPE_START_NACK_ETAG_MISMATCH = 0x05;
 const PIPE_START_NACK_PARTIAL_UNSUPPORTED = 0x06;
 const PIPE_START_NACK_RECT_INVALID = 0x07;
+const PARTIAL_START_NACK_UNSUPPORTED = 0x07;
+const DRIVE_START_NACK_BAD_MODE = 0x03;
 const REFRESH_PARTIAL = 2;            // wire refresh selector for true partial waveform
 
 // display.partial_update_support (config tool enum)
@@ -229,9 +231,10 @@ class OpenDisplayBLE {
     this.pipeWriteState = null;
     this.pipeProbe = { probed: false, supported: false };
     // null = unprobed this connection; false = device rejected pipe-partial
-    // (ACK without bit1, or NACK 0x02/0x06 on a partial START) — skip 0x0080
+    // (ACK without bit1, or NACK 0x02 on a partial START) — skip 0x0080
     // partial for the rest of the connection and use legacy 0x76.
     this.pipePartialSupported = null;
+    this.partialUnavailable = false;
 
     this.partialState = {
       etag: 0,
@@ -1169,6 +1172,7 @@ class OpenDisplayBLE {
     // reconnect to pipe-capable firmware) must be re-probed on the next transfer.
     this.pipeProbe = { probed: false, supported: false };
     this.pipePartialSupported = null;
+    this.partialUnavailable = false;
     this.invalidateEncryptionSession(true);
     // SEC2 (ble-sec2.js): the session dies with the link; keys and the pin stay.
     if (this.sec2Link) this.sec2Link.onDisconnect();
@@ -2660,6 +2664,10 @@ class OpenDisplayBLE {
     this._clearConfigWriteTimer();
     this._resetConfigWriteAckWaiter();
     this.configWriteState.active = false;
+    if (!err) {
+      this.partialUnavailable = false;
+      this.resetPartialState();
+    }
     const cb = this.configWriteState.onComplete;
     this.configWriteState.onComplete = null;
     if (cb) cb(err || null);
@@ -4217,8 +4225,8 @@ class OpenDisplayBLE {
     if (this.directWriteState && this.directWriteState.active) {
       throw new Error('Direct write already in progress');
     }
-    const { onProgress = null, onComplete = null, onStatusChange = null } = options;
-    this.driveFrameState = null;   // the panel will show something no frame was kept for
+    const { driveModeInfo = null, onProgress = null, onComplete = null, onStatusChange = null } = options;
+    this.resetPartialState();
     // These are computed per call, not module constants: sendCanvasToDisplay
     // derives them locally and an ENCRYPTED session needs the smaller frame.
     // Referencing its locals from here was a ReferenceError at runtime.
@@ -4242,6 +4250,7 @@ class OpenDisplayBLE {
       trackPartial: false,
       newEtag: null,
       startCommandHex,
+      driveModeInfo,
       frameBytes: passes > 1 ? Math.floor(payload.length / passes) : 0,
       statusMessage: `Uploading raw test pattern: ${chunks.length} chunks`
     });
@@ -4350,10 +4359,11 @@ class OpenDisplayBLE {
       out.modes.push({
         experimental: (modeFlags & 0x01) !== 0, area: (modeFlags & 0x02) !== 0, fastFlag: (modeFlags & 0x04) !== 0,
         holdMask: rawHold === 0xFF ? 0 : rawHold, heldKCode: rawHeldK === 0xFF ? null : rawHeldK,
-        modeIndex, name: name || `mode ${modeIndex}`, passes,
+        instanceNumber: d[0], modeIndex, name: name || `mode ${modeIndex}`, passes,
         colorScheme: d[14],
         tempMinC: d[16] > 127 ? d[16] - 256 : d[16],
         tempMaxC: d[17] > 127 ? d[17] - 256 : d[17],
+        tempPolicy: d[18],
         palette: cal,
         // Colour count is a property of the PALETTE, not of the pass count --
         // 3 passes give 64 possible code triples, of which a measured palette
@@ -5015,6 +5025,7 @@ class OpenDisplayBLE {
 
     const bbox = this.computeBoundingRect(state.lastPalette, palette, width, height);
     if (!bbox) return 'no_change';
+    if (this.partialUnavailable) return 'fallback_full';
 
     const [rx, ry, rw, rh] = this.alignPartialRect(bbox[0], bbox[1], bbox[2], bbox[3], width, 8);
     if (rw === 0 || rh === 0) return 'fallback_full';
@@ -5244,7 +5255,7 @@ class OpenDisplayBLE {
     return sendPromise;
   }
 
-  _fallbackToFullDirectWrite() {
+  _fallbackToFullDirectWrite(err) {
     const fallback = this.directWriteState && this.directWriteState.fullFallback;
     if (!fallback) {
       this.log('Partial fallback requested but no full upload prepared', 'error');
@@ -5254,11 +5265,19 @@ class OpenDisplayBLE {
       this.directWriteState = null;
       return;
     }
+    if (err === PARTIAL_START_NACK_UNSUPPORTED && !fallback.partialTempLimited) {
+      this.partialUnavailable = true;
+    }
+    this._clearDirectWriteAckTimer();
+    this.directWriteState = null;
     this.log('Falling back to full upload', 'info');
     fallback.statusMessage = 'Partial unavailable, uploading full frame...';
     // Route through _startFullUpload so a pipe-capable device uses the fast
     // sliding-window path for the full frame too.
-    return this._startFullUpload(fallback);
+    return this._startFullUpload(fallback).catch(e => {
+      this._abortDirectWrite(e);
+      if (this.pipeWriteState) this._abortPipeWrite(e);
+    });
   }
 
   /**
@@ -5271,6 +5290,7 @@ class OpenDisplayBLE {
    * @param {number} options.originalHeight - Original height before rotation
    * @param {boolean} options.useFastRefresh - Use fast refresh
    * @param {number} options.partialUpdateSupport - 0=none, 1=region partial, 2=full-frame partial stream
+   * @param {boolean} options.partialTempLimited - The config restricts partial updates by temperature
    * @param {number} options.transmissionModes - Transmission modes bitfield (bit 1 = ZIP compression support)
    * @param {Function} options.onProgress - Progress callback (progress, total)
    * @param {Function} options.onComplete - Completion callback (success, error)
@@ -5295,6 +5315,7 @@ class OpenDisplayBLE {
       originalHeight = null,
       useFastRefresh = false,
       partialUpdateSupport = PARTIAL_UPDATE_NONE,
+      partialTempLimited = false,
       transmissionModes = null,
       panelIcType = null,
       ditherIndices = null,
@@ -5558,6 +5579,7 @@ class OpenDisplayBLE {
         // substitution check unless the device was actually told a mode.
         requestedDriveMode,
         driveModeInfo,
+        partialTempLimited,
         supportsCompression,
         STREAMING_ZLIB_WINDOW_BITS,
         maxStartPayload,
@@ -5587,7 +5609,7 @@ class OpenDisplayBLE {
           await this._beginPartialDirectWrite(regionResult, paletteBuffer, paletteWidth, paletteHeight, prepared);
           return;
         }
-        this.log('Partial update unavailable (first upload or size mismatch); using full upload', 'info');
+        this.log('Partial update unavailable; using full upload', 'info');
       }
 
       await this._startFullUpload(prepared);
@@ -5855,6 +5877,13 @@ class OpenDisplayBLE {
          bytes[1] === 0x85)) {
       const opcode = bytes[1];
       const err = bytes.length > 2 ? bytes[2] : 0;
+      if (opcode === 0x85 && err === DRIVE_START_NACK_BAD_MODE) {
+        const name = this.directWriteState.driveModeInfo?.name;
+        const e = new Error(`This display cannot use ${name ? `"${name}"` : 'this mode'}. A normal upload will work.`);
+        e.code = 'drive_mode_unavailable';
+        this._abortDirectWrite(e);
+        return true;
+      }
       // A drive mode the device does not run at its temperature. 0x06 TEMP_RANGE naming the
       // requested mode: temp_policy REJECT, or SUBSTITUTE where mode 0 does not cover it either.
       // 0x06 naming another mode (Firmware_Unified #172): under SUBSTITUTE the device would run
@@ -5895,11 +5924,7 @@ class OpenDisplayBLE {
       }
       if (opcode === 0x76 && this.directWriteState.awaitingPartialStart) {
         this.log(`Partial start NACK 0x${err.toString(16)}`, 'warning');
-        if (err === 0x01) {
-          this.resetPartialState();
-        }
-        this.directWriteState.awaitingPartialStart = false;
-        this._fallbackToFullDirectWrite();
+        this._fallbackToFullDirectWrite(err);
         return true;
       }
       // Any other {0xFF, cmd, err, 0x00} NACK is a mid-stream rejection of the
@@ -5947,9 +5972,7 @@ class OpenDisplayBLE {
           const err = parseInt(cleanHex.substring(4, 6), 16);
           if (this.directWriteState.awaitingPartialStart) {
             this.log(`Partial start NACK 0x${err.toString(16)}`, 'warning');
-            if (err === 0x01) this.resetPartialState();
-            this.directWriteState.awaitingPartialStart = false;
-            this._fallbackToFullDirectWrite();
+            this._fallbackToFullDirectWrite(err);
             return true;
           }
         }
@@ -6133,6 +6156,8 @@ class OpenDisplayBLE {
    * legacy 0x70 direct-write path. Both accept the same `prepared` object.
    */
   _startFullUpload(prepared) {
+    // Starting a full transfer can clear the device's etag even if the upload fails.
+    this.resetPartialState();
     return this._pipeEligible(prepared)
       ? this._activatePipeWrite(prepared)
       : this._activateFullDirectWrite(prepared);
@@ -6359,7 +6384,6 @@ class OpenDisplayBLE {
     const prepared = state.legacyPrepared;
     this.pipeWriteState = null;
     this.log(`${reason}; clearing partial state, falling back to full`, 'info');
-    this.resetPartialState();
     prepared.statusMessage = 'Partial unavailable, uploading full frame...';
     return this._startFullUpload(prepared).catch(err => {
       this._abortDirectWrite(err);
@@ -6562,8 +6586,9 @@ class OpenDisplayBLE {
           return true;
         }
         if (err === PIPE_START_NACK_PARTIAL_UNSUPPORTED || err === PIPE_START_NACK_RECT_INVALID) {
-          if (err === PIPE_START_NACK_PARTIAL_UNSUPPORTED) {
-            this.pipePartialSupported = false;
+          // The same refusal can mean the panel is outside the partial mode's temperature range.
+          if (err === PIPE_START_NACK_PARTIAL_UNSUPPORTED && !state.legacyPrepared.partialTempLimited) {
+            this.partialUnavailable = true;
           }
           this._fallbackPipePartialToFull(
             `pipe-partial rejected (err 0x${err.toString(16)})`
