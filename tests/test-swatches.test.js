@@ -111,7 +111,7 @@ function pageRig({ mode = null, base = 4, w = 6, h = 4, rotation = 0 } = {}) {
   const a = PAGE.indexOf('        /**\n         * The colours the selected drive mode can show');
   const lab = PAGE.indexOf('        function labToHex(');
   const labEnd = PAGE.indexOf('\n        }\n', PAGE.indexOf("return '#' + lin.map", lab)) + 11;
-  const calls = { log: [], progress: [], button: [], result: [], source: null, sent: null };
+  const calls = { log: [], progress: [], button: [], result: [], status: [], source: null, sent: null };
   const canvas = { width: w, height: h };
   const sandbox = {
     PALETTE, OpenDisplayBLE: OD, Uint8ClampedArray, Uint8Array, Math, parseInt,
@@ -132,7 +132,8 @@ function pageRig({ mode = null, base = 4, w = 6, h = 4, rotation = 0 } = {}) {
     getScheme: () => (mode && mode.passes === 1 && mode.colorScheme !== 0xFF ? mode.colorScheme : base),
     holdCodeOptions: () => ({}), unitPaletteInUse: () => null, deviceCodeMap4: () => null, deviceFrameLayout: () => null,
     driveModeInfo: (m) => ({ name: m.name }),
-    addLog: (msg, lvl) => calls.log.push([lvl, msg]), setStatus: () => {}, setStatusWithFirmware: () => {},
+    addLog: (msg, lvl) => calls.log.push([lvl, msg]), setStatus: () => {},
+    setStatusWithFirmware: (...args) => calls.status.push(args),
     setSourceImage: (img) => { calls.source = img; },
     setProgressBar: (_s, v) => calls.progress.push(v), setUploadButtonProgress: (v) => calls.button.push(v),
     setUploadButtonPhase: () => {}, setUploadButtonResult: (ok) => calls.result.push(ok)
@@ -170,6 +171,7 @@ test('swatches show on the preview, follow the canvas rotation and drive the pro
   assert.equal(multi.calls.pack[5], 1, 'canvas rotation');
   assert.equal(multi.calls.sent.raw, true);
   assert.equal(multi.calls.sent.idx, 9);
+  assert.equal(multi.calls.sent.opts.driveModeInfo.name, 'colour24');
   assert.ok(multi.calls.progress.includes(50));
   assert.ok(multi.calls.button.includes(50));
   assert.deepEqual(multi.calls.result, [true]);
@@ -183,4 +185,29 @@ test('swatches show on the preview, follow the canvas rotation and drive the pro
   assert.equal(single.calls.sent.opts.driveModeIndex, 0);
   assert.ok(single.calls.progress.includes(25));
   assert.deepEqual(single.calls.result, [true]);
+});
+
+test('the Tester shows the unavailable mode message for images and swatches', async () => {
+  const mode = { name: 'gray4', modeIndex: 2, passes: 1, colorScheme: 5 };
+  const { sandbox, calls } = pageRig({ base: 0, mode });
+  const message = 'This display cannot use "gray4". A normal upload will work.';
+  const unavailable = Object.assign(new Error(message), { code: 'drive_mode_unavailable' });
+  sandbox.bleLib.sendCanvasToDisplay = async (_canvas, _scheme, options) => options.onComplete(false, unavailable);
+  await sandbox.uploadTestSwatches();
+  assert.deepEqual(calls.status, [[message, true]]);
+
+  const canvas = sandbox.document.getElementById('myCanvas');
+  canvas.getContext = () => ({});
+  sandbox.document.getElementById = id => id === 'myCanvas' ? canvas : { value: 'auto' };
+  sandbox.deviceDriveModes.modes = [];
+  Object.assign(sandbox, {
+    OpenDisplayBLE: { ditherReady: async () => ({}) },
+    currentColorScheme: () => 5, previewColorScheme: () => 5, tuningValues: () => ({}),
+    originalImageData: null, deviceEncryptionRequired: false, wantsPartialUpload: () => false,
+    ditherBaseAndCompositeInk: () => ({})
+  });
+  vm.runInContext(PAGE.slice(PAGE.indexOf('async function sendDirectWriteAuto('), PAGE.indexOf('function resetImageSelector()')), sandbox);
+  await sandbox.sendDirectWriteAuto();
+  assert.deepEqual(calls.status, [[message, true], [message, true]]);
+  assert.deepEqual(calls.result, [false, false]);
 });

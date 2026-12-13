@@ -2772,7 +2772,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 setUploadButtonResult(ok);
                 addLog(ok ? 'Test swatches uploaded.' : `Test swatch upload failed: ${err && err.message}`,
                     ok ? 'success' : 'error');
-                if (!ok) setStatusWithFirmware('Send failed', true);
+                if (!ok) setStatusWithFirmware(err?.code === 'drive_mode_unavailable' ? err.message : 'Send failed', true);
             };
             const what = `${entries} colours in ${cols}x${rows}` + (m ? `, mode '${m.name}'` : '');
             try {
@@ -2781,7 +2781,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         displayRotation, deviceFrameLayout(), sw.scheme);
                     addLog(`Test swatches: ${what}, ${m.passes} frames, ${frames.length} B raw`, 'info');
                     await bleLib.sendRawMultipass(Uint8Array.from(frames), m.modeIndex,
-                        { passes: m.passes, onProgress, onStatusChange, onComplete });
+                        { passes: m.passes, driveModeInfo: driveModeInfo(m), onProgress, onStatusChange, onComplete });
                     return;
                 }
                 const grid = { width: w, height: h,
@@ -4302,6 +4302,9 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 originalWidth: widthInput,
                 originalHeight: heightInput,
                 partialUpdateSupport: partialSupport,
+                partialTempLimited: deviceDriveModes.modes.some(m => m.instanceNumber === 0
+                    && m.name.toLowerCase() === 'partial' && m.tempPolicy !== 0
+                    && (m.tempMinC !== 0 || m.tempMaxC !== 0)),
                 transmissionModes: transmissionModes,
                 panelIcType: displayPanelIcType,
                 ditherIndices: dither.indices,
@@ -4325,7 +4328,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         if (!extraOptions.quietLog) addLog("Canvas sent to display successfully!", 'success');
                     } else if (!extraOptions.quietLog) {
                         addLog("Error sending to display: " + (error ? error.message : 'Unknown error'), 'error');
-                        setStatusWithFirmware("Send failed", true);
+                        setStatusWithFirmware(error?.code === 'drive_mode_unavailable' ? error.message : "Send failed", true);
                     }
                     if (extraOptions.onComplete) extraOptions.onComplete(success, error);
                 }
