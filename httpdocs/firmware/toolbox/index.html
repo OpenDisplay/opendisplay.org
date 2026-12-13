@@ -2023,6 +2023,7 @@ function comparePacketInstancesById(a, b) {
   if ((a.rawTail != null) !== (b.rawTail != null)) return a.rawTail != null ? 1 : -1;
   const pidA = parseInt(a.pid, 10) || 0;
   const pidB = parseInt(b.pid, 10) || 0;
+  if (OpenDisplayV3.isPanelCandidatePid(pidA) && OpenDisplayV3.isPanelCandidatePid(pidB)) return 0;
   if (pidA !== pidB) return pidA - pidB;
   const instA = parseValueToNumber(a.fields && a.fields.instance_number);
   const instB = parseValueToNumber(b.fields && b.fields.instance_number);
@@ -2057,7 +2058,7 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
     }
     if (inst.raw != null) {
       const body = parseValueToBytes(inst.raw);
-      pktBytes.push(seq & 0xFF);
+      pktBytes.push((OpenDisplayV3.isPanelCandidatePid(inst.pid) ? inst.number ?? seq : seq) & 0xFF);
       pktBytes.push(parseInt(inst.pid) & 0xFF);
       pktBytes.push(body.length & 0xFF);
       pktBytes.push((body.length >> 8) & 0xFF);
@@ -2180,10 +2181,12 @@ function exportJsonConfig() {
     tbFlash('Nothing to export yet: read a device or start from a known board.');
     return;
   }
+  const raw = instances.packets.some(p => OpenDisplayV3.isPanelCandidatePid(p.pid))
+    ? instances.packets.filter(p => p.raw != null) : [];
   const config = {
     version: schema.version || 1,
     minor_version: schema.minor_version || 0,
-    packets: instances.packets.map(inst => {
+    packets: instances.packets.filter(p => !raw.includes(p)).map(inst => {
       let fields = inst.fields;
       if (editorIsSdCard(inst.pid, fields.flash_ic_type)) {
         fields = { ...fields };
@@ -2201,6 +2204,10 @@ function exportJsonConfig() {
     exported_at: new Date().toISOString(),
     exported_by: 'OpenDisplay Toolbox'
   };
+  if (raw.length) {
+    config.length_prefixed_packets = raw.sort(comparePacketInstancesById)
+      .map((p, i) => ({ id: p.pid, number: p.number ?? (i & 0xFF), body: '0x' + p.raw }));
+  }
   console.log('Exporting config:', config);
   const jsonString = JSON.stringify(config, null, 2);
   const blob = new Blob([jsonString], {type: 'application/json'});
@@ -2349,6 +2356,14 @@ function importJsonConfig(config) {
     tbFlash('The configuration schema is still loading.');
     return;
   }
+  const list = config.length_prefixed_packets;
+  const raw = Array.isArray(list) ? list.map(p => {
+    const id = OpenDisplayV3.num(p?.id), number = OpenDisplayV3.num(p?.number);
+    const body = typeof p?.body === 'string' ? p.body.trim().replace(/^0x/i, '').replace(/\s+/g, '') : null;
+    if (!Number.isInteger(id) || id < 128 || id > 255 || !Number.isInteger(number) || number < 0 || number > 255
+        || body === null || !/^(?:[0-9a-f]{2})*$/i.test(body) || body.length > 131070) return null;
+    return { pid: String(id), number, raw: body, fields: {} };
+  }) : [];
   instances.packets = [];
   for (const packetConfig of config.packets) {
     if (!packetConfig.id || !schema.packet_types[packetConfig.id]) {
@@ -2361,6 +2376,11 @@ function importJsonConfig(config) {
       fields: packetConfig.fields || {}
     };
     instances.packets.push(inst);
+  }
+  if (list !== undefined && (!Array.isArray(list) || raw.includes(null))) {
+    tbFlash('The panel data in the file was left out because it could not be read.');
+  } else {
+    for (const p of raw) instances.packets.push({ ...p, uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
   }
   renderBuilderFromInstances();
   const importedCount = config.packets.length;
@@ -2460,6 +2480,7 @@ function parseRawBytes(bytes){
         uid: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
         pid: String(idNum),
         raw: p.rawBody,
+        ...(OpenDisplayV3.isPanelCandidatePid(idNum) ? { number: p.number } : {}),
         fields: {}
       });
       continue;
@@ -4077,7 +4098,7 @@ async function startSimpleAutoInstall() {
       mergeSimpleConfigToFull();
     } else if (OpenDisplayV3.isConfigDriven(tbDeviceGeneration())) {
       // A shared config written to a 3.x device must carry drive data for its panel too.
-      const plan = OpenDisplayV3.planMigration({ packets: instances.packets, gen: tbDeviceGeneration(), db: tbDriveDb,
+      const plan = OpenDisplayV3.planMigration({ packets: instances.packets, gen: tbDeviceGeneration(), db: tbDriveDb, presets: simpleConfigPresets,
         targetClass: tbTargetClass(), ...(typeof tbMigrationFacts === 'function' ? tbMigrationFacts() : {}) });
       if (plan.needed && plan.blocked) { const e = new Error(plan.reason); e.tbFriendly = true; throw e; }
       if (plan.needed && !(await tbConfirmUntested(plan.entry, plan.entry && plan.entry.name))) {
@@ -4361,6 +4382,8 @@ function mergeSimpleConfigToFull(opts) {
   // Check before merging by instance number, which can otherwise overwrite a second record.
   const flashPackets = tbPresetFlashPackets(simpleConfigSelections.driverBoard);
   tbAssertStorageConfig(flashPackets);
+  const unreadable = simpleConfigSelections.display && OpenDisplayV3.unreadablePanelData(instances.packets);
+  if (unreadable) throw new Error(unreadable);
   
   // Don't clear all packets - merge with existing ones
   // Only add packets that don't already exist or update existing ones
@@ -4659,11 +4682,8 @@ function mergeSimpleConfigToFull(opts) {
     });
   }
 
-  // Panel DRIVE data (0xAE-0xB1) for the selected display, by firmware generation
-  // (OpenDisplayV3.syncDrivePackets): every drive packet of the previously configured panel is
-  // removed; a 3.x target gets the selected panel's packets from the drive database
-  // (drive-presets.json, vendored from Firmware_Unified); a 2.x target gets nothing new.
-  tbSyncDrivePackets();
+  // Replace the selected display's panel data, including a matching alternate when available.
+  tbSyncDrivePackets(opts.candidateSource);
 
   // The Toolbox's "Start from a known board" in the editor applies hardware only: the user's
   // Wi-Fi, encryption key and Find My provisioning are not the preset's to replace.

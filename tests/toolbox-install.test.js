@@ -147,11 +147,12 @@ test('factory config: burned in only for what an unclaimed display may store', (
     document: { getElementById: () => ({ value: '' }) },
     tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'glass' } }),
     tbAssertStorageConfig() {}, newSetupKey() {}, mergeSimpleConfigToFull() {}, collectPacketBytes: () => [5, 0, 1, 0, 0],
-    tbCheckConfigSize: () => ({ ok: true }), Uint8Array,
-    instances: { packets: [] }, V3, addLog() {}
+    tbCheckConfigSize: () => ({ ok: true }), tbCheckConfigIndex: () => ({ ok: true }), Uint8Array,
+    instances: { packets: [] }, V3, addLog() {}, tbFlash() {}
   });
   const run = over => { const ctx = Object.assign(base(), over); vm.createContext(ctx); vm.runInContext(m[0], ctx); return ctx.tbFactoryConfigBytes(); };
   assert.deepEqual(Array.from(run({})), [5, 0, 1, 0, 0]);
+  assert.equal(run({ tbCheckConfigIndex: () => ({ ok: false, message: 'Too many records.' }) }), null);
   assert.equal(run({ tbWantsKey: () => true }), null, 'a key (or Wi-Fi) needs the claim');
   assert.equal(run({ document: { getElementById: () => ({ value: 'token' }) } }), null, 'Find My keys need the claim');
   assert.equal(run({ tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'converted' } }) }), null, 'untested drive data asks first');

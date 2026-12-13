@@ -134,6 +134,10 @@
       }
     }
     if (extra.length) board.extraPackets = extra;
+    if (b.panel_candidates) {
+      board.panelCandidates = Object.fromEntries(Object.entries(b.panel_candidates).map(([id, packets]) =>
+        [id, packets.map(p => ({ pid: String(p.id), number: p.number, raw: p.body_hex }))]));
+    }
     const pins = {};
     for (const [canon, key] of Object.entries(PIN_KEYS)) if (d[canon] != null) pins[key] = String(d[canon]);
     board.displayPins = pins;
