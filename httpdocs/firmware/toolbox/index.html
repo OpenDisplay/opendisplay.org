@@ -281,6 +281,37 @@
         <button type="button" class="tb-link tb-skip" id="tbShowAllBtn" hidden>Show all displays in the list</button>
         <button type="button" class="tb-link tb-skip" id="tbFindUsbNameBtn" hidden>Many displays nearby? Find its name over USB</button>
         <div id="simpleConfigStatus" class="toolbox-status toolbox-status--pending" role="status"></div>
+        <div id="tbSetupSlideshow">
+          <details class="tb-fold" id="tbSlideshow" hidden>
+            <summary>On-device slideshow</summary>
+            <div class="tb-fold__body">
+              <p class="tb-field__hint">First, put images on the tag or its SD card.</p>
+              <p id="tbSlideshowCurrent" hidden></p>
+              <fieldset class="tb-slideshow-controls" id="tbSlideshowControls" aria-label="Slideshow settings">
+                <div class="tb-fields">
+                  <label class="tb-field tb-row"><span>Next button</span> <select id="tbSlideNext"></select></label>
+                  <label class="tb-field tb-row"><span>Previous button</span> <select id="tbSlidePrevious"></select></label>
+                  <label class="tb-field tb-row"><span>Automatic advance</span>
+                    <select id="tbSlideAutomatic">
+                      <option value="off">Off</option>
+                      <option value="timer">Every N minutes while awake</option>
+                      <option value="wake">At each wake from deep sleep</option>
+                    </select>
+                  </label>
+                  <label class="tb-field tb-row" id="tbSlideMinutesField" hidden><span>Minutes</span>
+                    <input type="number" id="tbSlideMinutes" min="1" max="65535" step="1" />
+                  </label>
+                  <label class="tb-field tb-row"><span>Play images</span>
+                    <select id="tbSlideOrder"><option value="next">In order</option><option value="shuffle">Shuffled</option></select>
+                  </label>
+                </div>
+                <button type="button" class="tb-link tb-card-link" id="tbRemoveSlideshow" hidden>Remove slideshow</button>
+              </fieldset>
+              <p class="tb-field__hint" id="tbSlideshowNotes" role="status" hidden></p>
+              <button type="button" class="tb-link tb-card-link" id="tbCancelSlideshow" hidden>Discard slideshow changes</button>
+            </div>
+          </details>
+        </div>
         <details class="tb-fold" id="configOptionsFold">
           <summary>More options <span class="tb-fold__hint" id="configOptionsSummary">No encryption</span></summary>
           <div class="tb-fold__body">
@@ -349,6 +380,7 @@
       <section class="tb-screen panel bt-card tb-done" data-screen="done" id="toolboxDone" hidden>
         <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><h2 class="tb-screen__title" id="tbDoneTitle">Your display is set up</h2></div>
         <p class="tb-screen__text" id="tbDoneText"></p>
+        <p class="tb-screen__text" id="tbDoneSlideshow" role="status" hidden></p>
         <div class="tb-devname" id="tbDoneName" hidden>
           <span class="tb-devname__label">Its Bluetooth name</span>
           <span class="tb-devname__id" id="tbDoneNameId"></span>
@@ -408,6 +440,7 @@
       </div>
 
       <div class="bt-notice" id="editorStorageNotice" role="status" hidden></div>
+      <div id="tbEditorSlideshow"></div>
       <div id="builderUIPanel"><div id="builderUI" class="tb-editor">(Loading…)</div></div>
 
       <details class="tb-fold tb-devfold" id="editorDeveloperFold">
@@ -465,6 +498,7 @@
      browser session. See the note in firmware/display/index.html. -->
 <script type="module" src="/js/dither.js?v=2"></script>
 <script src="/js/od-v3.js"></script>
+<script src="/js/od-slideshow.js"></script>
 <script src="/js/od-simple-presets.js"></script>
 <script>
 let bleLib = null;
@@ -765,6 +799,7 @@ function ensureToolboxBleLib(namePrefix) {
       if (tbFirmwareVersion) addLog('Firmware ' + tbFirmwareVersion + ' (' + OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) + ')', 'info');
       // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
       if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
+      await tbReadSlideshowInfo();
       if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
       if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
@@ -782,7 +817,10 @@ function ensureToolboxBleLib(namePrefix) {
     },
     onDisconnect: () => {
       addLog('Device disconnected.');
+      tbSlideshowInfo = OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) === 'v3' ? false : undefined;
       tbFirmwareVersion = '';
+      tbRenderSlideshowResult();
+      if (tbScreen === 'settings') tbRenderSlideshow();
       if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
       setStatus("Disconnected");
       if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
@@ -934,8 +972,10 @@ async function writeConfig() {
     return false;
   }
   let packetBytes;
+  let slideshow;
   // Size, drive fit and secrets: the same checks as writeConfigToDevice (M7: the secrets check was missing).
   try {
+    if (instances.slideshow) slideshow = await tbPrepareSlideshowCommit();
     if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
     packetBytes = collectPacketBytes();
     if (!packetBytes) return false;
@@ -944,6 +984,7 @@ async function writeConfig() {
     addLog(e.message, 'error'); tbFlash(e.message); return false;
   }
   addLog("Writing config to device...", 'info');
+  if (tbSlideshowInfo) tbSlideshowInfo = undefined;
   try {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
   } catch (error) {
@@ -963,6 +1004,7 @@ async function writeConfig() {
     }
   }
   addLog("Config written successfully", 'success');
+  tbCommitSlideshow(slideshow);
   return true;
 }
 async function reboot() {
@@ -1545,6 +1587,7 @@ function editorChangeSummary() {
     if (!instances.packets.some(p => p.uid === uid)) { count++; touched.add(base.pid); }
   });
   const groups = EDITOR_GROUPS.filter(g => g.pids.some(pid => touched.has(pid))).map(g => g.title);
+  if (instances.slideshow) { count++; groups.push('Slideshow'); }
   return { count, groups };
 }
 function updateEditorChanges() {
@@ -1554,6 +1597,7 @@ function updateEditorChanges() {
   const { count, groups } = editorChangeSummary();
   const invalid = document.querySelectorAll('#builderUI .tb-field.is-invalid').length;
   const storageError = tbStorageConfigError();
+  const slideshowError = tbMode === 'edit' ? tbRenderSlideshow() : '';
   const connected = !!(bleLib && bleLib.isConnected);
   if (storageNotice) {
     storageNotice.textContent = storageError;
@@ -1569,7 +1613,7 @@ function updateEditorChanges() {
   scheduleEditorBytesRefresh();
   // A button that's busy or showing how the last action went keeps its label until that clears.
   if (btn && !btn.classList.contains('is-busy') && !btn.classList.contains('is-done') && !btn.classList.contains('is-failed')) {
-    btn.disabled = !connected || !count || !!(storageError || invalid);
+    btn.disabled = !connected || !count || !!(storageError || invalid || slideshowError);
     // Nothing read yet: the whole configuration gets written, so a change count means nothing.
     btn.textContent = count && editorBaseline ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
     btn.title = connected ? '' : 'Connect a device first';
@@ -2037,7 +2081,7 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
   if (typeof tbPreserveFirmwareFlags === 'function') tbPreserveFirmwareFlags();
   const container = document.getElementById('builderUI'); const version = container._getVersion ? container._getVersion() : schema.version||1;
   const pktBytes = [];
-  const sortedPackets = instances.packets.slice().sort(comparePacketInstancesById);
+  const sortedPackets = tbSlideshowPackets(instances.packets).slice().sort(comparePacketInstancesById);
   let seq=0;
   for(const inst of sortedPackets){
     // LENGTH-PREFIXED packets (ids 0x80+, structs 2.2) are carried as opaque
@@ -2058,7 +2102,7 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
     }
     if (inst.raw != null) {
       const body = parseValueToBytes(inst.raw);
-      pktBytes.push((OpenDisplayV3.isPanelCandidatePid(inst.pid) ? inst.number ?? seq : seq) & 0xFF);
+      pktBytes.push(((OpenDisplayV3.isPanelCandidatePid(inst.pid) || OpenDisplaySlideshow.isTable(inst)) ? inst.number ?? seq : seq) & 0xFF);
       pktBytes.push(parseInt(inst.pid) & 0xFF);
       pktBytes.push(body.length & 0xFF);
       pktBytes.push((body.length >> 8) & 0xFF);
@@ -2181,12 +2225,14 @@ function exportJsonConfig() {
     tbFlash('Nothing to export yet: read a device or start from a known board.');
     return;
   }
-  const raw = instances.packets.some(p => OpenDisplayV3.isPanelCandidatePid(p.pid))
-    ? instances.packets.filter(p => p.raw != null) : [];
+  let packets;
+  try { packets = tbSlideshowPackets(instances.packets); } catch (e) { tbFlash(e.message); return; }
+  const raw = packets.some(p => OpenDisplayV3.isPanelCandidatePid(p.pid) || OpenDisplaySlideshow.isTable(p))
+    ? packets.filter(p => p.raw != null) : [];
   const config = {
     version: schema.version || 1,
     minor_version: schema.minor_version || 0,
-    packets: instances.packets.filter(p => !raw.includes(p)).map(inst => {
+    packets: packets.filter(p => !raw.includes(p)).map(inst => {
       let fields = inst.fields;
       if (editorIsSdCard(inst.pid, fields.flash_ic_type)) {
         fields = { ...fields };
@@ -2364,7 +2410,7 @@ function importJsonConfig(config) {
         || body === null || !/^(?:[0-9a-f]{2})*$/i.test(body) || body.length > 131070) return null;
     return { pid: String(id), number, raw: body, fields: {} };
   }) : [];
-  instances.packets = [];
+  instances = { packets: [] };
   for (const packetConfig of config.packets) {
     if (!packetConfig.id || !schema.packet_types[packetConfig.id]) {
       console.warn(`Skipping unknown packet type: ${packetConfig.id}`);
@@ -2400,15 +2446,16 @@ function parseRawBytes(bytes){
   const result = {length:len,version:version,crcGiven:hexPad(crcGiven,4),crcCheck:hexPad(crcCheck,4),packets:[]};
   let offset = 3;
   let pktIndex = 0;
-  while(offset < view.length-2){ if(offset+2>view.length-2) break; const num = view[offset]; const id = view[offset+1]; offset +=2;
+  let slideshowTruncated = false;
+  while(offset < view.length-2){ if (offset+2>view.length-2) { slideshowTruncated = true; break; } const num = view[offset]; const id = view[offset+1]; offset +=2;
       // LENGTH-PREFIXED range (0x80+): [length:2 LE][body], skippable without
       // a schema entry. Kept as an opaque raw body so a read-modify-write
       // cannot eat the drive packets (0xAE-0xB1) or any future 0x80+ type.
       if (id >= 0x80) {
-        if (offset + 2 > view.length-2) break;
+        if (offset + 2 > view.length-2) { slideshowTruncated = true; break; }
         const exLen = view[offset] | (view[offset+1] << 8);
         offset += 2;
-        if (offset + exLen > view.length-2) break;
+        if (offset + exLen > view.length-2) { slideshowTruncated = true; break; }
         result.packets.push({number:num, id:hexPad(id), lengthPrefixed:true,
                              rawBody: bytesToHex(view.slice(offset, offset+exLen)).replace(/ /g,''),
                              fields:[]});
@@ -2420,7 +2467,7 @@ function parseRawBytes(bytes){
       // them; a 3.x migration removes them, see OpenDisplayV3.syncDrivePackets).
       if (OpenDisplayV3.isBurnedPid(id)) {
         const size = OpenDisplayV3.BURNED_SIZES[id];
-        if (offset + size > view.length-2) break;
+        if (offset + size > view.length-2) { slideshowTruncated = true; break; }
         result.packets.push({number:num, id:hexPad(id), rawLegacy: bytesToHex(view.slice(offset, offset+size)).replace(/ /g,''), fields:[]});
         offset += size;
         pktIndex++;
@@ -2436,6 +2483,7 @@ function parseRawBytes(bytes){
       let fixedLen = 0; let variableFields = [];
       for(const f of pdef.fields){ const s = parseSizeToken(f.size); if(s) fixedLen += s; else variableFields.push(f); }
       const remain = (view.length-2) - offset;
+      if (fixedLen > remain) slideshowTruncated = true;
       let takeForFixed = Math.min(fixedLen, remain);
       let cur = offset; for(const f of pdef.fields){ const s = parseSizeToken(f.size); if(s){ if(cur + s > view.length-2){ // not enough bytes
             const available = view.slice(cur, view.length-2); pkt.fields.push({name:f.name,raw:bytesToHex(available),note:'truncated'}); cur = view.length-2; }
@@ -2464,7 +2512,8 @@ function parseRawBytes(bytes){
       result.packets.push(pkt);
       pktIndex++;
   }
-  instances.packets = [];
+  instances = { packets: [] };
+  if (slideshowTruncated) instances.slideshowTruncated = true;
   console.log('Parse result:', result);
   console.log('Parsed packets:', result.packets);
   for(const p of result.packets){ 
@@ -2480,7 +2529,7 @@ function parseRawBytes(bytes){
         uid: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
         pid: String(idNum),
         raw: p.rawBody,
-        ...(OpenDisplayV3.isPanelCandidatePid(idNum) ? { number: p.number } : {}),
+        ...((OpenDisplayV3.isPanelCandidatePid(idNum) || String(idNum) === OpenDisplayV3.PID.ACTION_TABLE) ? { number: p.number } : {}),
         fields: {}
       });
       continue;
@@ -2789,6 +2838,7 @@ async function writeConfigToDevice() {
   if (!bleLib || !bleLib.isConnected) {
     throw new Error('Not connected to device');
   }
+  const slideshow = instances.slideshow ? await tbPrepareSlideshowCommit() : undefined;
   if (typeof tbDropUnsupportedDriveModes === 'function') tbDropUnsupportedDriveModes();
   const packetBytes = collectPacketBytes();
   if (!packetBytes) {
@@ -2796,6 +2846,7 @@ async function writeConfigToDevice() {
   }
   tbAssertConfigFits(packetBytes);
   addLog("Writing config to device...", 'info');
+  if (tbSlideshowInfo) tbSlideshowInfo = undefined;
   try {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
   } catch (error) {
@@ -2806,7 +2857,9 @@ async function writeConfigToDevice() {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
   }
   addLog("Config written successfully", 'success');
+  tbCommitSlideshow(slideshow);
   await bleLib.delay(1000);
+  return slideshow;
 }
 function loadYamlFromText(yamlText) {
   try {
@@ -3287,6 +3340,7 @@ function updateEspDeepSleepLabel() {
   if (input && input.style.display !== 'none') {
     input.value = String(espDeepSleepSecondsToMinutes(slider.value));
   }
+  if (tbMode === 'setup' && tbScreen === 'settings') tbRenderSlideshow();
 }
 
 function finishEspDeepSleepEdit(commit) {
@@ -4063,17 +4117,24 @@ async function startSimpleAutoInstall() {
     return;
   }
   configureRunning = true;
+  tbRenderSlideshow();
   btn.disabled = true;
   updateBackButton();
   setSimpleConfigStatus('', 'busy');
   // The button is the progress indicator: its label says what's happening, its fill how far along.
   const step = (percent, message) => { tbSetBusy(btn, message, percent); addLog(message, 'info'); };
   tbConnectTarget = btn;
+  const shared = tbSharedConfig;
   try {
-    if (tbSharedConfig) {
-      // Write exactly what was shared, even if the editor model changed since,
-      // except the key: every display set up from a shared link gets its own.
-      parseRawBytes(tbSharedConfig);
+    if (shared) {
+      // Use the shared settings and this step's slideshow choices. Each display gets its own key.
+      const slideshow = instances.slideshow;
+      parseRawBytes(shared);
+      instances.slideshow = slideshow;
+      if (!slideshow && tbSharedSlideshow?.config === shared) {
+        instances.packets = instances.packets.filter(p => !OpenDisplaySlideshow.isTable(p)).concat(tbSharedSlideshow.packets);
+        tbSharedSlideshow.model = instances;
+      }
       const sec = instances.packets.find(p => String(p.pid) === '39');
       if (sec && configEncryptionEnabled()) sec.fields.encryption_key = tbRandomKeyHex();
       lastAutoInstallRedirectKeyHex = configKeyHex() || null;
@@ -4108,7 +4169,8 @@ async function startSimpleAutoInstall() {
     }
     await bleLib.delay(3000);
     step(55, 'Writing the settings\u2026');
-    await writeConfigToDevice();
+    const applied = await writeConfigToDevice();
+    if (shared && applied) tbSharedSlideshow = { config: shared, model: instances, packets: applied.packets };
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
@@ -4145,6 +4207,7 @@ async function startSimpleAutoInstall() {
     btn.textContent = TOOLBOX_CONFIGURE_BTN_LABEL;
     updateBackButton();
     updateStepStates();
+    if (tbScreen === 'settings') tbRenderSlideshow();
   }
 }
 /** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
@@ -4198,6 +4261,7 @@ function showDone(kind) {
   const keyBox = document.getElementById('tbDoneKey');
   const tester = document.getElementById('tbDoneTesterLink');
   const again = document.getElementById('tbDoneAgainBtn');
+  tbRenderSlideshowResult();
   if (kind === 'update') {
     title.textContent = 'Firmware updated';
     text.textContent = 'Settings were kept. It restarts in a moment.';
@@ -4238,6 +4302,12 @@ function resetSetupFlow() {
   tbNameWait++;
   if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
   tbPickAnyDisplay = false;
+  tbSharedSlideshow = null;
+  tbSetupSlideshowCheck = null;
+  delete instances.slideshow;
+  delete instances.slideshowTruncated;
+  if (!tbSharedConfig) instances.packets = (instances.packets || []).filter(p => !OpenDisplaySlideshow.isTable(p));
+  else parseRawBytes(tbSharedConfig);
   resetInstallState();
   updateProgressBar(0);
   if (bleLib && bleLib.isConnected) bleLib.disconnect();
@@ -4910,6 +4980,7 @@ function setMode(mode, opts) {
   updateSimpleConfigStatus();
   updateLeaveWarning();
   if (mode === 'edit') {
+    if (instances === tbSharedSlideshow?.model) parseRawBytes(tbSharedSlideshow.config);
     if (!instances.packets || !instances.packets.length) {
       // Carry the hardware chosen in setup into the editor as a starting point.
       if (simpleConfigSelections.driverBoard) {
@@ -4946,6 +5017,7 @@ let tbFirmwareVersion = '';
 let tbStepLabel = '';
 // A ready-made configuration from a shared link (?config=<code>): set up applies it as it is.
 let tbSharedConfig = null;
+let tbSharedSlideshow = null;
 let tbLinkDeviceKnown = false;         // the link said which device, so "Set up another" can skip the choice again
 let tbShowLog = false;
 // Install and set-up are one step for the user: the click that closes the installer opens the Bluetooth list.
@@ -5141,10 +5213,177 @@ function placeSetupOptions() {
   // A shared configuration already decides encryption, Wi-Fi and the rest.
   fold.hidden = !!tbSharedConfig || tbMode !== 'setup';
 }
+
+let tbSlideshowInfo; // Counts from firmware, false when unconfirmed, null when unsupported.
+let tbSetupSlideshowCheck = null;
+async function tbReadSlideshowInfo() {
+  const id = bleLib?.device?.id;
+  if (tbMode === 'setup' && tbSetupSlideshowCheck?.id !== id) tbSetupSlideshowCheck = { id, confirmed: false };
+  if (tbDeviceGeneration() !== 'v3') return;
+  const characteristic = bleLib.characteristic;
+  let info = false;
+  try {
+    if (tbDeviceIdent?.protoMinor < 4) info = null;
+    else {
+      const reply = await bleLib.readActionInfo();
+      info = reply?.length === 2 && reply[0] === 0xFF && reply[1] === 0x4C
+        ? null : OpenDisplayV3.parseActionInfo(reply) || false;
+    }
+  } catch (e) {
+    addLog('Could not check slideshow support: ' + e.message, 'warning');
+  }
+  if (!bleLib.isConnected || bleLib.characteristic !== characteristic) return;
+  tbSlideshowInfo = info;
+  if (tbMode === 'setup' && info && tbSetupSlideshowCheck) tbSetupSlideshowCheck.confirmed = true;
+  tbRenderSlideshowResult();
+  if (tbMode === 'edit' || tbScreen === 'settings') tbRenderSlideshow();
+}
+
+function tbRenderSlideshowResult() {
+  const result = document.getElementById('tbDoneSlideshow');
+  const S = OpenDisplaySlideshow, packets = instances.packets || [];
+  const info = tbSlideshowInfo === false && tbMode === 'setup' && tbSetupSlideshowCheck?.confirmed ? undefined : tbSlideshowInfo;
+  result.textContent = packets.some(S.isTable)
+    ? S.firmwareMessage(info, S.slideshowState(S.readTable(packets).entries).descriptions.length > 0) : '';
+  result.hidden = !result.textContent;
+}
+
+function tbSlideshowFacts(packets, preview) {
+  const { driverBoard, power } = simpleConfigSelections;
+  const identified = tbDeviceIdent && OpenDisplayV3.targetFromIdent(tbDeviceIdent.target);
+  const target = tbDeviceIdent?.thirdParty ? 'unknown' : identified && identified !== 'unknown' ? identified
+    : preview ? OpenDisplayV3.targetFromIcType(driverBoard?.systemConfig?.ic_type) : tbConfigTarget();
+  const inputs = packets.filter(p => String(p.pid) === '37' && p.fields).map(p => p.fields);
+  if (preview && driverBoard?.buttons) inputs.push(driverBoard.buttons);
+  const storedPower = packets.find(p => String(p.pid) === '4' && p.fields)?.fields;
+  const powerFields = preview && power ? { ...power.powerOption, ...(target === 'esp32'
+    ? { deep_sleep_time_seconds: getEspDeepSleepSeconds() } : {}) } : storedPower;
+  return { target, buttons: OpenDisplaySlideshow.configuredButtons(inputs, target), power: powerFields };
+}
+
+function tbSlideshowEntries(entries, draft, buttons) {
+  if (!draft) return entries;
+  const { nextButton, prevButton, timerMinutes, onWake } = draft;
+  if ([nextButton, prevButton].some(button => button != null && !buttons.includes(button))) {
+    throw new Error('Choose a button in this configuration.');
+  }
+  return OpenDisplaySlideshow.applySlideshow(entries, nextButton != null || prevButton != null || timerMinutes != null || onWake ? draft : null);
+}
+
+function tbSlideshowPackets(packets) {
+  const S = OpenDisplaySlideshow;
+  const draft = instances.slideshow;
+  if (!draft && !packets.some(S.isTable)) return packets;
+  const table = S.readTable(packets, instances.slideshowTruncated);
+  if (!draft && table.error) return packets;
+  try {
+    if (table.error) throw new Error(table.error);
+    const entries = draft ? tbSlideshowEntries(table.entries, draft, tbSlideshowFacts(packets, false).buttons) : table.entries;
+    return S.replaceTable(packets, entries);
+  } catch (e) {
+    e.tbFriendly = true;
+    throw e;
+  }
+}
+
+async function tbPrepareSlideshowCommit() {
+  if (!instances.slideshow) return;
+  if (tbSlideshowInfo === false || tbSlideshowInfo === undefined) {
+    const characteristic = bleLib.characteristic;
+    await tbReadSlideshowInfo();
+    if (!bleLib.isConnected || bleLib.characteristic !== characteristic) {
+      const error = new Error('The display disconnected. Connect and try again.');
+      error.tbFriendly = true;
+      throw error;
+    }
+  }
+  if (!instances.slideshow) return;
+  if (tbSlideshowInfo === null) {
+    const error = new Error(OpenDisplaySlideshow.firmwareMessage(null));
+    error.tbFriendly = true;
+    throw error;
+  }
+  return { draft: instances.slideshow, packets: tbSlideshowPackets(instances.packets).filter(OpenDisplaySlideshow.isTable) };
+}
+
+function tbCommitSlideshow(commit) {
+  if (!commit || instances.slideshow !== commit.draft) return;
+  const S = OpenDisplaySlideshow;
+  instances.packets = S.replaceTable(instances.packets, S.readTable(commit.packets).entries);
+  delete instances.slideshow;
+}
+
+function tbChangeSlideshow() {
+  const value = id => document.getElementById(id).value;
+  const button = id => value(id) === '' ? null : Number(value(id));
+  const automatic = value('tbSlideAutomatic');
+  const minutes = value('tbSlideMinutes');
+  tbStageSlideshow({ nextButton: button('tbSlideNext'), prevButton: button('tbSlidePrevious'),
+    minutes, timerMinutes: automatic === 'timer' ? Number(minutes) : null,
+    onWake: automatic === 'wake', shuffle: value('tbSlideOrder') === 'shuffle' });
+}
+
+function tbStageSlideshow(settings) {
+  if (settings) instances.slideshow = settings;
+  else delete instances.slideshow;
+  if (tbMode === 'edit') updateEditorChanges();
+  else tbRenderSlideshow();
+}
+
+function tbRenderSlideshow() {
+  const S = OpenDisplaySlideshow, el = id => document.getElementById(id);
+  const fold = el('tbSlideshow');
+  const editing = tbMode === 'edit';
+  const host = el(editing ? 'tbEditorSlideshow' : 'tbSetupSlideshow');
+  if (fold.parentNode !== host) host.appendChild(fold);
+  const packets = instances.packets || [];
+  const preview = !editing && !tbSharedConfig;
+  const canEdit = tbDeviceGeneration() === 'v3' || (!bleLib?.isConnected && tbSlideshowInfo === false);
+  fold.hidden = editing ? !canEdit || !packets.length
+    : tbMode !== 'setup' || tbTargetGeneration() !== 'v3' || (preview && !simpleConfigSelections.driverBoard);
+  if (fold.hidden) return '';
+  const table = S.readTable(packets, instances.slideshowTruncated);
+  const view = S.slideshowState(table.entries);
+  const facts = tbSlideshowFacts(packets, preview);
+  const draft = instances.slideshow;
+  const settings = draft || view.settings;
+  el('tbSlideshowControls').disabled = !!table.error || tbSlideshowInfo === null || configureRunning || (editing &&
+    (!tbStandardPermissions().configWrite || el('editorWriteBtn').classList.contains('is-busy')));
+  const current = el('tbSlideshowCurrent');
+  current.textContent = [view.other ? `Other actions (${view.other}) are kept.` : '',
+    view.custom || [view.settings.nextButton, view.settings.prevButton].some(id => id != null && !facts.buttons.includes(id))
+      ? `${view.descriptions.join(' ')} Changing these controls replaces these slideshow settings.` : ''].filter(Boolean).join(' ');
+  current.hidden = !current.textContent;
+  for (const [id, selected] of [['tbSlideNext', settings.nextButton], ['tbSlidePrevious', settings.prevButton]]) {
+    const select = el(id);
+    select.replaceChildren(new Option('None', ''), ...facts.buttons.map(button => new Option('Button ' + button, button)));
+    select.value = facts.buttons.includes(selected) ? String(selected) : '';
+  }
+  el('tbSlideAutomatic').value = settings.onWake ? 'wake' : settings.timerMinutes != null ? 'timer' : 'off';
+  el('tbSlideMinutesField').hidden = settings.onWake || settings.timerMinutes == null;
+  el('tbSlideMinutes').value = draft?.minutes ?? settings.timerMinutes ?? 5;
+  el('tbSlideOrder').value = settings.shuffle ? 'shuffle' : 'next';
+  let entries = table.entries, error = '';
+  if (table.error) error = 'Slideshow settings are locked. ' + table.error;
+  else {
+    try { entries = tbSlideshowEntries(entries, draft, facts.buttons); } catch (e) { error = e.message; }
+  }
+  const notes = [error, ...S.slideshowMessages(entries, facts)];
+  if (!settings.onWake && settings.timerMinutes != null) notes.push('The timer counts only while the tag is awake.');
+  if (facts.target === 'esp32') notes.push('On ESP32, adding actions turns off the built-in light and beep on button presses.');
+  notes.push(S.firmwareMessage(tbSlideshowInfo, view.descriptions.length > 0));
+  el('tbSlideshowNotes').textContent = notes.filter(Boolean).join(' ');
+  el('tbSlideshowNotes').hidden = false;
+  el('tbRemoveSlideshow').hidden = !S.slideshowState(entries).descriptions.length;
+  el('tbCancelSlideshow').hidden = !draft;
+  return draft ? error : '';
+}
+
 function updateSettingsScreen() {
   const hint = document.getElementById('toolboxStep3Hint');
   const btn = document.getElementById('simpleAutoInstallBtn');
   const connected = !!(bleLib && bleLib.isConnected);
+  tbRenderSlideshow();
   document.querySelector('#toolboxStep3 .bt-card__head h2').textContent = tbSharedConfig ? 'Apply the configuration' : 'Set it up over Bluetooth';
   if (tbSharedConfig) {
     if (!configureRunning) btn.textContent = connected ? 'Apply to ' + (toolboxDeviceName() || 'the display') : 'Connect and apply';
@@ -5653,6 +5892,7 @@ function populateEditorPresetSelect() {
     updateEditorDeviceBar();
   };
 }
+
 function initToolboxUi() {
   document.getElementById('tbBackBtn').onclick = tbGoBack;
   document.getElementById('tbPartsBtn').onclick = () => showScreen('parts');
@@ -5712,6 +5952,7 @@ function initToolboxUi() {
   document.getElementById('editorWriteBtn').onclick = async () => {
     const btn = document.getElementById('editorWriteBtn');
     tbSetBusy(btn, 'Writing\u2026');
+    tbRenderSlideshow();
     tbDeviceBusy(true);
     const oldKey = tbSavedKey(toolboxDeviceName());
     const ok = await writeConfig();
@@ -5736,6 +5977,9 @@ function initToolboxUi() {
     }
     updateEditorChanges();
   };
+  document.getElementById('tbSlideshowControls').onchange = tbChangeSlideshow;
+  document.getElementById('tbRemoveSlideshow').onclick = () => tbStageSlideshow(OpenDisplaySlideshow.slideshowState([]).settings);
+  document.getElementById('tbCancelSlideshow').onclick = () => tbStageSlideshow(null);
   document.getElementById('editorRestartBtn').onclick = async () => {
     const btn = document.getElementById('editorRestartBtn');
     tbSetBusy(btn, 'Restarting\u2026');

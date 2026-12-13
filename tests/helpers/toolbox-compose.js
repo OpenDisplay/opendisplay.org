@@ -15,7 +15,7 @@ const FUNCTIONS = [
   'simpleConfigPresetIndex', 'buildSimpleConfigDataExtendedFields', 'schemaFieldDef', 'schemaPacketDef',
   'parseSchemaFieldInt', 'schemaEnumEntry', 'schemaConditionalEnumEntry', 'enumEntryLabel', 'withFlagBit',
   'isEsp32DriverBoard', 'collectPacketBytes', 'parseSizeToken', 'comparePacketInstancesById',
-  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte'
+  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte', 'tbSlideshowPackets'
 ];
 const CONSTANTS = ['OD_COMM_MODE_WIFI', 'OD_LED_FLAG_BUTTON_PRESS', 'OD_BUZZER_FLAG_BUTTON_PRESS'];
 
@@ -87,7 +87,7 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
   const ctx = {
     console, Date: class extends Date { static now() { return 1764000000000; } },
     Math, TextEncoder, Uint8Array, Number, String, Object, Array, parseInt, JSON,
-    OpenDisplayV3: V3, bleLib: null,
+    OpenDisplayV3: V3, OpenDisplaySlideshow: require(path.join(ROOT, 'js', 'od-slideshow.js')), bleLib: null,
     schema: schemaOf(),
     simpleConfigPresets: presets,
     simpleConfigSelections: { driverBoard: null, display: null, power: null },

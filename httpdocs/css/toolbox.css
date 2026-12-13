@@ -253,6 +253,8 @@
 /* Editor: a settings list. Name and help on the left, the control on the right;
    long choices, text and keys get the whole row under their description. */
 .tb-fields{border-top:1px solid var(--od-paper-line)}
+.tb-slideshow-controls{border:0;margin:0;padding:0;min-width:0}
+.tb-slideshow-controls .tb-row[hidden]{display:none}
 .tb-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,190px);column-gap:16px;row-gap:8px;align-items:center;padding:12px 0;border-bottom:1px solid var(--od-paper-line)}
 .tb-row--wide,.tb-row.tb-field--pair{grid-template-columns:minmax(0,1fr)}
 @media (min-width:641px){.tb-row.tb-field--pair{grid-template-columns:minmax(0,1fr) auto}}
