@@ -7,14 +7,17 @@ const vm = require('node:vm');
 const stores = require('../httpdocs/js/od-stores.js');
 // Request/reply hex copied from opendisplay-protocol/tests/store_vectors.json.
 const vectors = require('./fixtures/store_vectors.json');
+// Selected Section 14 wire vectors from opendisplay-protocol/tests/slideshow_vectors.json.
+const slideshowVectors = require('./fixtures/slideshow_vectors.json');
 
-const { CAP, ERROR, FLAG, GUARD, SLOT_STATE } = stores;
+const { CAP, ERROR, FLAG, GUARD, SLOT_STATE, SLIDESHOW_MODE } = stores;
 const context = { OpenDisplayStores: stores, Uint8Array, console, setTimeout, clearTimeout };
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../httpdocs/js/ble-common.js'), 'utf8') +
   ';this.OD = OpenDisplayBLE;', context);
 
 const bytes = hex => Uint8Array.from(hex.split(' '), byte => parseInt(byte, 16));
+const compactBytes = hex => Uint8Array.from(Buffer.from(hex, 'hex'));
 const event = b => ({ target: { value: new DataView(b.buffer, b.byteOffset, b.byteLength) } });
 const vector = (name, options = {}) => {
   const [request, reply] = vectors[name].map(bytes);
@@ -111,6 +114,168 @@ test('qualified capabilities obey revision and ignore unrecognized bits', async 
       minor === 15 ? CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION : 0);
     done();
   }
+});
+
+const slideshowList = (ids = [0, 7, 9]) => ({
+  request: bytes('00 58 01 00 20'), reply: Uint8Array.of(0, 0x58, 1, CAP.SLIDESHOW, 0, 255, ids.length, ...ids)
+});
+const slideshowInfo = (reply = slideshowVectors.info_replies[0].reply) => ({
+  request: compactBytes(slideshowVectors.info_request), reply: compactBytes(reply)
+});
+
+test('2.14 qualified discovery tolerates optional READ_IDENT board and trailing fields', async () => {
+  const base = bytes('00 46 0E 01 01 1E 00 A8 00 80 01 03 00 10 00 00 00 00');
+  const board = Buffer.from('xiao_nrf52840');
+  for (const [tail, name] of [
+    [[board.length, ...board, 0xfe, 0xdd], 'xiao_nrf52840'],
+    [[0, 0xfe, 0xdd], undefined],
+    [[3, 0x78, 0x69], undefined]
+  ]) {
+    const identity = { ...ident(), reply: Uint8Array.of(...base, ...tail) };
+    const { client, done } = peer([identity, slideshowList()], { sealed: false });
+    const discovery = await client.discover();
+    assert.deepEqual(discovery, { protoMinor: 14, capabilities: 0, ids: [0, 7, 9] });
+    assert.equal(client.ident.board, name);
+    done();
+  }
+});
+
+test('slideshow discovery requires both a valid 2.15 identity and a qualified LIST capability', async () => {
+  for (const { name, ident: wireIdent, reply, supported } of slideshowVectors.peers) {
+    const { client, done } = peer([
+      { ...ident(), reply: compactBytes(wireIdent) },
+      { ...slideshowList(), reply: compactBytes(reply) }
+    ], { sealed: false });
+    const discovery = await client.discover();
+    assert.deepEqual([CAP.SLIDESHOW, CAP.BINDINGS, CAP.ACTION].map(bit => !!(discovery.capabilities & bit)),
+      supported, name);
+    if (!supported[0]) await assert.rejects(client.slideshowInfo(), /does not offer slideshow sources/);
+    done();
+  }
+  for (const [index, { name, ident: wireIdent, reply }] of slideshowVectors.malformed_discovery.entries()) {
+    const steps = [{ ...ident(), reply: compactBytes(wireIdent) }];
+    if (index >= 3) steps.push({ ...slideshowList(), reply: compactBytes(reply) });
+    const { client, done } = peer(steps, { sealed: false });
+    assert.equal(await client.discover(), null, name);
+    done();
+  }
+});
+
+test('slideshow INFO preserves owner order and independently reports cursor and completed draw', async () => {
+  const identity = v => v && { id: v[0], binding: Array.from(compactBytes(v[1])), slot: v[2] };
+  for (const { name, reply, status: [mode, ids, cursor, glass] } of slideshowVectors.info_replies) {
+    // Store 9 may be absent from current discovery without disappearing from the saved order.
+    const { client, done } = peer([ident(0), slideshowList([0, 7]), slideshowInfo(reply)], { sealed: false });
+    await client.discover();
+    const status = await client.slideshowInfo();
+    assert.deepEqual(status, { mode, ids, cursor: identity(cursor), glass: glass &&
+      { ...identity(glass), digest: glass[3], fingerprint: glass[4] } }, name);
+    assert.ok(Object.isFrozen(status.ids));
+    done();
+  }
+});
+
+test('invalid slideshow status closes the connection before another STORE request', async () => {
+  for (const { name, reply } of slideshowVectors.invalid_info_replies) {
+    const { client, ble, done } = peer([ident(), slideshowList(), slideshowInfo(reply)]);
+    await client.discover();
+    await assert.rejects(client.slideshowInfo(), { kind: 'ambiguous' }, name);
+    assert.equal(ble.isConnected, false, name);
+    done();
+  }
+});
+
+test('source configuration uses canonical ordered frames, verifies echoes, and reads back after discovery', async () => {
+  for (const { stores: ids, exchanges } of slideshowVectors.selection.filter(v => v.exchanges[0].reply.startsWith('00'))) {
+    const config = exchanges.map(({ request, reply }) => ({ request: compactBytes(request), reply: compactBytes(reply) }));
+    const prior = [slideshowInfo()];
+    for (const ack of config.slice(0, -1)) {
+      prior.push({ ...slideshowInfo(), reply: Uint8Array.of(0, 0x58, 15, ...ack.reply.slice(3), 0) });
+    }
+    const last = config.at(-1);
+    const saved = { ...slideshowInfo(), reply: Uint8Array.of(0, 0x58, 15, ...last.reply.slice(3), 0) };
+    const { client, done } = peer([ident(), slideshowList(ids),
+      ...config.flatMap((step, i) => [prior[i], step]), ident(), slideshowList(ids), saved]);
+    await client.discover();
+    for (const [i, { request }] of config.entries()) {
+      const status = await client.slideshowInfo();
+      const requested = Array.from(request.slice(5));
+      assert.deepEqual(await client.configureSlideshow(status, request[3], requested), {
+        mode: exchanges[i].order[0], ids: exchanges[i].order[1]
+      });
+      await assert.rejects(client.configureSlideshow(status, request[3], requested), { code: ERROR.STALE });
+    }
+    await client.discoverCurrent();
+    assert.deepEqual((await client.slideshowInfo()).ids, Array.from(last.request.slice(5)));
+    done();
+  }
+});
+
+test('source changes require a live owner session and a fresh status for this device', async () => {
+  for (const [flags, sealed] of [[0x08, true], [0x38, true], [0x18, false]]) {
+    const { client, done } = peer([ident(flags), slideshowList(), slideshowInfo()], { sealed });
+    await client.discover();
+    const status = await client.slideshowInfo();
+    await assert.rejects(client.configureSlideshow(status, SLIDESHOW_MODE.ORDERED, [7]), /owner session/);
+    done();
+  }
+
+  const { client, ble, done } = peer([ident(), slideshowList([7]), slideshowInfo(slideshowVectors.info_replies[4].reply),
+    ident(), slideshowList(), slideshowInfo()]);
+  await client.discover();
+  const prior = await client.slideshowInfo();
+  await assert.rejects(client.configureSlideshow(prior, SLIDESHOW_MODE.ORDERED, prior.ids), /no longer configured/);
+  for (const [mode, ids] of [[2, [7]], [0, [7]], [1, []], [1, [7, 7]], [1, [255]], [1, Array(9).fill(7)], [1, Array(1)]]) {
+    await assert.rejects(client.configureSlideshow(prior, mode, ids), /valid slideshow mode and source order/);
+  }
+  ble.sec2Link.session.rl = {};
+  await client.discover();
+  await client.slideshowInfo();
+  await assert.rejects(client.configureSlideshow(prior, SLIDESHOW_MODE.ORDERED, [7]), { code: ERROR.STALE });
+  done();
+});
+
+test('source configuration surfaces device refusals and closes on a lost or wrong ACK', async () => {
+  for (const { name, stores: ids, exchanges: [{ request, reply }] } of
+    slideshowVectors.selection.filter(v => v.exchanges[0].reply.startsWith('ff'))) {
+    const config = { request: compactBytes(request), reply: compactBytes(reply) };
+    const requested = Array.from(config.request.slice(5));
+    // For UNKNOWN_STORE, the endpoint disappeared after LIST.
+    const directory = [...new Set([...ids, ...requested])].sort((a, b) => a - b);
+    const { client, ble, done } = peer([ident(), slideshowList(directory), slideshowInfo(), config]);
+    await client.discover();
+    await assert.rejects(client.configureSlideshow(await client.slideshowInfo(), config.request[3], requested),
+      { kind: 'refused', code: config.reply[2] }, name);
+    assert.equal(ble.isConnected, true);
+    if (config.reply[2] === ERROR.UNKNOWN_STORE) assert.equal(client.discovery, null);
+    done();
+  }
+  for (const reply of [null, bytes('00 58 10 01 02 07 09'), bytes('00 58 10 01 02 09 07 FF')]) {
+    const config = { request: bytes('00 58 10 01 02 09 07'), reply };
+    const { client, ble, done } = peer([ident(), slideshowList(), slideshowInfo(), config]);
+    await client.discover();
+    await assert.rejects(client.configureSlideshow(await client.slideshowInfo(), SLIDESHOW_MODE.ORDERED, [9, 7]),
+      { kind: 'ambiguous' });
+    assert.equal(ble.isConnected, false);
+    done();
+  }
+});
+
+test('slideshow MTU checks include the sealed CONFIG echo and accept shorter INFO replies', async () => {
+  const { client, ble, done } = peer([ident(), slideshowList([7]), slideshowInfo(),
+    { request: bytes('00 58 10 01 01 07'), reply: bytes('00 58 10 01 01 07') },
+    slideshowInfo(), slideshowInfo('ff580d0f')], { budget: 25 });
+  await client.discover();
+  const status = await client.slideshowInfo();
+  // A six-byte request fits at 22, but its sealed echo needs 23.
+  ble.sec2Link.session.maxFrame = 22;
+  await assert.rejects(client.configureSlideshow(status, SLIDESHOW_MODE.ORDERED, [7]), { code: ERROR.MTU });
+  ble.sec2Link.session.maxFrame = 23;
+  await client.configureSlideshow(status, SLIDESHOW_MODE.ORDERED, [7]);
+  assert.deepEqual((await client.slideshowInfo()).ids, []);
+  await assert.rejects(client.slideshowInfo(), { kind: 'refused', code: ERROR.MTU });
+  assert.equal(ble.isConnected, true);
+  done();
 });
 
 test('non-owner or claim-mode connections cannot send qualified metadata mutations', async () => {

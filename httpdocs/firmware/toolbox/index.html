@@ -441,6 +441,34 @@
 
       <div class="bt-notice" id="editorStorageNotice" role="status" hidden></div>
       <div id="tbEditorSlideshow"></div>
+      <details class="tb-fold" id="tbSlideshowSources" hidden>
+        <summary>Slideshow sources</summary>
+        <div class="tb-fold__body">
+          <button type="button" class="bt-btn bt-btn--outline" id="tbReadSlideshowSources">Read slideshow sources</button>
+          <p class="tb-field__hint" id="tbSlideshowSourcesStatus" role="status"></p>
+          <div id="tbSlideshowSourcesSnapshot" hidden>
+            <p id="tbSlideshowSavedMode"></p>
+            <dl>
+              <dt>Slideshow cursor</dt><dd id="tbSlideshowCursor"></dd>
+              <dt>Last confirmed on screen</dt><dd id="tbSlideshowGlass"></dd>
+            </dl>
+            <ol id="tbSlideshowSourceOrder" aria-label="Slideshow source order"></ol>
+            <div id="tbSlideshowSourceEdit" hidden>
+              <div class="tb-inline-field">
+                <label for="tbSlideshowSourceChoice">Add a store</label>
+                <select id="tbSlideshowSourceChoice"></select>
+                <button type="button" class="bt-btn bt-btn--quiet" id="tbAddSlideshowSource">Add</button>
+              </div>
+              <p class="tb-field__hint" id="tbSlideshowSourceWarning" role="status"></p>
+              <div class="tb-actions">
+                <button type="button" class="bt-btn bt-btn--primary" id="tbSaveSlideshowSources">Save source order</button>
+                <button type="button" class="bt-btn bt-btn--outline" id="tbResetSlideshowSources">Use default store</button>
+                <button type="button" class="bt-btn bt-btn--quiet" id="tbDiscardSlideshowSources">Discard changes</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
       <details class="tb-fold" id="tbStoreBindings" hidden>
         <summary>Additional storage</summary>
         <div class="tb-fold__body">
@@ -832,6 +860,7 @@ function ensureToolboxBleLib(namePrefix) {
       tbRenderSlideshowResult();
       if (tbScreen === 'settings') tbRenderSlideshow();
       if (typeof tbReadFirmwareFlags !== 'undefined') { tbReadFirmwareFlags = null; tbDeviceIdent = null; }
+      if (typeof tbResetSlideshowSources === 'function') tbResetSlideshowSources();
       if (typeof tbResetStoreBindings === 'function') tbResetStoreBindings(true);
       setStatus("Disconnected");
       if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
