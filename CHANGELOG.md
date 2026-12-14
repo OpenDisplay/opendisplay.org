@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.31.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.2...1.31.0) (2026-12-14)
+
+
+### Features
+
+* claim a firmware 3.5 display with a button, and its new refusals ([d8e20c9](https://github.com/OpenDisplay/opendisplay.org/commit/d8e20c987cabfa2b355b4e67cd9f14f9647914c6))
+* claim a firmware 3.5 display with a button, and its new refusals ([9ad04a0](https://github.com/OpenDisplay/opendisplay.org/commit/9ad04a01d5fe7f2354694bbaf184c625cd55529c))
+
+
+### Bug Fixes
+
+* hold claim waits a minute and survives a slow restart; reconnect retries ([2b0b8c3](https://github.com/OpenDisplay/opendisplay.org/commit/2b0b8c3c3ef5609966df63dd7f43aeff1f1a1d8d))
+
 ## [1.30.2](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.1...1.30.2) (2026-12-10)
 
 
