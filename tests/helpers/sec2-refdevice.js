@@ -65,6 +65,9 @@ class RefDevice {
     // AUTH_FAILED on FINISH / CONFIRM; 10 per rolling 60 s; a full ring answers RATE_LIMITED
     // before BUSY and that refusal is not counted. Off unless rateLimit is set.
     this.rateLimit = rateLimit; this.now = now; this.rateRing = []; this.busyStarts = 0; this.rateLimitedAnswers = 0;
+    // Kind HOLD (dflags HOLD): CONFIRM answers ACCEPT_PENDING this many times before the accept
+    // hold; Infinity with acceptWindowCloses answers BAD_STATE once the window closed.
+    this.acceptPending = 0; this.acceptWindowCloses = false;
   }
   static async withSession(kH2d, kD2h) {
     const d = new RefDevice({ kDev: new Uint8Array(16).fill(7) });
@@ -262,6 +265,11 @@ class RefDevice {
         if (!p || p.step !== 'nonce') { this.pending = null; return this._err(0x55, sub, E.BAD_STATE); }
         const kConf = await S.kdf(p.kNew, 'OD2/k-conf', this.uid);
         if (!S.ctEqual(body, await S.kdf(kConf, 'OD2/claim-c', p.tc))) { this.pending = null; this._rateFail(); return this._err(0x55, sub, E.AUTH_FAILED); }
+        if ((p.dflags & S.DFLAG.HOLD) && this.acceptPending > 0) {
+          this.acceptPending--; this.confirmsWaiting = (this.confirmsWaiting || 0) + 1;
+          if (this.acceptPending === 0 && this.acceptWindowCloses) { this.pending = null; this.acceptPending = 1; return this._err(0x55, sub, E.BAD_STATE); }
+          return this._err(0x55, sub, E.ACCEPT_PENDING);
+        }
         this.kDev = p.kNew; this.origin = 'CLAIMED';
         const tagD = await S.kdf(kConf, 'OD2/claim-d', p.tc);
         const keys = await S.sessionKeys(p.prk, p.tc);

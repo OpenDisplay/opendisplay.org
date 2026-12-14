@@ -185,3 +185,8 @@ test('both pages pass the hold options only with an etag-checking firmware and a
     assert.match(html, /holdMask: (driveMode|mode)\.holdMask \|\| 0/, p);
   }
 });
+
+test('an upload refused with QUARANTINED (FB) names the failed claim and how it ends', () => {
+  for (const op of [0x70, 0x76, 0x80, 0x85]) assert.match(OD.uploadNackReason(op, 0xfb), /left claim mode without being claimed less than 10 minutes ago/);
+  assert.equal(OD.uploadNackReason(0x70, 0x01), null);
+});

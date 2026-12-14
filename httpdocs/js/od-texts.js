@@ -33,8 +33,11 @@
     show_key_not_stored: "The display keeps the setting to show its key on the screen only while it is claimed, so it stored it as off. Nothing failed. Claim the display first, then switch the setting on again."
   });
   const WEBSITE = Object.freeze({
+    accept_hold: "The code matches. Now hold the display's button again for about 5 seconds to accept the claim.",
     busy_retry: "The display is busy drawing. Trying again in a moment.",
-    claim_choice: "This display is not claimed. Use it without a key, or claim it to protect it with a key (needs the power-cycle gesture on the display). You can also claim it later.",
+    button_hold: "Put the display into claim mode: hold its button for about 5 seconds, then let go, while this page stays connected. The display restarts, this page reconnects, and the display shows its code. After you type the code, hold the button a second time to accept the claim.",
+    claim_choice: "This display is not claimed. Use it without a key, or claim it to protect it with a key (needs the power-cycle gesture on the display, or a button hold on a display with a button). You can also claim it later.",
+    claim_not_accepted: "The display did not accept the claim: the second button hold did not come within a minute. Nothing was claimed. Start again.",
     claimed_ok: "Claimed. The key is stored in this browser.",
     code_mismatch: "The code does not match the display. Nothing was claimed. Check the code on the display and try again; if it still does not match, someone may be interfering.",
     claim_mode_refused: "The display refused this while it is in setup mode. Claim it first, or wait until setup mode ends (at most 10 minutes).",
@@ -43,6 +46,7 @@
     config_malformed: "This configuration is damaged (it does not end at its checksum). Nothing was written.",
     enter_code: "Type the 6-digit code shown on the display.",
     forget_key_confirm: "Forget the key of {name} in this browser? It cannot be brought back. If the display is claimed and you have no other copy of the key, only a factory reset lets you change it again.",
+    hold_not_seen: "The display did not restart. Disconnect and connect again, then hold its button for about 5 seconds (not longer than 8) while this page is connected, and let go.",
     frame_too_long: "The display refused a message as too long for this connection. Nothing more was sent.",
     key_from_link: "A key was taken from the link and removed from the address bar.",
     key_mismatch: "The display refused this configuration because it carries a different key. Remove the key from the configuration, or use this display's own key.",
@@ -53,6 +57,7 @@
     not_authorised: "Not authorised: this display is claimed and no stored key works for it. Add its key, or factory-reset it if the key is lost.",
     not_in_claim_mode: "The display is not in claim mode. Put the display into claim mode: switch it off and on, leave it on for about 4 to 10 seconds, switch it off and on again (twice in total, not more). It now shows SETUP MODE. Then claim it within 10 minutes.",
     panel_busy: "The display panel is busy. Wait a few seconds and try again.",
+    quarantined: "This display left claim mode without being claimed less than 10 minutes ago, so it refuses images and configuration until then. Wait, switch it off and on, or claim it.",
     rotation_kept: "This display keeps the key from its 2.x firmware, because \"Do not replace keys carried over from firmware 2.x\" is on.",
     rotation_needs_storage: "This browser cannot keep keys safely (private window, or it may delete stored data), so the key was not replaced. Use a normal browser window, or replace it from the Security dialog after downloading the key.",
     rotation_done_show_key: "The key was replaced. This display shows its key on the boot screen, which now shows the new key.",
@@ -66,7 +71,7 @@
     storage_not_durable: "This browser cannot keep the key safely (private window or storage not allowed). Claiming and key replacement are refused, because the display would end up with a key nobody has. Use a normal browser window, or download the key first.",
     storage_not_persisted: "This browser may delete stored keys when it runs low on space. Download a copy of the key before continuing.",
     unclaim_confirm: "Unclaim this display? Its key, WiFi password and FindMy keys are erased and anyone nearby can then change it.",
-    use_without_key: "Use without a key: anyone nearby can change this display, and it cannot store a WiFi password or FindMy keys. To claim it later, put it into claim mode (switch it off and on twice) and press Security in the Toolbox.",
+    use_without_key: "Use without a key: anyone nearby can change this display, and it cannot store a WiFi password or FindMy keys. To claim it later, put it into claim mode (switch it off and on twice, or hold its button on a display that has one) and press Security in the Toolbox.",
     verify_panel: "Does the display show SETUP MODE and the ID {id}?"
   });
   const ALL = Object.freeze(Object.assign({}, SHARED, WEBSITE));

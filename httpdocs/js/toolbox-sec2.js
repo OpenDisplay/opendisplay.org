@@ -151,6 +151,11 @@
   let link = null;
   let lastStored = null;   // the config last read or written on this device (for the confirmations)
   let pendingSecrets = null;
+  // The user is holding this display's button: claim it when it reconnects in claim mode.
+  // {name, until}; the display restarts within seconds, so a stale one is ignored.
+  let holdClaim = null;
+  const HOLD_CLAIM_MS = 120000;
+  function holdClaimFor(name) { return !!(holdClaim && holdClaim.name === name && Date.now() < holdClaim.until); }
   function deviceName() { return typeof toolboxDeviceName === 'function' ? toolboxDeviceName() : ''; }
   function attachLink() {
     const name = deviceName();
@@ -278,7 +283,10 @@
     if (st.locked) { tbFlash(txt('locked') + ' ' + txt('factory_reset')); return 'sec2'; }
     let ident = null;
     try { ident = root.OpenDisplayV3 ? root.OpenDisplayV3.parseReadIdent(await l.own(ss => ss.readIdent())) : null; } catch (e) { ident = null; }
-    await runWizard({ status: st, ident });
+    // After the entry hold the display restarted into claim mode; carry on with the claim.
+    const asked = holdClaimFor(deviceName()) && st.claimMode && !st.claimed;
+    if (asked) holdClaim = null;
+    await runWizard({ status: st, ident, asked });
     return 'sec2';
   }
 
@@ -377,13 +385,16 @@
       return;
     }
     if (plan.offer.length) {
-      const a = await ask({ title: 'Set up security', lines: plan.textKeys.map(k => txt(k)),
+      // A display with a button starts claim mode with a hold, not with power cycles.
+      const keys = plan.textKeys.map(k => (k === 'gesture' && status && status.buttonClaim ? 'button_hold' : k));
+      const a = await ask({ title: 'Set up security', lines: keys.map(k => txt(k)),
         // No key is the default; Claim is the primary choice only when the page asked for a key.
         buttons: wantsKey()
           ? [{ id: 'no_key', label: 'Use without a key' }, { id: 'claim', label: 'Claim', primary: true }]
           : [{ id: 'claim', label: 'Claim' }, { id: 'no_key', label: 'Use without a key', primary: true }] });
       if (!a) return;
       if (a === 'no_key') { tbFlash(txt('use_without_key'), 'info'); return; }
+      if (status && status.buttonClaim) return holdIntoClaimMode();
       const g = await ask({ title: 'Claim mode', lines: [txt('gesture')], buttons: [CANCEL, { id: 'ok', label: 'The display shows SETUP MODE', primary: true }] });
       if (!g) return;
       const st = await link.own(ss => ss.readStatus());
@@ -401,6 +412,27 @@
       if (a !== 'yes') { tbFlash('Check the display configuration (board and display), write it again, and reconnect.', 'info'); return; }
     }
     if (plan.entry === 'verify' || plan.entry === 'claim') await claim();
+  }
+
+  /**
+   * A display with a button (kind HOLD): the user holds it on this open link and it restarts into
+   * claim mode. The page reconnects by itself (allowed more attempts for the restart), and
+   * onConnect carries on with the claim.
+   */
+  async function holdIntoClaimMode() {
+    // Set before the dialog: the display may restart, and the page reconnect, while it is open.
+    const name = deviceName();
+    holdClaim = { name, until: Date.now() + HOLD_CLAIM_MS };
+    bleLib.maxReconnectAttempts = Math.max(bleLib.maxReconnectAttempts || 0, 5);
+    const sess = link.session;
+    const g = await ask({ title: 'Claim mode', lines: [txt('button_hold')],
+      buttons: [CANCEL, { id: 'ok', label: 'I held it and let go', primary: true }] });
+    if (!g) { holdClaim = null; return; }
+    if (!holdClaimFor(name)) return;   // already reconnected in claim mode: onConnect carries on
+    let restarted = false;
+    try { restarted = await sess.waitForButtonHold(60000); } catch (e) { restarted = false; }
+    // Not cleared on a timeout: a late restart still reconnects into the claim until it expires.
+    if (!restarted && holdClaimFor(name)) tbFlash(txt('hold_not_seen'));
   }
 
   /**
@@ -439,6 +471,7 @@
         },
         acknowledge: async key => (await ask({ title: 'Claim without the code', lines: [txt(key)],
           buttons: [CANCEL, { id: 'ok', label: 'Continue', primary: true }] })) === 'ok',
+        onAcceptPending: () => { addLog(txt('accept_hold'), 'info'); tbFlash(txt('accept_hold'), 'info'); },
         beforeOnlyKey
       }));
       addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');

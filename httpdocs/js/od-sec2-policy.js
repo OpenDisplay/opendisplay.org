@@ -203,6 +203,7 @@
       case ERR.WRITE_BUSY: return { err: b[2], textKey: 'config_busy', busy: true };
       case 0xfe: return { err: b[2], textKey: 'frame_too_long', busy: false };
       case 0xfd: return { err: b[2], textKey: 'claim_mode_refused', busy: false };
+      case 0xfb: return { err: b[2], textKey: 'quarantined', busy: false };
       default: return { err: b[2], textKey: 'config_write_failed', busy: false };
     }
   }
