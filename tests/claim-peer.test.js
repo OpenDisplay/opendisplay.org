@@ -8,8 +8,30 @@ const vm = require('node:vm');
 const { KeyStore, memoryStorage } = require('../httpdocs/js/od-keystore.js');
 const scenarios = require('./fixtures/claim_events.json');
 
-for (const [scenario, events] of Object.entries(scenarios)) {
+const outcomes = {
+  success: 'receipt', 'two-typos': 'receipt', exhausted: 'failed', reselect: 'receipt',
+  'lost-receipt': 'ready-to-verify', reconnect: 'reconnect',
+  proxy: 'unsupported', unknown: 'unsupported', locked: 'unsupported'
+};
+
+function expectedEvents(scenario, outcome) {
+  if (outcome === 'unsupported') return ['select', 'unsupported'];
+  const events = ['select', 'start'];
+  if (scenario === 'reselect') events.push('refused', 'eligible', 'reselect', 'start');
+  events.push('draw', 'ready');
+  if (['two-typos', 'exhausted', 'reselect'].includes(scenario)) {
+    events.push('enter', 'claim', 'retry-2', 'enter', 'claim', 'retry-1');
+  }
+  events.push('enter', 'claim');
+  if (outcome === 'failed') events.push('failed');
+  else events.push('proved', 'staged', 'commit', outcome, 'verified');
+  return events;
+}
+
+for (const [scenario, outcome] of Object.entries(outcomes)) {
   test('claim chooser and actions: ' + scenario, async () => {
+    const events = scenarios[scenario];
+    assert.deepEqual(events, expectedEvents(scenario, outcome));
     let chooserCalls = 0;
     const display = { name: 'OD123456' };
     const bluetooth = {
