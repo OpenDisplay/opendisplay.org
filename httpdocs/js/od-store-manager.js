@@ -13,7 +13,7 @@
     };
     const mediaStates = {
         [STATE.ABSENT]: 'Media absent',
-        [STATE.BLANK]: 'Blank',
+        [STATE.BLANK]: 'Format sector erased, image data may remain',
         [STATE.FOREIGN]: 'Unrecognized format',
         [STATE.INCOMPATIBLE]: 'Incompatible layout',
         [STATE.AVAILABLE]: 'Available',
@@ -129,7 +129,9 @@
                 if (pendingRead) await pendingRead;
                 if (this.session === session) await operation(session);
             } catch (error) {
-                this.onError?.(error);
+                this.onError?.(error, session.info
+                    ? storeName(session.info) + ' on ' + (session.deviceName || 'this display')
+                    : session.deviceName);
                 if (this.session === session) {
                     if (error.code === ERROR.STALE || error.code === ERROR.UNKNOWN_STORE) {
                         this.mediaChanged(session);

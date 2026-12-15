@@ -24,7 +24,7 @@
   const SLOT_STATE = Object.freeze({ FREE: 0xff, WRITING: 0xfe, VALID: 0xfc, BAD: 0, MEMBER: 0xf8 });
   const ERROR = Object.freeze({ MALFORMED: 1, UNSUPPORTED: 2, UNKNOWN_STORE: 3, UNAVAILABLE: 4,
     STALE: 5, FORBIDDEN: 6, BUSY: 7, CONFLICT: 8, CAPACITY: 9, IO: 10,
-    CONFIRMATION: 12, MTU: 13 });
+    RECOVERY: 11, CONFIRMATION: 12, MTU: 13 });
   const GATE_REPLAY = 0xf2;
   const GATE_INTEGRITY = 0xf3;
   const writeFlags = FLAG.WRITE_DIRECT | FLAG.WRITE_PIPE | FLAG.WRITE_NAMED | FLAG.ERASE | FLAG.ERASE_ALL;
@@ -39,6 +39,7 @@
     8: 'The storage contents no longer match the requested operation.',
     9: 'There is insufficient image or device record capacity.',
     10: 'The device could not read, write, or verify the operation.',
+    11: 'The device refused this operation because storage recovery is required.',
     12: 'Inspect storage again before confirming initialization.',
     13: 'The Bluetooth frame budget is too small for this operation.'
   };

@@ -764,7 +764,7 @@ function tbSlideshowSourceState(info, ordered = true) {
   if (ordered && (info.state === STATE.READ_ONLY || info.state === STATE.AVAILABLE) && !(info.flags & FLAG.ADOPTED)) {
     return 'Media not adopted';
   }
-  return { [STATE.ABSENT]: 'Media absent', [STATE.BLANK]: 'Blank media', [STATE.FOREIGN]: 'Unrecognized format',
+  return { [STATE.ABSENT]: 'Media absent', [STATE.BLANK]: 'Format sector erased, image data may remain', [STATE.FOREIGN]: 'Unrecognized format',
     [STATE.INCOMPATIBLE]: 'Incompatible layout', [STATE.AVAILABLE]: 'Available', [STATE.READ_ONLY]: 'Read-only' }[info.state] || 'Media state unknown';
 }
 

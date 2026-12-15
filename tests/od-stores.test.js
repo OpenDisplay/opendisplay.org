@@ -425,6 +425,17 @@ test('another INFO and an initialization refusal each consume the current offer'
   done();
 });
 
+test('an echoed legacy RECOVERY refusal preserves the connection and consumes the offer', async () => {
+  const failure = vector('initialize', { reply: bytes('FF 58 0B 06') });
+  const { client, ble, done } = peer([ident(), ...inventory, vector('blank_info'), failure]);
+  await client.discover();
+  const info = await client.info(7);
+  await assert.rejects(client.initialize(info, { confirmed: true }), { kind: 'refused', code: 11 });
+  assert.equal(ble.isConnected, true);
+  assert.throws(() => client.initialize(info, { confirmed: true }), { code: ERROR.STALE });
+  done();
+});
+
 test('an initialization IO failure warns about partial completion and needs a new inspection', async () => {
   const failure = vector('initialize', { reply: bytes('FF 58 0A 06') });
   const { client, done } = peer([ident(), ...inventory, vector('blank_info'), failure]);
@@ -437,6 +448,7 @@ test('an initialization IO failure warns about partial completion and needs a ne
 
 test('lost and invalid initialization replies close the connection without a retry', async () => {
   for (const step of [vector('initialize', { error: new Error('link lost') }),
+    vector('initialize', { reply: bytes('FF 58 0B 05') }),
     vector('initialize_unchanged_binding_ack'), vector('initialize_ack_seventeen_byte_body')]) {
     const { client, ble, writes, done } = peer([ident(), ...inventory, vector('blank_info'), step]);
     await client.discover();

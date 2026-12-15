@@ -314,6 +314,47 @@ test('upload settlement verifies the selected medium and clears the slot', async
     assert.equal(f.controls.store.value, '');
 });
 
+test('both initialization modes identify same-name devices and keep uncertain results visible after disconnect', async () => {
+    assert.match(page, /id="storageWarning" class="bt-notice" role="alert" hidden[\s\S]*?<section id="connectionPanel"/);
+    assert.match(page, /onError: reportStorageError/);
+    for (const action of ['initialize', 'scrub']) {
+        for (const id of ['id-A', 'id-B', undefined]) {
+            const { context } = clearConfigPage();
+            const warning = { hidden: true, scrollIntoView() {} };
+            const message = {};
+            context.document = { getElementById: key => ({ storageWarning: warning, storageWarningText: message })[key] };
+            const f = fixture();
+            context.storageManager = f.manager;
+            context.bleLib.device.id = id;
+            context.bleLib.stores = f.client;
+            f.manager.onError = context.reportStorageError;
+            f.media.set(4, { ...f.raw, state: STATE.BLANK, slots: 0, flags: FLAG.INITIALIZE });
+            let writes = 0;
+            f.client.initialize = async () => {
+                writes++;
+                f.manager.disconnect();
+                throw Object.assign(new Error('Result uncertain. Reconnect and inspect.'), { kind: 'ambiguous' });
+            };
+            await context.discoverImageStorage(1);
+            await f.manager.selectStore('4');
+            await f.manager.perform(action);
+            const prompt = f.calls.find(([kind]) => kind === 'consent');
+            if (!id) {
+                assert.equal(prompt, undefined);
+                assert.equal(writes, 0);
+                continue;
+            }
+            assert.ok(prompt[1].includes('OD123 (Bluetooth ID ' + id + ')'));
+            assert.match(prompt[1], /format sector erased, image data may remain/);
+            assert.equal(writes, 1);
+            assert.equal(f.visible(), false);
+            assert.equal(warning.hidden, false);
+            assert.ok(message.textContent.includes('Module flash (store 4) on OD123 (Bluetooth ID ' + id + ')'));
+            assert.match(message.textContent, /uncertain.*Reconnect and inspect.*Do not retry/);
+        }
+    }
+});
+
 test('full scrub has separate consent and a change of evidence cancels the prompt', async () => {
     const f = fixture();
     const blank = { ...f.raw, state: STATE.BLANK, slots: 0, flags: FLAG.INITIALIZE };
@@ -363,7 +404,7 @@ function clearConfigPage({ minor = 14, clearError, consent = true } = {}) {
     const stores = {};
     const context = vm.createContext({
         bleLib: {
-            isConnected: true, stores, device: { name: 'OD123' },
+            isConnected: true, stores, device: { name: 'OD123', id: 'id-A' },
             async clearConfig() {
                 events.push('clear config');
                 if (clearError) throw clearError;
@@ -378,7 +419,7 @@ function clearConfigPage({ minor = 14, clearError, consent = true } = {}) {
             disconnect() { events.push('drop storage selection'); },
             connect(client, name) {
                 assert.equal(client, stores);
-                assert.equal(name, 'OD123');
+                assert.equal(name, 'OD123 (Bluetooth ID id-A)');
                 events.push('rediscover storage');
             }
         },
