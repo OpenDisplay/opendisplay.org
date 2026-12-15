@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const vm = require('node:vm');
 const StoreManager = require('../httpdocs/js/od-store-manager.js');
-const { BACKEND, CAP, ERROR, FLAG, LOCATION, OUTCOME, REPORT, SLOT_STATE, STATE, StoreClient } = require('../httpdocs/js/od-stores.js');
+const { BACKEND, ERROR, FLAG, LOCATION, SLOT_STATE, STATE, StoreClient } = require('../httpdocs/js/od-stores.js');
 const vectors = require('./fixtures/store_vectors.json');
 const page = readFileSync(resolve(__dirname, '../httpdocs/firmware/display/index.html'), 'utf8');
 const card = page.match(/<section id="imageStoragePanel"[\s\S]*?<\/section>/)[0];
@@ -63,8 +63,7 @@ function fixture(clientOverrides = {}, consent = () => true, waitForRead) {
         async listSlots(info) { calls.push(['slots', info]); return [saved, empty]; },
         async inspectSlot(info, slot) { calls.push(['inspect', info, slot]); return slot ? empty : saved; },
         async adopt(info) { calls.push(['adopt', info]); },
-        async prepareInitialize(info) { calls.push(['prepare', info]); return { info, token: [1] }; },
-        async confirmInitialize(preparation) { calls.push(['initialize', preparation]); },
+        async initialize(info, options) { calls.push(['initialize', info, options]); },
         async display(info, slot) { calls.push(['display', info, slot]); },
         async erase(info, slot) { calls.push(['erase', info, slot]); },
         async eraseAll(info) { calls.push(['eraseAll', info]); },
@@ -156,14 +155,13 @@ test('storage reads remain visible without an owner and no owner commands are em
     f.manager.selectSlot('0');
     await f.manager.perform('eraseAll');
     assert.equal(f.controls.actions.hidden, true);
-    assert.equal(f.controls.report.hidden, true);
     assert.equal(f.controls.slotField.hidden, false);
     assert.equal(f.calls.some(([kind]) => kind === 'eraseAll'), false);
 });
 
 test('adoption and destructive initialization each need owner consent', async () => {
     const approving = [];
-    const f = fixture({}, message => approving.some(word => message.startsWith(word)));
+    const f = fixture({}, message => approving.some(word => message.includes(word)));
     const old = { ...f.raw, state: STATE.READ_ONLY, flags: FLAG.ADOPT | FLAG.SLOT_LIST };
     f.media.set(old.id, old);
     await f.manager.connect(f.client, 'OD123');
@@ -180,20 +178,20 @@ test('adoption and destructive initialization each need owner consent', async ()
     await f.manager.refresh();
     await f.manager.selectStore('4');
     await f.manager.perform('initialize');
-    assert.deepEqual(f.calls.at(-2), ['prepare', incompatible]);
+    assert.deepEqual(f.calls.at(-2), ['info', 4]);
     const message = f.calls.at(-1)[1];
     assert.match(message, /Initialize Module flash \(store 4\) on OD123/);
     assert.match(message, /incompatible layout/);
-    assert.match(message, /erases the approved image region/);
+    assert.match(message, /No scrub.*Image data can remain/);
     assert.match(message, /Earlier matching firmware or configuration may recover images/);
     assert.equal(f.calls.some(([kind]) => kind === 'initialize'), false);
 
     approving.push('Initialize');
     await f.manager.perform('initialize');
     const init = f.calls.findIndex(([kind]) => kind === 'initialize');
-    assert.deepEqual(f.calls[init - 2], ['prepare', incompatible]);
+    assert.deepEqual(f.calls[init - 2], ['info', 4]);
     assert.deepEqual(f.calls[init - 1], ['consent', message]);
-    assert.deepEqual(f.calls[init], ['initialize', { info: incompatible, token: [1] }]);
+    assert.deepEqual(f.calls[init], ['initialize', incompatible, { confirmed: true, scrub: false }]);
 });
 
 test('slot changes before confirmation block deletion, and erasing all never changes store', async () => {
@@ -316,45 +314,44 @@ test('upload settlement verifies the selected medium and clears the slot', async
     assert.equal(f.controls.store.value, '');
 });
 
-test('factory reset report displays durable historical rows, including repeated locations', async () => {
-    const f = fixture({
-        async discover() { return { ids: [], capabilities: CAP.RESET_REPORT }; },
-        async resetReport() {
-            return {
-                epoch: [1, 0, 0, 0, 0, 0, 0, 0],
-                flags: REPORT.INCOMPLETE | REPORT.IN_PROGRESS,
-                records: [
-                    { id: 5, backend: BACKEND.SD, outcome: OUTCOME.ABSENT },
-                    { id: 5, backend: BACKEND.SD, outcome: OUTCOME.VERIFIED_AFTER_INCOMPLETE },
-                    { id: 5, backend: BACKEND.SD, outcome: OUTCOME.RETIRED_UNSANITIZED }
-                ]
-            };
-        }
-    });
+test('full scrub has separate consent and a change of evidence cancels the prompt', async () => {
+    const f = fixture();
+    const blank = { ...f.raw, state: STATE.BLANK, slots: 0, flags: FLAG.INITIALIZE };
+    f.media.set(4, blank);
     await f.manager.connect(f.client, 'OD123');
-    assert.equal(f.controls.report.hidden, false);
-    assert.equal(f.controls.report.open, true);
-    assert.match(f.controls.reportStatus.textContent, /Factory reset incomplete.*in progress/);
-    assert.deepEqual(f.controls.reportRecords.children.map(row => row.textContent), [
-        'Store 5 (SD card) · Original media absent',
-        'Store 5 (SD card) · Deletion verified after an incomplete attempt',
-        'Store 5 (SD card) · Retired without verified deletion'
-    ]);
+    await f.manager.selectStore('4');
+    await f.manager.perform('scrub');
+    assert.match(f.calls.find(([kind]) => kind === 'consent')[1], /Full scrub.*erase and verify every sector/);
+    assert.deepEqual(f.calls.find(([kind]) => kind === 'initialize'), ['initialize', blank, { confirmed: true, scrub: true }]);
+    await f.manager.selectStore('4');
+    f.media.set(4, { ...blank, binding: [9, 0, 0, 0, 0, 0, 0, 0] });
+    await f.manager.perform('scrub');
+    assert.equal(f.calls.filter(([kind]) => kind === 'consent').length, 1);
+    assert.match(f.controls.message.textContent, /changed/);
 });
 
-test('disconnect during preparation prevents confirmation and ignores the old connection', async () => {
-    let resolvePreparation;
-    const f = fixture({
-        prepareInitialize(info) {
-            return new Promise(resolve => { resolvePreparation = () => resolve({ info }); });
-        }
-    });
+test('compatible SD offers adoption alone', async () => {
+    const f = fixture();
+    const card = { ...f.sd, state: STATE.READ_ONLY, flags: FLAG.ADOPT };
+    f.media.set(5, card);
+    await f.manager.connect(f.client, 'OD123');
+    await f.manager.selectStore('5');
+    assert.equal(f.controls.initialize.hidden, true);
+    assert.equal(f.controls.scrub.hidden, true);
+    await f.manager.perform('adopt');
+    assert.deepEqual(f.calls.find(([kind]) => kind === 'adopt'), ['adopt', card]);
+});
+
+test('disconnect during the INFO refresh prevents consent on the old connection', async () => {
+    let finish;
+    const f = fixture();
     f.media.set(4, { ...f.raw, state: STATE.BLANK, slots: 0, flags: FLAG.INITIALIZE });
     await f.manager.connect(f.client, 'OD123');
     await f.manager.selectStore('4');
+    f.client.info = id => new Promise(resolve => { finish = () => resolve(f.media.get(id)); });
     const pending = f.manager.perform('initialize');
     f.manager.disconnect();
-    resolvePreparation();
+    finish();
     await pending;
     assert.equal(f.visible(), false);
     assert.equal(f.calls.some(([kind]) => kind === 'consent' || kind === 'initialize'), false);

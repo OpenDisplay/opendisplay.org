@@ -5,11 +5,10 @@
   'use strict';
 
   const SUB = Object.freeze({ LIST: 1, INFO: 2, SLOT_LIST: 3, SLOT_DETAIL: 4, ADOPT: 5,
-    INITIALIZE_PREPARE: 6, INITIALIZE_CONFIRM: 7, WRITE_START: 8, DISPLAY: 9, ERASE: 10,
-    ERASE_ALL: 11, RESET_REPORT: 12, RESET_RETRY: 13, RETIRE: 14, SLIDESHOW_INFO: 15,
+    INITIALIZE: 6, WRITE_START: 8, DISPLAY: 9, ERASE: 10,
+    ERASE_ALL: 11, SLIDESHOW_INFO: 15,
     SLIDESHOW_CONFIG: 16 });
-  const CAP = Object.freeze({ RESET_REPORT: 1, RESET_RETRY: 2, RETIRE: 4,
-    SLIDESHOW: 8, BINDINGS: 16, ACTION: 32 });
+  const CAP = Object.freeze({ SLIDESHOW: 8, BINDINGS: 16, ACTION: 32 });
   const SLIDESHOW_PROTO_MINOR = 15;
   const SLIDESHOW_MODE = Object.freeze({ LEGACY: 0, ORDERED: 1 });
   const SLIDESHOW_SOURCE_MAX = 8;
@@ -18,16 +17,13 @@
     INITIALIZE: 16, WRITE_DIRECT: 32, WRITE_PIPE: 64, WRITE_NAMED: 128, DISPLAY: 256,
     ERASE: 512, ERASE_ALL: 1024, ADOPTED: 2048 });
   const STATE = Object.freeze({ ABSENT: 0, BLANK: 1, FOREIGN: 2, INCOMPATIBLE: 3,
-    AVAILABLE: 4, READ_ONLY: 5, QUARANTINED: 6, UNKNOWN: 7 });
+    AVAILABLE: 4, READ_ONLY: 5, UNKNOWN: 7 });
   const BACKEND = Object.freeze({ RAW: 1, SD: 2 });
   const LOCATION = Object.freeze({ UNKNOWN: 0, INTERNAL: 1, MODULE: 2, CARRIER: 3, REMOVABLE: 4 });
   const GUARD = Object.freeze({ EMPTY: 0, EXACT: 1, RESTART: 2 });
-  const REPORT = Object.freeze({ INCOMPLETE: 1, IN_PROGRESS: 2 });
-  const OUTCOME = Object.freeze({ VERIFIED: 0, PENDING: 1, ABSENT: 2, UNPROVEN: 3, IO: 4,
-    METADATA: 5, RETIRED_UNSANITIZED: 6, VERIFIED_AFTER_INCOMPLETE: 7 });
   const SLOT_STATE = Object.freeze({ FREE: 0xff, WRITING: 0xfe, VALID: 0xfc, BAD: 0, MEMBER: 0xf8 });
   const ERROR = Object.freeze({ MALFORMED: 1, UNSUPPORTED: 2, UNKNOWN_STORE: 3, UNAVAILABLE: 4,
-    STALE: 5, FORBIDDEN: 6, BUSY: 7, CONFLICT: 8, CAPACITY: 9, IO: 10, RECOVERY: 11,
+    STALE: 5, FORBIDDEN: 6, BUSY: 7, CONFLICT: 8, CAPACITY: 9, IO: 10,
     CONFIRMATION: 12, MTU: 13 });
   const GATE_REPLAY = 0xf2;
   const GATE_INTEGRITY = 0xf3;
@@ -43,8 +39,7 @@
     8: 'The storage contents no longer match the requested operation.',
     9: 'There is insufficient image or device record capacity.',
     10: 'The device could not read, write, or verify the operation.',
-    11: 'The device requires storage recovery.',
-    12: 'The device did not accept the required confirmation.',
+    12: 'Inspect storage again before confirming initialization.',
     13: 'The Bluetooth frame budget is too small for this operation.'
   };
 
@@ -79,16 +74,21 @@
     const binding = frozenBytes(b.subarray(26, 34));
     const strideBytes = u32(b, 14), regionBytes = u32(b, 18), eraseBytes = u32(b, 22);
     if (!nonzero(binding)) valid(!(flags & ~FLAG.LEGACY));
-    if (state === STATE.ABSENT || state === STATE.QUARANTINED || state === STATE.UNKNOWN) {
+    if (state === STATE.ABSENT || state === 6 || state === STATE.UNKNOWN) {
       valid(!(flags & ~FLAG.LEGACY));
     }
     if (state === STATE.BLANK || state === STATE.FOREIGN || state === STATE.INCOMPATIBLE) {
       valid(!(flags & ~(FLAG.LEGACY | FLAG.INITIALIZE)));
     }
+    if (flags & FLAG.ADOPT) valid(state === STATE.READ_ONLY && !(flags & FLAG.ADOPTED));
+    if (flags & FLAG.INITIALIZE) {
+      valid(backend === BACKEND.RAW && [STATE.BLANK, STATE.FOREIGN, STATE.INCOMPATIBLE].includes(state));
+      valid(regionBytes && eraseBytes && regionBytes % eraseBytes === 0);
+    }
     if (state === STATE.READ_ONLY) valid(!(flags & writeFlags));
     if (state === STATE.AVAILABLE) valid(flags & FLAG.ADOPTED);
     if (!(flags & FLAG.ADOPTED)) valid(!(flags & (writeFlags | FLAG.DISPLAY)));
-    if (backend === BACKEND.SD) valid(!(flags & FLAG.INITIALIZE) && !strideBytes && !regionBytes && !eraseBytes);
+    if (backend === BACKEND.SD) valid(!strideBytes && !regionBytes && !eraseBytes);
     if (state === STATE.ABSENT) valid(!b[9] && !u32(b, 10) && !strideBytes && !regionBytes && !eraseBytes && !nonzero(binding));
     const known = (backend === BACKEND.RAW || backend === BACKEND.SD) && state <= STATE.UNKNOWN;
     return Object.freeze({ id, backend, location: b[5], state, flags: known ? flags : flags & FLAG.LEGACY,
@@ -97,10 +97,9 @@
 
   function listPage(b, start, limit) {
     valid(b.length >= 7);
-    const capabilities = u16(b, 3) & 0x003f, next = b[5], count = b[6];
+    const capabilities = u16(b, 3) & 0x0038, next = b[5], count = b[6];
     const ids = Array.from(b.subarray(7));
     valid(count === ids.length && count <= limit);
-    valid(!(capabilities & (CAP.RESET_RETRY | CAP.RETIRE)) || capabilities & CAP.RESET_REPORT);
     valid(ids.every((id, i) => id < 255 && id >= start && (!i || ids[i - 1] < id)));
     valid(next === 255 || (count > 0 && next === ids[count - 1] + 1));
     return { capabilities, next, ids };
@@ -158,21 +157,6 @@
       digest: u32(b, 20), fingerprint: u32(b, 24), minTemperature: min, maxTemperature: max });
   }
 
-  function reportPage(b, start, limit) {
-    valid(b.length >= 15);
-    const epoch = frozenBytes(b.subarray(3, 11)), flags = b[11], next = u16(b, 12), count = b[14];
-    valid(!(flags & ~3) && count <= limit && b.length === 15 + count * 3 && start + count <= 0xffff);
-    valid(next === 0xffff || (count > 0 && next === start + count));
-    if (!nonzero(epoch)) valid(!flags && !count && next === 0xffff);
-    if (start === 0 && !count) valid(!nonzero(epoch));
-    const records = Array.from({ length: count }, (_, i) => {
-      const o = 15 + i * 3;
-      valid(b[o] < 255);
-      return Object.freeze({ entry: start + i, id: b[o], backend: b[o + 1], outcome: b[o + 2] });
-    });
-    return { epoch, flags, next, records };
-  }
-
   function gateOrAck(bytes, sub, sealed, expectSealed) {
     valid(bytes.length >= 2 && bytes[1] === 0x58);
     if (bytes[0] === 0xff && bytes.length === 2 && sub === SUB.LIST) {
@@ -192,7 +176,10 @@
     }
     valid(sealed === expectSealed && bytes.length >= 3);
     if (bytes[0] === 0xff) {
-      valid(bytes.length === 4 && bytes[3] === sub && bytes[2] >= 1 && bytes[2] <= ERROR.MTU);
+      valid(bytes.length === 4 && bytes[3] === sub && Object.values(ERROR).includes(bytes[2]));
+      if (sub === SUB.INITIALIZE && bytes[2] === ERROR.IO) {
+        throw new StoreError('refused', 'Initialization may be incomplete. Refresh storage before taking further action.', ERROR.IO);
+      }
       throw new StoreError('refused', reasons[bytes[2]], bytes[2]);
     }
     valid(bytes[0] === 0 && bytes[2] === sub);
@@ -263,8 +250,7 @@
       this.context = null;
       this.infos = new Map();
       this.slots = new WeakMap();
-      this.report = null;
-      this.preparation = null;
+      this.initializeOffer = null;
       this.slideshowStatus = null;
       this.serial = {};
       this.abort(new Error('The storage context changed.'));
@@ -314,7 +300,7 @@
       }
     }
 
-    async exchange(sub, body, decode, context = this.context) {
+    async exchange(sub, body, decode, context = this.context, timeoutMs) {
       if (!this.sameContext(context)) throw local('Connect and discover storage on this display first.');
       if (this.pending) throw local('Another storage request is in progress.');
       const request = Uint8Array.of(0, 0x58, sub, ...body);
@@ -330,10 +316,10 @@
         pending = { context, finish: (error, value) => error ? reject(error) : resolve(value) };
         this.pending = pending;
       });
-      const longErase = [SUB.INITIALIZE_CONFIRM, SUB.ERASE, SUB.ERASE_ALL, SUB.RESET_RETRY].includes(sub);
+      const longErase = [SUB.ERASE, SUB.ERASE_ALL].includes(sub);
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Storage reply timed out.')),
-          longErase ? this.eraseTimeoutMs : this.timeoutMs);
+          timeoutMs ?? (longErase ? this.eraseTimeoutMs : this.timeoutMs));
       });
       try {
         const [, result] = await Promise.race([
@@ -356,16 +342,14 @@
           } else if (error.kind === 'gate' || error.kind === 'auth') {
             this.invalidate();
           } else if (error.kind === 'refused' && [ERROR.STALE, ERROR.UNKNOWN_STORE].includes(error.code)) {
-            this.preparation = null;
             if (sub === SUB.SLIDESHOW_INFO || sub === SUB.SLIDESHOW_CONFIG) this.invalidate();
-            else if (sub >= SUB.RESET_REPORT) this.report = null;
             else if (sub !== SUB.LIST) this.infos.delete(body[0]);
           }
           throw error;
         }
         await this.disconnectOriginal(context);
         throw new StoreError('ambiguous',
-          'The storage result is uncertain. Reconnect and inspect the same location or report before taking further action.');
+          'The storage result is uncertain. Reconnect and inspect the same location before taking further action.');
       } finally {
         clearTimeout(timer);
         pending.finish(new Error('Storage request ended.'));
@@ -449,9 +433,12 @@
       range(id, 0, 254);
       if (!this.discovery.ids.includes(id)) throw local('The location was not in storage inventory.');
       const context = this.context;
+      // Each INFO request replaces the session's sole offer, even on refusal.
+      this.initializeOffer = null;
       const result = await this.exchange(SUB.INFO, [id], b => readInfo(b, id), context);
       if (!this.sameContext(context)) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
       this.infos.set(id, result);
+      if (result.flags & FLAG.INITIALIZE) this.initializeOffer = result;
       return result;
     }
 
@@ -521,13 +508,13 @@
       return record;
     }
 
-    async changeBinding(sub, info, extra = []) {
+    async changeBinding(sub, info, extra = [], timeoutMs) {
       const now = await this.exchange(sub, [...ref(info), ...extra], b => {
         valid(b.length === 12 && b[3] === info.id);
         const binding = frozenBytes(b.subarray(4));
         valid(nonzero(binding) && !equal(binding, info.binding));
         return { id: info.id, binding };
-      });
+      }, this.context, timeoutMs);
       this.infos.delete(info.id);
       return now;
     }
@@ -538,27 +525,16 @@
       return this.changeBinding(SUB.ADOPT, info);
     }
 
-    async prepareInitialize(info) {
+    initialize(info, { confirmed, scrub = false } = {}) {
       this.requireInfo(info, FLAG.INITIALIZE, true);
-      this.preparation = null;
-      const started = Date.now();
-      const token = await this.exchange(SUB.INITIALIZE_PREPARE, ref(info), b => {
-        valid(b.length === 20 && matches(b, 3, ref(info)));
-        const token = frozenBytes(b.subarray(12));
-        valid(nonzero(token));
-        return token;
-      });
-      const preparation = Object.freeze({ info, token, expiresAt: started + 30000 });
-      this.preparation = preparation;
-      return preparation;
-    }
-
-    confirmInitialize(preparation) {
-      if (!preparation || preparation !== this.preparation) throw local('Prepare initialization again before confirming.');
-      this.preparation = null;
-      if (Date.now() >= preparation.expiresAt) throw local('Initialization confirmation expired. Prepare it again.');
-      this.requireInfo(preparation.info, FLAG.INITIALIZE, true);
-      return this.changeBinding(SUB.INITIALIZE_CONFIRM, preparation.info, preparation.token);
+      if (confirmed !== true || typeof scrub !== 'boolean') throw local('Confirm initialization and the scrub choice first.');
+      if (info !== this.initializeOffer) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
+      this.initializeOffer = null;
+      const timeout = 20000 + 400 * (info.regionBytes / info.eraseBytes) +
+        (scrub ? 2000 * info.regionBytes / 1048576 : 0);
+      // Keep large erase budgets within the browser's signed 32-bit timer range.
+      const budget = Math.min(0x7fffffff, Math.max(this.eraseTimeoutMs, Math.ceil(timeout)));
+      return this.changeBinding(SUB.INITIALIZE, info, [info.state, Number(scrub)], budget);
     }
 
     guardedSlot(sub, info, slot, state = []) {
@@ -605,56 +581,8 @@
       this.slots.delete(slot);
       return this.exchange(SUB.WRITE_START, request, b => readStart(b, info, slot, startCmd, body));
     }
-
-    async resetReport() {
-      this.requireOwner();
-      if (!(this.discovery.capabilities & CAP.RESET_REPORT)) throw local('The device does not offer a reset report.');
-      this.report = null;
-      const context = this.context;
-      // An epoch change is a valid report publication. Restart from zero and bound retries.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const records = [];
-        let next = 0, epoch = null, flags = 0;
-        do {
-          const start = next;
-          const page = await this.exchange(SUB.RESET_REPORT, [start & 255, start >> 8, 32],
-            b => reportPage(b, start, 32), context);
-          if (!this.sameContext(context)) throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
-          if (epoch && (!equal(epoch, page.epoch) || flags !== page.flags)) break;
-          epoch = page.epoch;
-          flags = page.flags;
-          records.push(...page.records);
-          next = page.next;
-          if (next === 0xffff) {
-            this.report = Object.freeze({ epoch, flags, records: Object.freeze(records) });
-            return this.report;
-          }
-        } while (next !== 0xffff);
-      }
-      throw local('The reset report kept changing. Read it again before taking action.');
-    }
-
-    recovery(sub, capability, report, entry) {
-      this.requireOwner();
-      if (!(this.discovery.capabilities & capability)) throw local('The device does not offer this recovery operation.');
-      range(entry, 0, 0xfffe);
-      if (!report || report !== this.report || !nonzero(report.epoch)) {
-        throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
-      }
-      const record = report.records[entry];
-      if (!record || ![OUTCOME.PENDING, OUTCOME.ABSENT, OUTCOME.UNPROVEN, OUTCOME.IO, OUTCOME.METADATA].includes(record.outcome)) {
-        throw local('The selected reset entry is unavailable for recovery.');
-      }
-      // Re-read the durable report before accepting another recovery decision.
-      this.report = null;
-      const body = [...report.epoch, entry & 255, entry >> 8];
-      return this.exchange(sub, body, b => valid(b.length === 13 && matches(b, 3, body)));
-    }
-
-    resetRetry(report, entry) { return this.recovery(SUB.RESET_RETRY, CAP.RESET_RETRY, report, entry); }
-    retire(report, entry) { return this.recovery(SUB.RETIRE, CAP.RETIRE, report, entry); }
   }
 
-  return { StoreClient, StoreError, CAP, FLAG, STATE, BACKEND, LOCATION, OUTCOME, REPORT,
+  return { StoreClient, StoreError, CAP, FLAG, STATE, BACKEND, LOCATION,
     GUARD, SLOT_STATE, ERROR, SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX };
 });

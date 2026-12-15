@@ -765,8 +765,7 @@ function tbSlideshowSourceState(info, ordered = true) {
     return 'Media not adopted';
   }
   return { [STATE.ABSENT]: 'Media absent', [STATE.BLANK]: 'Blank media', [STATE.FOREIGN]: 'Unrecognized format',
-    [STATE.INCOMPATIBLE]: 'Incompatible layout', [STATE.AVAILABLE]: 'Available', [STATE.READ_ONLY]: 'Read-only',
-    [STATE.QUARANTINED]: 'Quarantined pending recovery' }[info.state] || 'Media state unknown';
+    [STATE.INCOMPATIBLE]: 'Incompatible layout', [STATE.AVAILABLE]: 'Available', [STATE.READ_ONLY]: 'Read-only' }[info.state] || 'Media state unknown';
 }
 
 function tbSlideshowSourceClientBusy(client) {

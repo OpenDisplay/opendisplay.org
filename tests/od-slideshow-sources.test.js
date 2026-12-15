@@ -119,6 +119,9 @@ test('Toolbox saves the chosen order as stable IDs and reloads it with independe
   assert.match(el('tbSlideshowCursor').textContent, /store 42.*slot 2/);
   assert.match(el('tbSlideshowGlass').textContent, /store 7.*slot 2/);
   assert.equal(el('tbSaveSlideshowSources').disabled, true);
+  action(42, 'Move up');
+  await click('tbSaveSlideshowSources');
+  assert.deepEqual(writes[1], { mode: ORDERED, ids: [42, 7] });
 });
 
 test('Removed and unadopted sources retain their places until an explicit edit or default reset', async () => {

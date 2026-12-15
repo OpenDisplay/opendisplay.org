@@ -4,7 +4,7 @@
 })(typeof globalThis === 'object' ? globalThis : this, function (stores) {
     'use strict';
 
-    const { BACKEND, CAP, ERROR, FLAG, LOCATION, OUTCOME, REPORT, SLOT_STATE, STATE } = stores;
+    const { BACKEND, ERROR, FLAG, LOCATION, SLOT_STATE, STATE } = stores;
     const locations = {
         [LOCATION.INTERNAL]: 'Internal storage',
         [LOCATION.MODULE]: 'Module flash',
@@ -18,7 +18,6 @@
         [STATE.INCOMPATIBLE]: 'Incompatible layout',
         [STATE.AVAILABLE]: 'Available',
         [STATE.READ_ONLY]: 'Read-only',
-        [STATE.QUARANTINED]: 'Quarantined pending recovery',
         [STATE.UNKNOWN]: 'Media state unknown'
     };
     const slotStates = {
@@ -27,16 +26,6 @@
         [SLOT_STATE.VALID]: 'Image',
         [SLOT_STATE.BAD]: 'Unavailable image',
         [SLOT_STATE.MEMBER]: 'Part of another image'
-    };
-    const resetOutcomes = {
-        [OUTCOME.VERIFIED]: 'Deletion verified',
-        [OUTCOME.PENDING]: 'Pending',
-        [OUTCOME.ABSENT]: 'Original media absent',
-        [OUTCOME.UNPROVEN]: 'Original media or bounds could not be verified',
-        [OUTCOME.IO]: 'Deletion or verification failed',
-        [OUTCOME.METADATA]: 'Could not save the reset result',
-        [OUTCOME.RETIRED_UNSANITIZED]: 'Retired without verified deletion',
-        [OUTCOME.VERIFIED_AFTER_INCOMPLETE]: 'Deletion verified after an incomplete attempt'
     };
 
     function backendName(backend) {
@@ -97,13 +86,12 @@
             this.session = null;
             this.renderedInventory = null;
             this.renderedSlots = null;
-            this.renderedReport = null;
 
             const ui = this.elements;
             ui.refresh.addEventListener('click', () => void this.refresh());
             ui.store.addEventListener('change', () => void this.selectStore(ui.store.value));
             ui.slot.addEventListener('change', () => this.selectSlot(ui.slot.value));
-            for (const action of ['adopt', 'initialize', 'display', 'erase', 'eraseAll']) {
+            for (const action of ['adopt', 'initialize', 'scrub', 'display', 'erase', 'eraseAll']) {
                 ui[action].addEventListener('click', () => void this.perform(action));
             }
             ui.upload.addEventListener('click', () => upload());
@@ -112,7 +100,7 @@
         connect(client, deviceName) {
             const session = {
                 client, deviceName, discovery: null, inventory: [], info: null, slots: [],
-                slot: null, report: null, reportError: '', message: '', discoverOnIdle: true
+                slot: null, message: '', discoverOnIdle: true
             };
             this.session = session;
             return this.onBusyChange();
@@ -176,8 +164,6 @@
         async readInventory(session) {
             this.clearSelection(session);
             session.inventory = [];
-            session.report = null;
-            session.reportError = '';
             session.client.invalidate();
             const discovery = await session.client.discover();
             if (this.session !== session) return;
@@ -191,14 +177,6 @@
                 if (this.session !== session) return;
             }
             session.inventory = inventory;
-            if ((discovery.capabilities & CAP.RESET_REPORT) && session.client.owner) {
-                try {
-                    session.report = await session.client.resetReport();
-                } catch (error) {
-                    session.reportError = 'Could not read the factory reset report. ' + error.message;
-                    this.onError?.(error);
-                }
-            }
         }
 
         async readSlots(session, info) {
@@ -289,26 +267,36 @@
                 const { client, info, slot } = session;
                 if (!info || !client.owner) return;
                 const flag = {
-                    adopt: FLAG.ADOPT, initialize: FLAG.INITIALIZE, display: FLAG.DISPLAY,
+                    adopt: FLAG.ADOPT, initialize: FLAG.INITIALIZE, scrub: FLAG.INITIALIZE, display: FLAG.DISPLAY,
                     erase: FLAG.ERASE, eraseAll: FLAG.ERASE_ALL
                 }[action];
                 if (!(info.flags & flag)) return;
 
-                const target = storeName(info) + ' on ' + session.deviceName;
+                const target = storeName(info) + ' on ' + (session.deviceName || 'this display');
                 let message;
                 if (action === 'adopt') {
                     if (!this.confirm('Adopt ' + target + '? This authorizes this device to manage the existing layout and preserves its images.')) return;
                     await client.adopt(info);
                     message = 'Storage adopted.';
-                } else if (action === 'initialize') {
-                    const preparation = await client.prepareInitialize(info);
-                    if (this.session !== session) return;
+                } else if (action === 'initialize' || action === 'scrub') {
+                    if (!session.deviceName || info.backend !== BACKEND.RAW) return;
+                    const current = await client.info(info.id);
+                    if (this.session !== session || !client.owner) return;
+                    if (!sameMedium(info, current) || current.state !== info.state || !(current.flags & FLAG.INITIALIZE)) {
+                        this.mediaChanged(session);
+                        return;
+                    }
+                    session.info = current;
+                    const scrub = action === 'scrub';
                     const recovery = info.state === STATE.INCOMPATIBLE
-                        ? ' Earlier matching firmware or configuration may recover images already there.' : '';
-                    if (!this.confirm('Initialize ' + target + '? Observed state is '
-                        + stateName(info).toLowerCase() + '. This erases the approved image region and creates an empty store.'
-                        + recovery)) return;
-                    await client.confirmInitialize(preparation);
+                        ? 'Earlier matching firmware or configuration may recover images already there. ' : '';
+                    const effect = scrub
+                        ? 'Full scrub will erase and verify every sector in the image region.'
+                        : 'No scrub. Only format and slot header sectors are erased. Image data can remain.';
+                    if (this.confirm(recovery + 'Initialize ' + target + '? Observed state is '
+                        + stateName(info).toLowerCase() + '. All stored images will be lost. ' + effect) !== true) return;
+                    if (this.session !== session) return;
+                    await client.initialize(current, { confirmed: true, scrub });
                     message = 'Storage initialized.';
                 } else if (action === 'eraseAll') {
                     if (!this.confirm('Erase all stored images in ' + target + '? This operation cannot be undone.')) return;
@@ -356,7 +344,7 @@
             if (!session?.discovery) return;
 
             const ui = this.elements;
-            const { inventory, info, slots, slot, discovery, report } = session;
+            const { inventory, info, slots, slot } = session;
             const busy = this.isBusy();
             const owner = session.client.owner;
             if (inventory !== this.renderedInventory) {
@@ -382,9 +370,10 @@
             ].filter(Boolean).join(' · ') : '';
             ui.message.textContent = session.message || (!busy && !inventory.length ? 'No image stores found.' : '');
 
+            const initialize = session.deviceName && info?.backend === BACKEND.RAW && (info.flags & FLAG.INITIALIZE);
             const visible = {
                 adopt: info?.flags & FLAG.ADOPT,
-                initialize: info?.flags & FLAG.INITIALIZE,
+                initialize, scrub: initialize,
                 display: slots.length && (info?.flags & FLAG.DISPLAY),
                 erase: slots.length && (info?.flags & FLAG.ERASE),
                 eraseAll: info?.flags & FLAG.ERASE_ALL,
@@ -397,32 +386,6 @@
                 ui[action].hidden = !owner || !visible[action];
                 ui[action].disabled = busy || available[action] === false;
             }
-            ui.report.hidden = !owner || !(discovery.capabilities & CAP.RESET_REPORT);
-            if (!ui.report.hidden) this.renderReport(report, session.reportError, busy);
-        }
-
-        renderReport(report, error, busy) {
-            const ui = this.elements;
-            const doc = this.panel.ownerDocument;
-            if (report !== this.renderedReport) {
-                if (report?.flags & (REPORT.INCOMPLETE | REPORT.IN_PROGRESS)) ui.report.open = true;
-                this.renderedReport = report;
-            }
-            if (error) ui.reportStatus.textContent = error;
-            else if (!report || report.epoch.every(byte => byte === 0)) {
-                ui.reportStatus.textContent = busy ? 'Reading factory reset report…' : 'No factory reset report.';
-            } else {
-                const status = [];
-                if (report.flags & REPORT.INCOMPLETE) status.push('Factory reset incomplete. Deletion could not be verified for every store.');
-                if (report.flags & REPORT.IN_PROGRESS) status.push('A factory reset attempt is in progress.');
-                ui.reportStatus.textContent = status.join(' ') || 'Factory reset results';
-            }
-            ui.reportRecords.replaceChildren(...(report?.records || []).map(record => {
-                const li = doc.createElement('li');
-                li.textContent = 'Store ' + record.id + ' (' + backendName(record.backend) + ') · '
-                    + (resetOutcomes[record.outcome] || 'Unknown outcome');
-                return li;
-            }));
         }
     }
 

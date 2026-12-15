@@ -285,23 +285,24 @@ test('non-owner or claim-mode connections cannot send qualified metadata mutatio
     const info = await client.info(7);
     assert.equal(client.owner, false);
     assert.throws(() => client.adopt(info), /owner session/);
-    await assert.rejects(client.resetReport(), /owner session/);
+    assert.throws(() => client.initialize(info, { confirmed: true }), /owner session/);
     done();
   }
 });
 
 test('adoption and initialization replace the binding instead of allowing reuse', async () => {
   const { client, done } = peer([ident(), ...inventory, vector('unadopted_info'), vector('adopt'),
-    vector('blank_info'), vector('initialize_prepare'), vector('initialize_confirm'), vector('initialized_info')]);
+    vector('blank_info'), vector('initialize'), vector('initialized_info')]);
   await client.discover();
   const unadopted = await client.info(7);
   const adopted = await client.adopt(unadopted);
   assert.notDeepEqual(adopted.binding, unadopted.binding);
   assert.throws(() => client.adopt(unadopted), { code: ERROR.STALE });
   const blank = await client.info(7);
-  const token = await client.prepareInitialize(blank);
-  const initialized = await client.confirmInitialize(token);
-  assert.throws(() => client.confirmInitialize(token), /Prepare initialization/);
+  assert.throws(() => client.initialize(blank), /Confirm/);
+  assert.throws(() => client.initialize(blank, { confirmed: true, scrub: 1 }), /Confirm/);
+  const initialized = await client.initialize(blank, { confirmed: true });
+  assert.throws(() => client.initialize(blank, { confirmed: true }), { code: ERROR.STALE });
   assert.deepEqual(initialized.binding, (await client.info(7)).binding);
   done();
 });
@@ -372,7 +373,7 @@ test('ambiguous, unsealed, hung, or failed writes close the link without retrans
 });
 
 test('invalid discovery and an invalid INFO never grant qualified availability', async () => {
-  for (const problem of ['short_inventory_count', 'unsorted_inventory', 'recovery_without_reporting',
+  for (const problem of ['short_inventory_count', 'unsorted_inventory',
     'unknown_subcommand_nack', 'wrong_list_cursor']) {
     const { client, ble, done } = peer([ident(), vector(problem, { limit: 32 })]);
     assert.equal(await client.discover(), null);
@@ -381,7 +382,7 @@ test('invalid discovery and an invalid INFO never grant qualified availability',
   }
   for (const problem of ['available_unadopted', 'operations_without_binding', 'unadopted_display_flag',
     'read_only_write_flag', 'absent_with_operation_flag', 'foreign_with_slot_flag', 'unknown_with_init_flag',
-    'quarantined_with_slot_flag', 'sd_with_init_flag']) {
+    'reserved_state_with_slot_flag', 'sd_with_init_flag']) {
     const { client, ble, done } = peer([ident(), ...inventory, vector(problem)]);
     await client.discover();
     await assert.rejects(client.info(bytes(vectors[problem][0])[3]), { kind: 'ambiguous' });
@@ -403,31 +404,57 @@ test('only one request waits on a connection and a new session invalidates old b
   done();
 });
 
-test('reset report restarts on a changed epoch, preserves history, and matches recovery echoes', async () => {
-  const changedTail = vector('reset_report_tail', { limit: 32, editReply: b => { b[3] = 9; } });
-  const { client, done } = peer([ident(), ...inventory,
-    vector('reset_report', { limit: 32 }), changedTail, vector('reset_report_after_retry', { limit: 32 }),
-    vector('retire'), vector('reset_report_after_retire', { limit: 32 })]);
-  await client.discover();
-  const report = await client.resetReport();
-  assert.equal(report.epoch[0], 9);
-  assert.equal(report.flags, 1);
-  assert.equal(report.records[0].outcome, stores.OUTCOME.VERIFIED_AFTER_INCOMPLETE);
-  await client.retire(report, 2);
-  assert.throws(() => client.retire(report, 2), { code: ERROR.STALE });
-  assert.equal((await client.resetReport()).records[2].outcome, stores.OUTCOME.RETIRED_UNSANITIZED);
+test('reserved LIST bits are ignored and foreign RAW initialization sends the scrub option', async () => {
+  const { client, done } = peer([ident(), vector('reserved_capability_bits_ignored', { limit: 32 }), inventory[1],
+    vector('blank_info', { editReply: b => { b[6] = stores.STATE.FOREIGN; } }), vector('initialize_scrub')]);
+  assert.equal((await client.discover()).capabilities, 0);
+  await client.initialize(await client.info(7), { confirmed: true, scrub: true });
   done();
 });
 
-test('unavailable reset recovery keeps its prior outcome and requires another report before consent', async () => {
-  const { client, done } = peer([ident(), ...inventory, vector('reset_report', { limit: 32 }),
-    vector('reset_report_tail', { limit: 32 }), vector('retry_stale_epoch')]);
+test('another INFO and an initialization refusal each consume the current offer', async () => {
+  const { client, done } = peer([ident(), ...inventory, vector('blank_info'), vector('absent_info'),
+    vector('blank_info'), vector('initialize_offer_missing')]);
   await client.discover();
-  const report = await client.resetReport();
-  assert.equal(report.records[0].outcome, stores.OUTCOME.ABSENT);
-  await assert.rejects(client.resetRetry(report, 0), { code: ERROR.STALE });
-  assert.throws(() => client.resetRetry(report, 0), { code: ERROR.STALE });
+  const previous = await client.info(7);
+  await client.info(2);
+  assert.throws(() => client.initialize(previous, { confirmed: true }), { code: ERROR.STALE });
+  const current = await client.info(7);
+  await assert.rejects(client.initialize(current, { confirmed: true }), { code: ERROR.CONFIRMATION });
+  assert.throws(() => client.initialize(current, { confirmed: true }), { code: ERROR.STALE });
   done();
+});
+
+test('an initialization IO failure warns about partial completion and needs a new inspection', async () => {
+  const failure = vector('initialize', { reply: bytes('FF 58 0A 06') });
+  const { client, done } = peer([ident(), ...inventory, vector('blank_info'), failure]);
+  await client.discover();
+  const info = await client.info(7);
+  await assert.rejects(client.initialize(info, { confirmed: true }), /may be incomplete/);
+  assert.throws(() => client.initialize(info, { confirmed: true }), { code: ERROR.STALE });
+  done();
+});
+
+test('lost and invalid initialization replies close the connection without a retry', async () => {
+  for (const step of [vector('initialize', { error: new Error('link lost') }),
+    vector('initialize_unchanged_binding_ack'), vector('initialize_ack_seventeen_byte_body')]) {
+    const { client, ble, writes, done } = peer([ident(), ...inventory, vector('blank_info'), step]);
+    await client.discover();
+    await assert.rejects(client.initialize(await client.info(7), { confirmed: true }), { kind: 'ambiguous' });
+    assert.equal(writes.length, 5);
+    assert.equal(ble.isConnected, false);
+    done();
+  }
+});
+
+test('initialization requires usable RAW erase geometry and a destructive layout state', async () => {
+  for (const editReply of [b => b.fill(0, 22, 26), b => b.fill(0, 18, 22), b => { b[18]++; },
+    b => { b[6] = stores.STATE.READ_ONLY; }]) {
+    const { client, done } = peer([ident(), ...inventory, vector('blank_info', { editReply })]);
+    await client.discover();
+    await assert.rejects(client.info(7), { kind: 'ambiguous' });
+    done();
+  }
 });
 
 async function authenticatedPeer() {

@@ -1061,19 +1061,13 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         <button type="button" class="bt-btn bt-btn--danger" data-storage="erase">Erase slot</button>
                         <button type="button" class="bt-btn bt-btn--danger" data-storage="eraseAll">Erase all images in store</button>
                         <button type="button" class="bt-btn bt-btn--outline" data-storage="adopt">Adopt store</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="initialize">Initialize store</button>
+                        <button type="button" class="bt-btn bt-btn--danger" data-storage="initialize">Initialize without scrub</button>
+                        <button type="button" class="bt-btn bt-btn--danger" data-storage="scrub">Initialize with full scrub</button>
                     </div>
                     <div class="bt-actions">
                         <button type="button" class="bt-btn bt-btn--outline" data-storage="refresh">Refresh storage</button>
                     </div>
                     <p class="bt-hint" role="status" data-storage="message"></p>
-                    <details class="bt-more" data-storage="report" hidden>
-                        <summary>Factory reset report</summary>
-                        <div class="bt-more__body">
-                            <p data-storage="reportStatus"></p>
-                            <ul data-storage="reportRecords"></ul>
-                        </div>
-                    </details>
                 </div>
             </section>
 
@@ -4647,7 +4641,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         
         function discoverImageStorage(generation) {
             if (displayConnectionGeneration !== generation || !bleLib.isConnected || !(deviceIdent?.protoMinor >= 14)) return;
-            return storageManager.connect(bleLib.stores, bleLib.device?.name || 'this display');
+            return storageManager.connect(bleLib.stores, bleLib.device?.name || bleLib.device?.id);
         }
 
         function ensureDisplayBleLib(namePrefix) {
