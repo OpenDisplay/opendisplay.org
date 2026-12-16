@@ -343,7 +343,7 @@ test('install screen: firmware 3 only; a board without a firmware 3 web install 
   }
 });
 
-test('ESP32 keep-settings removes a previous install and blocks USB when no safe update exists', async () => {
+function espWizard() {
   const { cut } = require('./helpers/toolbox-compose.js');
   const { ctx } = makeWorld({ packets: carried('0x1e', '0x2') });
   const get = id => ctx.document.getElementById(id);
@@ -358,13 +358,104 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
   const boards = { 's3-n32r8-e1001': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
   Object.assign(ctx, {
     TOOLBOX_USB_INSTALL_TYPES: ['esp32'], toolboxCanShowUsbInstall: () => true,
-    tbV3Index: async () => ({ version: '3.5.0', boards }), tbKeepSettingsManifestUrl: async url => 'blob:' + url,
+    tbV3Index: async () => ({ version: '3.5.0', boards }), tbFwManifestBlob: null,
+    Blob, location: { href: 'https://example.org/toolbox/' }, tbFetchJson: async () => ({ builds: [] }),
     tbFwGeneration: 0, tbFwChoice: null, tbFwBoardId: null, tbFwKeepSettingsManifest: false,
     updateInstallStepForBoard() {}, tbAnnotateDisplayOptions() {}
   });
   vm.runInContext(['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source',
-    'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
+    'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbKeepSettingsManifestUrl', 'tbRefreshInstallFlow',
+    'ensureToolboxBleLib', 'tbReadFirmwareVersion', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
   const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-e1001' } };
+  ctx.simpleConfigSelections.driverBoard = board;
+  return { ctx, get, board, button, container, boards, update };
+}
+
+test('ESP32 wizard waits for identification even with backup skipped and forgets disconnected versions', async () => {
+  const { ctx, get, board, button, container } = espWizard();
+  Object.assign(ctx, {
+    tbMode: 'update', tbScreen: 'firmware', bleLib: null, tbFirmwareVersion: '', bleConnectResolve: null,
+    OpenDisplayBLE: function (handlers) { Object.assign(this, handlers); },
+    ensureAuthenticatedOnConnect: async () => {}, setStatus() {}, updateEditorDeviceBar() {}, handleNotification() {},
+    tbAskForKey() {}, tbReadSlideshowInfo() {}, tbRenderSlideshowResult() {}, tbRefreshIdent() {},
+    setTimeout: cb => setImmediate(cb), clearTimeout: clearImmediate
+  });
+  ctx.document.querySelector = () => null;
+  const ble = ctx.ensureToolboxBleLib('OD');
+  const skip = get('tbUpdateSkipBackup');
+  skip.checked = true;
+  async function unidentified() {
+    await new Promise(setImmediate);
+    ctx.tbGateInstallOnBackup();
+    assert.equal(button.manifest, undefined);
+    assert.equal(container.style.display, 'none');
+    assert.equal(get('installFirmwareBtn').disabled, true);
+    assert.equal(get('tbUpdateBackup').hidden, false, 'Connect and save remains available');
+    assert.equal(skip.disabled, true);
+    assert.match(get('tbNoUsbInstallNote').textContent, /Bluetooth/);
+  }
+  await ctx.tbApplyFirmwareChoice(board);
+  await unidentified();
+  board.installConfig.board = 's3-n16r8';
+  await ctx.tbApplyFirmwareChoice(board);
+  await unidentified();
+  ble.isConnected = true;
+  ble.readFirmwareVersion = async () => {};
+  await ble.onConnect();
+  await unidentified();
+  ble.readFirmwareVersion = async () => { throw new Error('read failed'); };
+  await ble.onConnect();
+  await unidentified();
+  ble.readFirmwareVersion = async cb => cb({ major: 2, minor: 9 });
+  await ble.onConnect();
+  await new Promise(setImmediate);
+  assert.equal(button.manifest, 'v3/install.json');
+  assert.equal(skip.disabled, false);
+  ble.isConnected = false;
+  ble.onDisconnect();
+  await unidentified();
+  ble.isConnected = true;
+  const reading = new Promise(resolve => { ble.readFirmwareVersion = async cb => resolve(cb); });
+  const previous = ble.onConnect();
+  const finish = await reading;
+  ble.isConnected = false;
+  ble.onDisconnect();
+  ble.isConnected = true;
+  ble.readFirmwareVersion = async cb => cb({ major: 3, minor: 5 });
+  await ble.onConnect();
+  finish({ major: 2, minor: 9 });
+  await previous;
+  assert.equal(ctx.tbFirmwareVersion, '3.5');
+  assert.equal(button.manifest, undefined);
+  ble.isConnected = false;
+  ble.onDisconnect();
+  await unidentified();
+});
+
+test('a superseded ESP32 update cannot revoke the active manifest', async () => {
+  const { ctx, board, button } = espWizard();
+  ctx.tbMode = 'update';
+  board.id = 'other';
+  board.installConfig.board = 's3-n16r8';
+  let finish;
+  ctx.tbFetchJson = () => new Promise(resolve => { finish = resolve; });
+  const previous = ctx.tbApplyFirmwareChoice(board);
+  await new Promise(setImmediate);
+  ctx.tbFetchJson = async () => ({ name: 'current', builds: [] });
+  await ctx.tbApplyFirmwareChoice(board);
+  const active = button.manifest;
+  finish({ name: 'old', builds: [] });
+  await previous;
+  assert.equal(button.manifest, active);
+  assert.equal((await (await fetch(active)).json()).name, 'current');
+  ctx.bleLib.isConnected = false;
+  await ctx.tbApplyFirmwareChoice(board);
+  await assert.rejects(fetch(active));
+  assert.equal(button.manifest, undefined);
+});
+
+test('ESP32 keep-settings removes a previous install and blocks USB when no safe update exists', async () => {
+  const { ctx, get, board, button, container, boards, update } = espWizard();
   await ctx.tbApplyFirmwareChoice(board);
   assert.equal(button.manifest, 'v3/install.json');
   ctx.tbMode = 'update';
@@ -387,7 +478,7 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
   await blocked();
   board.id = 'other';
   await ctx.tbApplyFirmwareChoice(board);
-  assert.equal(button.manifest, 'blob:v3/update.json');
+  assert.match(button.manifest, /^blob:/);
   assert.equal(ctx.tbFwKeepSettingsManifest, true);
   assert.equal(container.style.display, 'block');
   assert.equal(get('installFirmwareBtn').disabled, false);
@@ -397,7 +488,7 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
   await blocked();
   update.erasesConfig = false;
   boards['s3-n16r8'].flows['usb-update'] = update;
-  ctx.tbKeepSettingsManifestUrl = async () => { throw new Error('Download failed'); };
+  ctx.tbFetchJson = async () => { throw new Error('Download failed'); };
   await blocked();
 });
 

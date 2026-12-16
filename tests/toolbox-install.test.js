@@ -94,7 +94,7 @@ test('update: the image is picked again when the display connects or disconnects
   ctx.simpleConfigSelections.driverBoard = { installConfig: { type: 'nrf54' } };
   ctx.tbRefreshInstallFlow();
   assert.equal(applied.length, 1);
-  assert.match(page, /tbFirmwareVersion = await tbReadFirmwareVersion\(\);\n[^\n]*\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
+  assert.match(page, /tbFirmwareVersion = version;\n[^\n]*\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
   assert.match(page, /tbContinueSetup\(\);\n[^\n]*\n\s+tbRefreshInstallFlow\(\);/, 'and after the installer closes');
   assert.match(page, /setStatus\("Disconnected"\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
 });
