@@ -609,7 +609,7 @@ test('a binding save goes through the sealed config writer with the live securit
   const endpoint = { number: 13, type: 0xB6, body: Uint8Array.of(0, 1, 17) };
   const dev = new RefDevice({ kDev, config: P.buildBlob([sysPkt(), sec, endpoint]) });
   const ident = dev.ident.bind(dev);
-  dev.ident = () => { const bytes = ident(); bytes[2] = 15; return bytes; };
+  dev.ident = () => { const bytes = ident(); bytes[2] = 10; return bytes; };
   dev.handlers[0x0058] = () => Uint8Array.of(0x00, 0x58, 1, 0x10, 0, 0xff, 2, 0, 17);
   const w = world({ dev, bindings: true, v1Keys: { [NAME]: S.bytesToHex(kDev) } });
 

@@ -36,7 +36,7 @@ class Element {
   }
 }
 
-function makeEditor({ mode = LEGACY, ids = [], owner = true, minor = 15,
+function makeEditor({ mode = LEGACY, ids = [], owner = true, minor = 10,
   capabilities = CAP.SLIDESHOW, loseSave = false } = {}) {
   const elements = new Map(Array.from(page.matchAll(/<([a-z]+)[^>]+id="([^"]+)"/g),
     ([, tag, id]) => [id, new Element(tag, id)]));
@@ -160,7 +160,7 @@ test('Removed and unadopted sources retain their places until an explicit edit o
 });
 
 test('Legacy firmware, missing capabilities, read-only sessions, and stale drafts cannot write', async () => {
-  const old = makeEditor({ minor: 14 });
+  const old = makeEditor({ minor: 9 });
   assert.equal(old.el('tbSlideshowSources').hidden, true);
   await old.click('tbReadSlideshowSources');
   assert.equal(old.client.discovery, null);

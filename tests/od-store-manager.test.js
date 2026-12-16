@@ -240,7 +240,7 @@ test('real slot-list records acquire the indexed fingerprint for display and del
     const client = new StoreClient({
         isConnected: true, _storeConnection: {}, characteristic: {},
         sec2Link: { sealed: true, session: { rl: {}, maxFrame: 244 } },
-        async readIdent() { return bytes('00 46 0E 01 00 18'); },
+        async readIdent() { return bytes('00 46 0A 01 00 18'); },
         async sendStoreCommand(request) {
             const [expected, reply] = steps.shift();
             assert.deepEqual(request, expected);
@@ -398,7 +398,7 @@ test('disconnect during the INFO refresh prevents consent on the old connection'
     assert.equal(f.calls.some(([kind]) => kind === 'consent' || kind === 'initialize'), false);
 });
 
-function clearConfigPage({ minor = 14, clearError, consent = true } = {}) {
+function clearConfigPage({ minor = 10, clearError, consent = true } = {}) {
     const events = [];
     const scheduled = [];
     const stores = {};
@@ -470,7 +470,7 @@ test('an unsuccessful clear rediscovers on the same connection without assuming 
 });
 
 test('legacy clear reads the config normally without starting storage discovery', async () => {
-    const { context, events, scheduled } = clearConfigPage({ minor: 13 });
+    const { context, events, scheduled } = clearConfigPage({ minor: 9 });
     await context.deviceClearConfig();
     await scheduled[0].callback();
     assert.deepEqual(events, ['clear config', 'read config']);
