@@ -343,6 +343,64 @@ test('install screen: firmware 3 only; a board without a firmware 3 web install 
   }
 });
 
+test('ESP32 keep-settings removes a previous install and blocks USB when no safe update exists', async () => {
+  const { cut } = require('./helpers/toolbox-compose.js');
+  const { ctx } = makeWorld({ packets: carried('0x1e', '0x2') });
+  const get = id => ctx.document.getElementById(id);
+  const button = get('firmwareInstallButton');
+  button.setAttribute = (k, v) => { button[k] = v; };
+  button.removeAttribute = k => { delete button[k]; };
+  const container = get('installButtonContainer');
+  container.style = {};
+  const install = { hosted: true, webManifest: 'install.json', erasesConfig: true };
+  const update = { hosted: true, webManifest: 'update.json', erasesConfig: false };
+  const flows = { 'usb-install': install, 'ble-ota': { hosted: false } };
+  const boards = { 's3-n32r8-e1001': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
+  Object.assign(ctx, {
+    TOOLBOX_USB_INSTALL_TYPES: ['esp32'], toolboxCanShowUsbInstall: () => true,
+    tbV3Index: async () => ({ version: '3.5.0', boards }), tbKeepSettingsManifestUrl: async url => 'blob:' + url,
+    tbFwGeneration: 0, tbFwChoice: null, tbFwBoardId: null, tbFwKeepSettingsManifest: false,
+    updateInstallStepForBoard() {}, tbAnnotateDisplayOptions() {}
+  });
+  vm.runInContext(['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source',
+    'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
+  const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-e1001' } };
+  await ctx.tbApplyFirmwareChoice(board);
+  assert.equal(button.manifest, 'v3/install.json');
+  ctx.tbMode = 'update';
+  get('tbUpdateSkipBackup').checked = true;
+  async function blocked() {
+    const pending = ctx.tbApplyFirmwareChoice(board);
+    assert.equal(button.manifest, undefined, 'cleared before the release lookup');
+    await pending;
+    ctx.tbRenderUpdateBackupStep();
+    assert.equal(button.manifest, undefined);
+    assert.equal(ctx.tbFwKeepSettingsManifest, false);
+    assert.equal(container.style.display, 'none');
+    assert.equal(get('installFirmwareBtn').disabled, true);
+    assert.equal(get('tbUpdateBackup').hidden, true);
+    assert.equal(get('tbNoUsbInstallNote').hidden, false);
+    assert.match(get('tbNoUsbInstallNote').textContent, /No USB update.*settings.*stored images/);
+  }
+  await blocked();
+  board.installConfig.board = 's3-n16r8';
+  await blocked();
+  board.id = 'other';
+  await ctx.tbApplyFirmwareChoice(board);
+  assert.equal(button.manifest, 'blob:v3/update.json');
+  assert.equal(ctx.tbFwKeepSettingsManifest, true);
+  assert.equal(container.style.display, 'block');
+  assert.equal(get('installFirmwareBtn').disabled, false);
+  update.erasesConfig = true;
+  await blocked();
+  delete boards['s3-n16r8'].flows['usb-update'];
+  await blocked();
+  update.erasesConfig = false;
+  boards['s3-n16r8'].flows['usb-update'] = update;
+  ctx.tbKeepSettingsManifestUrl = async () => { throw new Error('Download failed'); };
+  await blocked();
+});
+
 test('encryption switch: off by default; WiFi forces it on and gives the user\'s choice back', () => {
   const H = require('./helpers/toolbox-compose.js');
   const page = fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox', 'index.html'), 'utf8');

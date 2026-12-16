@@ -717,15 +717,20 @@ test('M3: the device-reported max_config and the claimed device\'s 0x27 insert a
 });
 
 test('M5: the ESP32 3.x "keep settings" flow needs a 3.x display connected now', () => {
-  const flows = { 'usb-update': { hosted: true, webManifest: 'u.json' }, 'usb-install': { hosted: true, webManifest: 'i.json' } };
+  const flows = { 'usb-update': { hosted: true, erasesConfig: false, webManifest: 'u.json' }, 'usb-install': { hosted: true, webManifest: 'i.json' } };
   const f = o => V3.esp32V3InstallFlow(Object.assign({ keepSettings: true, connected: true, deviceGen: 'v3', flows }, o));
   assert.equal(f({}), 'usb-update');
   assert.equal(f({ connected: false }), 'usb-install', 'a version remembered from an earlier connection does not count');
   assert.equal(f({ deviceGen: 'unknown' }), 'usb-install');
   assert.equal(f({ deviceGen: 'v2' }), 'usb-install', '2.x -> 3.x cannot keep the settings');
   assert.equal(f({ keepSettings: false }), 'usb-install');
-  assert.equal(f({ flows: { 'usb-install': flows['usb-install'] } }), 'usb-install');
-  assert.equal(f({ flows: { 'usb-update': { hosted: false, webManifest: 'u.json' }, 'usb-install': flows['usb-install'] } }), 'usb-install');
+  assert.equal(f({ flows: { 'usb-install': flows['usb-install'] } }), null);
+  for (const bad of [{ hosted: false }, { webManifest: '' }, { webManifest: 'i.json' }, { erasesConfig: true },
+    { erasesConfig: undefined }, { types: ['merged'] }]) {
+    assert.equal(f({ flows: { ...flows, 'usb-update': { ...flows['usb-update'], ...bad } } }), null);
+  }
+  assert.equal(f({ board: 's3-n32r8-e1001' }), null);
+  assert.equal(f({ preset: 'reterminal-e1001', board: 's3-n16r8' }), null);
 });
 
 test('0xAE seq_len bit 15 (structs 2.8), native modes and the v1 tail (structs 2.9)', () => {

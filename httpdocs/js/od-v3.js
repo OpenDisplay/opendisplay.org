@@ -152,13 +152,6 @@
   }
 
   /**
-   * ESP32 3.x flow for the USB install. usb-update keeps NVS (config and key) and suits only a
-   * device that runs 3.x already; anything else must use usb-install. The only evidence the page
-   * has is the display connected over Bluetooth right now, so a firmware version remembered from
-   * an earlier connection never counts (M5).
-   * @returns {'usb-update'|'usb-install'}
-   */
-  /**
    * ESP Web Tools erases the whole flash before an install unless the manifest sets
    * new_install_prompt_erase: with false it calls _startInstall(true) (erase) straight away; with
    * true it asks, and the Toolbox answers "don't erase". So a usb-update (settings kept) must be
@@ -266,9 +259,15 @@
     return m;
   }
 
-  function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
+  /** A connected 3.x update must never fall back to a merged install. Null blocks USB. */
+  function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', board, preset, flows = {} } = {}) {
+    if (!keepSettings || !connected || deviceGen !== 'v3') return 'usb-install';
+    // E1001 can run the same app on different partition tables, including under the generic preset mapping.
+    if (board === 's3-n32r8-e1001' || preset === 'reterminal-e1001') return null;
     const upd = flows && flows['usb-update'];
-    return keepSettings && connected && deviceGen === 'v3' && upd && upd.hosted && upd.webManifest ? 'usb-update' : 'usb-install';
+    if (!upd || upd.hosted !== true || upd.erasesConfig !== false || typeof upd.webManifest !== 'string' ||
+        !upd.webManifest.trim() || upd.webManifest === flows['usb-install']?.webManifest || upd.types?.includes('merged')) return null;
+    return 'usb-update';
   }
 
   /**
