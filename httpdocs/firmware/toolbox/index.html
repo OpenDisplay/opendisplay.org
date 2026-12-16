@@ -824,6 +824,7 @@ function ensureToolboxBleLib(namePrefix) {
     bleLib.deviceNamePrefix = namePrefix;
     return bleLib;
   }
+  let connection = 0;
   bleLib = new OpenDisplayBLE({
     deviceNamePrefix: namePrefix,
     maxReconnectAttempts: 3,
@@ -831,15 +832,19 @@ function ensureToolboxBleLib(namePrefix) {
     onConnect: async () => {
       addLog("BLE Connection established successfully!", 'success');
       setStatus("Connected", true);
+      const current = ++connection;
       await ensureAuthenticatedOnConnect();
+      if (current !== connection) return;
       // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
-      tbFirmwareVersion = await tbReadFirmwareVersion();
+      const version = await tbReadFirmwareVersion();
+      if (current !== connection) return;
+      tbFirmwareVersion = version;
       if (tbFirmwareVersion) addLog('Firmware ' + tbFirmwareVersion + ' (' + OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) + ')', 'info');
+      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
       if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
       await tbReadSlideshowInfo();
       if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
-      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
       updateEditorDeviceBar();
       if (tbMode === 'edit' && !bleConnectResolve) {
         // Don't overwrite a configuration the user prepared before connecting.
@@ -854,6 +859,12 @@ function ensureToolboxBleLib(namePrefix) {
       }
     },
     onDisconnect: () => {
+      ++connection;
+      if (bleConnectResolve) {
+        bleConnectReject(new Error('The display disconnected while connecting.'));
+        bleConnectResolve = null;
+        bleConnectReject = null;
+      }
       addLog('Device disconnected.');
       tbSlideshowInfo = OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) === 'v3' ? false : undefined;
       tbFirmwareVersion = '';
@@ -3471,7 +3482,7 @@ function handleDriverBoardChange() {
     simpleConfigSelections.driverBoard = null;
     toolboxFirmwareInstalled = false;
     toolboxDeviceConfigured = false;
-    installButtonContainer.style.display = 'none';
+    tbApplyFirmwareChoice(null);
     resetInstallState();
     updateEspDeepSleepVisibility(null);
     updateWifiVisibility(null);
@@ -4089,8 +4100,16 @@ function tbShowNoFirmware3(board, on) {
   }
   const type = board && board.installConfig && board.installConfig.type;
   const update = tbMode === 'update';
-  note.dataset.noV3 = '1';
-  note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
+  const gen = type === 'esp32' && update ? tbDeviceGeneration() : null;
+  note.dataset.noV3 = gen === 'unknown' ? 'identify' : gen === 'v3' ? 'keep' : '1';
+  if (gen === 'unknown') {
+    note.textContent = 'Connect the display over Bluetooth so the Toolbox can check its firmware before a USB update. If the version could not be read, disconnect and reconnect.';
+    tbRenderUpdateBackupStep();
+  } else if (gen === 'v3') {
+    note.textContent = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead.';
+    document.getElementById('tbUpdateBackup').hidden = true;
+    document.getElementById('installFirmwareBtn').disabled = true;
+  } else note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
     + 'See <a href="../upgrade-3.html' + (type ? '#' + type : '') + '">the upgrade guide</a> for how to install it'
     + (update ? '.' : '; if the board already runs firmware 3, continue.');
   note.hidden = false;
@@ -5627,9 +5646,7 @@ async function tbKeepSettingsManifestUrl(url) {
   const abs = new URL(url, location.href).href;
   const json = await tbFetchJson(abs, { cache: 'no-cache' });
   if (!json) throw new Error('The update manifest could not be loaded.');
-  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
-  tbFwManifestBlob = URL.createObjectURL(new Blob([JSON.stringify(OpenDisplayV3.keepSettingsManifest(json, abs))], { type: 'application/json' }));
-  return tbFwManifestBlob;
+  return URL.createObjectURL(new Blob([JSON.stringify(OpenDisplayV3.keepSettingsManifest(json, abs))], { type: 'application/json' }));
 }
 // ---- Firmware versions ----
 // The Toolbox installs firmware 3 only (Firmware_Unified, bundled under v3/). Firmware 2.x is not
@@ -5682,7 +5699,7 @@ async function tbFirmwareOptions(board) {
   const v3 = await tbV3Firmware(cfg);
   const versions = v3 && tbV3Installable(cfg, v3.entry)
     ? [{ tag: v3.version, prerelease: false, bundled: true, generation: 'v3', v3: v3.entry }] : [];
-  return { cfg, versions, latest: versions.length ? versions[0].tag : null };
+  return { cfg, preset: board.id, versions, latest: versions.length ? versions[0].tag : null };
 }
 // Can this page install the 3.x image for this board over USB? Driven by the release manifest's
 // flows (v3/index.json, from Firmware_Unified docs/RELEASE_ARTEFACTS.md). A flow that is not
@@ -5704,9 +5721,10 @@ function tbV3Source(options, v) {
   const cfg = options.cfg, flows = v.v3.flows;
   if (cfg.type === 'esp32') {
     // usb-update keeps NVS (config + key) and is only for a device that already runs 3.x: the one
-    // connected over Bluetooth now, never one remembered from earlier (M5). Every other case (new
-    // setup, or 2.x -> 3.x, where the settings cannot survive) uses usb-install.
-    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
+    // connected over Bluetooth now, never one remembered from earlier (M5). Only setup and an identified
+    // 2.x -> 3.x migration use usb-install.
+    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), board: cfg.board, preset: options.preset, flows });
+    if (!key) return null;
     const flow = flows[key];
     return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
       keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null,
@@ -5734,8 +5752,15 @@ function tbLatestFirmwareVersion(board) {
 async function tbApplyFirmwareChoice(board) {
   const gen = ++tbFwGeneration;
   if (typeof tbFwFactory !== 'undefined' && tbFwFactory) { tbFwFactory = null; updateFirmwareScreen(); }   // set again below for an ESP32 setup install
+  if (tbFwManifestBlob) URL.revokeObjectURL(tbFwManifestBlob);
+  tbFwManifestBlob = null;
   const box = document.getElementById('tbFwVersion');
   const cfg = board && board.installConfig;
+  const container = document.getElementById('installButtonContainer');
+  if (container) container.style.display = 'none';
+  document.getElementById('firmwareInstallButton').removeAttribute('manifest');
+  document.getElementById('installFirmwareBtn').disabled = true;
+  tbFwKeepSettingsManifest = false;
   const id = board ? board.id : null;
   if (id !== tbFwBoardId) {
     tbFwBoardId = id;
@@ -5747,14 +5772,12 @@ async function tbApplyFirmwareChoice(board) {
   const options = await tbFirmwareOptions(board);
   if (gen !== tbFwGeneration) return;
   const src = options && tbFirmwareSource(options, tbFwChoice);
-  const container = document.getElementById('installButtonContainer');
   if (!src) {
     box.hidden = true;
     if (container) container.style.display = 'none';
     tbShowNoFirmware3(board, true);
     return;
   }
-  if (container) container.style.display = 'block';
   // The 2.x / 3.x gate for configs built before a device is connected (setup) and for the
   // update flow's "save the settings first" step.
   tbInstallGeneration = src.generation || 'v2';
@@ -5763,16 +5786,18 @@ async function tbApplyFirmwareChoice(board) {
   tbRenderUpdateBackupStep();
   if (cfg.type === 'esp32') {
     let url = src.url;
-    tbFwKeepSettingsManifest = false;
     if (src.keepsFor) {
       try { url = await tbKeepSettingsManifestUrl(src.url); } catch (e) {
         // Without the copy the update would erase: offer nothing rather than an erasing "update".
+        if (gen !== tbFwGeneration) return;
+        tbShowNoFirmware3(board, true);
         addLog('Update manifest: ' + e.message, 'error');
         if (container) container.style.display = 'none';
         tbFlash(e.message);
         return;
       }
-      if (gen !== tbFwGeneration) return;
+      if (gen !== tbFwGeneration) { URL.revokeObjectURL(url); return; }
+      tbFwManifestBlob = url;
       tbFwKeepSettingsManifest = true;
     }
     // The setup can burn the config into this install (toolbox-v3.js tbPrepareFactoryInstall).
@@ -5798,6 +5823,7 @@ async function tbApplyFirmwareChoice(board) {
       if (text) { tbFwFactory = { kind: 'nrf54', region: src.factory, hexText: text, plain: src.url }; updateFirmwareScreen(); }
     }
   }
+  if (container) container.style.display = 'block';
   const latest = src.version === options.latest;
   // "Install the latest firmware" would be wrong for an older pick.
   if (tbMode === 'update') document.getElementById('toolboxStep2Title').textContent = latest ? 'Install the latest firmware' : 'Install version ' + src.version;

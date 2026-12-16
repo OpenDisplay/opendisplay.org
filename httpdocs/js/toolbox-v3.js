@@ -1377,14 +1377,16 @@ function tbUpdateLosesConfig() {
 function tbRenderUpdateBackupStep() {
   const box = document.getElementById('tbUpdateBackup');
   if (!box) return;
-  const show = tbMode === 'update';
+  const show = tbMode === 'update' && document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 !== 'keep';
   box.hidden = !show;
   if (!show) { tbGateInstallOnBackup(); return; }
+  const identify = document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 === 'identify';
+  document.getElementById('tbUpdateSkipBackup').disabled = identify;
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
   // Saving is required before every update (H1/M1): the settings-keeping ESP32 update has not run on
   // a device yet, and the other paths erase. "Install without saving" is the explicit way past it.
-  document.getElementById('tbUpdateBackupText').textContent = (down ? down + ' ' : '') + (loses
+  document.getElementById('tbUpdateBackupText').textContent = identify ? 'Save the settings before installing firmware.' : (down ? down + ' ' : '') + (loses
     ? (tbConfigTarget() === 'nrf54'
       ? 'Installing firmware on an nRF54 from this page erases the whole chip, settings and encryption key included, also from 3.x to 3.x. Save them first; after the install, restore them on the last screen.'
       : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install, restore them on the last screen (the Toolbox adds the panel drive data 3.x needs).')
@@ -1407,7 +1409,7 @@ function tbGateInstallOnBackup() {
   ['installFirmwareBtn', 'installNrfBtn', 'installNrf54Btn'].forEach(id => {
     const b = document.getElementById(id);
     if (!b) return;
-    b.disabled = blocked;
+    b.disabled = blocked || (id === 'installFirmwareBtn' && !!document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3);
     b.title = blocked ? 'Save the settings first, or tick "Install without saving".' : '';
   });
 }
