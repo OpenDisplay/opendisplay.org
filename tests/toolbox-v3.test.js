@@ -364,7 +364,7 @@ function espWizard() {
     updateInstallStepForBoard() {}, tbAnnotateDisplayOptions() {}
   });
   vm.runInContext(['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source',
-    'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbKeepSettingsManifestUrl', 'tbRefreshInstallFlow',
+    'handleDriverBoardChange', 'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbKeepSettingsManifestUrl', 'tbRefreshInstallFlow',
     'ensureToolboxBleLib', 'tbReadFirmwareVersion', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
   const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-e1001' } };
   ctx.simpleConfigSelections.driverBoard = board;
@@ -431,6 +431,46 @@ test('ESP32 wizard waits for identification even with backup skipped and forgets
   ble.onDisconnect();
   await unidentified();
 });
+
+for (const stage of ['release lookup', 'manifest fetch', 'published manifest']) {
+  test('clearing the board cancels the ESP32 update during ' + stage, async () => {
+    const { ctx, board, get, button, container } = espWizard();
+    board.id = 'other';
+    board.installConfig.board = 's3-n16r8';
+    const blobs = [];
+    Object.assign(ctx, {
+      tbMode: 'update', simpleConfigPresets: { driverBoards: [board] },
+      resetInstallState() {}, updateEspDeepSleepVisibility() {}, updateWifiVisibility() {},
+      updateButtonFeedbackVisibility() {}, updateSwitchToFullModeButton() {},
+      URL: class extends URL {
+        static createObjectURL(blob) {
+          const url = URL.createObjectURL(blob);
+          blobs.push(url);
+          return url;
+        }
+      }
+    });
+    let finish;
+    const wait = new Promise(resolve => { finish = resolve; });
+    const lookup = ctx.tbV3Index;
+    if (stage === 'release lookup') ctx.tbV3Index = () => wait.then(lookup);
+    if (stage === 'manifest fetch') ctx.tbFetchJson = () => wait.then(() => ({ builds: [] }));
+    const pending = ctx.tbApplyFirmwareChoice(board);
+    await new Promise(setImmediate);
+    if (stage === 'published manifest') assert.match(button.manifest, /^blob:/);
+    get('driverBoardSelect').value = '';
+    ctx.handleDriverBoardChange();
+    assert.equal(ctx.simpleConfigSelections.driverBoard, null);
+    finish();
+    await pending;
+    assert.equal(container.style.display, 'none');
+    assert.equal(button.manifest, undefined);
+    assert.equal(ctx.tbFwManifestBlob, null);
+    assert.equal(ctx.tbFwKeepSettingsManifest, false);
+    assert.equal(blobs.length, stage === 'release lookup' ? 0 : 1);
+    for (const url of blobs) await assert.rejects(fetch(url));
+  });
+}
 
 test('a superseded ESP32 update cannot revoke the active manifest', async () => {
   const { ctx, board, button } = espWizard();

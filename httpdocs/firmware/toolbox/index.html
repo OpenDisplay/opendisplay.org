@@ -3482,7 +3482,7 @@ function handleDriverBoardChange() {
     simpleConfigSelections.driverBoard = null;
     toolboxFirmwareInstalled = false;
     toolboxDeviceConfigured = false;
-    installButtonContainer.style.display = 'none';
+    tbApplyFirmwareChoice(null);
     resetInstallState();
     updateEspDeepSleepVisibility(null);
     updateWifiVisibility(null);
@@ -5757,12 +5757,10 @@ async function tbApplyFirmwareChoice(board) {
   const box = document.getElementById('tbFwVersion');
   const cfg = board && board.installConfig;
   const container = document.getElementById('installButtonContainer');
-  if (cfg && cfg.type === 'esp32') {
-    if (container) container.style.display = 'none';
-    document.getElementById('firmwareInstallButton').removeAttribute('manifest');
-    document.getElementById('installFirmwareBtn').disabled = true;
-    tbFwKeepSettingsManifest = false;
-  }
+  if (container) container.style.display = 'none';
+  document.getElementById('firmwareInstallButton').removeAttribute('manifest');
+  document.getElementById('installFirmwareBtn').disabled = true;
+  tbFwKeepSettingsManifest = false;
   const id = board ? board.id : null;
   if (id !== tbFwBoardId) {
     tbFwBoardId = id;
