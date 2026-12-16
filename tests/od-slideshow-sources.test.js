@@ -98,6 +98,14 @@ function makeEditor({ mode = LEGACY, ids = [], owner = true, minor = 15,
     setOrder: value => vm.runInContext('tbSourcesView.ids = ' + JSON.stringify(value), ctx) };
 }
 
+test('Toolbox distinguishes an erased format sector from erased image data', async () => {
+  const { known, el, click } = makeEditor();
+  known.get(42).state = STATE.BLANK;
+  await click('tbReadSlideshowSources');
+  assert.match(el('tbSlideshowSourceChoice').children.find(option => option.value === '42').textContent,
+    /Format sector erased, image data may remain/);
+});
+
 test('Toolbox saves the chosen order as stable IDs and reloads it with independent image status', async () => {
   const { el, click, action, rows, writes } = makeEditor();
   await click('tbReadSlideshowSources');
@@ -119,6 +127,9 @@ test('Toolbox saves the chosen order as stable IDs and reloads it with independe
   assert.match(el('tbSlideshowCursor').textContent, /store 42.*slot 2/);
   assert.match(el('tbSlideshowGlass').textContent, /store 7.*slot 2/);
   assert.equal(el('tbSaveSlideshowSources').disabled, true);
+  action(42, 'Move up');
+  await click('tbSaveSlideshowSources');
+  assert.deepEqual(writes[1], { mode: ORDERED, ids: [42, 7] });
 });
 
 test('Removed and unadopted sources retain their places until an explicit edit or default reset', async () => {

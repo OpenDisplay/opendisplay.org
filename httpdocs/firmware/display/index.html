@@ -623,6 +623,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
     </div>
     <div id="btUnsupported" class="bt-notice" role="alert" hidden></div>
 
+    <div id="storageWarning" class="bt-notice" role="alert" hidden>
+        <p id="storageWarningText"></p>
+        <button type="button" class="bt-btn bt-btn--outline" onclick="this.parentElement.hidden = true">Dismiss</button>
+    </div>
+
     <section id="connectionPanel" class="col panel bt-conn" aria-label="Connection">
         <div class="bt-conn__row">
             <div class="bt-conn__id">
@@ -1061,19 +1066,13 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         <button type="button" class="bt-btn bt-btn--danger" data-storage="erase">Erase slot</button>
                         <button type="button" class="bt-btn bt-btn--danger" data-storage="eraseAll">Erase all images in store</button>
                         <button type="button" class="bt-btn bt-btn--outline" data-storage="adopt">Adopt store</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="initialize">Initialize store</button>
+                        <button type="button" class="bt-btn bt-btn--danger" data-storage="initialize">Initialize without scrub</button>
+                        <button type="button" class="bt-btn bt-btn--danger" data-storage="scrub">Initialize with full scrub</button>
                     </div>
                     <div class="bt-actions">
                         <button type="button" class="bt-btn bt-btn--outline" data-storage="refresh">Refresh storage</button>
                     </div>
                     <p class="bt-hint" role="status" data-storage="message"></p>
-                    <details class="bt-more" data-storage="report" hidden>
-                        <summary>Factory reset report</summary>
-                        <div class="bt-more__body">
-                            <p data-storage="reportStatus"></p>
-                            <ul data-storage="reportRecords"></ul>
-                        </div>
-                    </details>
                 </div>
             </section>
 
@@ -4647,7 +4646,19 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         
         function discoverImageStorage(generation) {
             if (displayConnectionGeneration !== generation || !bleLib.isConnected || !(deviceIdent?.protoMinor >= 14)) return;
-            return storageManager.connect(bleLib.stores, bleLib.device?.name || 'this display');
+            const { name, id } = bleLib.device || {};
+            const identity = id && (name ? name + ' (Bluetooth ID ' + id + ')' : 'Bluetooth ID ' + id);
+            return storageManager.connect(bleLib.stores, identity);
+        }
+
+        function reportStorageError(error, target) {
+            addLog('Image storage error: ' + error.message, 'error');
+            if (error.kind !== 'ambiguous') return;
+            const warning = document.getElementById('storageWarning');
+            document.getElementById('storageWarningText').textContent =
+                (target ? target + '. ' : '') + error.message + ' Do not retry before inspection.';
+            warning.hidden = false;
+            warning.scrollIntoView({ block: 'nearest' });
         }
 
         function ensureDisplayBleLib(namePrefix) {
@@ -4661,7 +4672,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 waitForRead: waitForDisplayAdvertisingRead,
                 setBusy: reason => setDeviceBusy(reason, true),
                 upload: () => sendDirectWriteAuto({ storeImage: true }),
-                onError: error => addLog('Image storage error: ' + error.message, 'error')
+                onError: reportStorageError
             });
             bleLib = new OpenDisplayBLE({
                 deviceNamePrefix: namePrefix,
