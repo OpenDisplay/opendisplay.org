@@ -584,22 +584,8 @@ class OpenDisplayBLE {
     return this.usesBluefyBleEngine();
   }
 
-  /**
-   * With `claimModeScan` set (Chrome/Edge), the first attempt lists only displays whose
-   * advertisement says "waiting to be claimed" (MSD status bit 2 CLAIM_MODE set, bit 3
-   * SESSION_REQUIRED clear; SECURITY_V2 rev 5 § 5.3). Browsers that reject a masked
-   * manufacturerData filter fall through to the normal attempts. The bits are advisory: the
-   * page confirms with READ_IDENT / SEC_STATUS after connecting.
-   */
   buildRequestDeviceOptionAttempts(prefix) {
-    const base = this._baseRequestDeviceOptionAttempts(prefix);
-    if (!this.claimModeScan || this.usesBluefyBleEngine()) return base;
-    const prefixes = String(prefix || '').split(',').map(p => p.trim()).filter(p => p);
-    const dataPrefix = new Uint8Array(14); dataPrefix[13] = 0x04;
-    const mask = new Uint8Array(14); mask[13] = 0x0C;
-    const cm = { manufacturerData: [{ companyIdentifier: OPENDISPLAY_MSD_COMPANY_ID, dataPrefix, mask }] };
-    const filters = !prefixes.length || (prefixes.length === 1 && prefixes[0] === 'OD') ? [cm] : prefixes.map(p => ({ ...cm, namePrefix: p }));
-    return [{ optionalServices: [this.serviceUUID], filters }, ...base];
+    return this._baseRequestDeviceOptionAttempts(prefix);
   }
 
   _baseRequestDeviceOptionAttempts(prefix) {
@@ -883,7 +869,7 @@ class OpenDisplayBLE {
   /**
    * Connect to GATT server
    */
-  async connectToGATT() {
+  async connectToGATT(selection = null) {
     if (!this.device) {
       throw new Error('No device selected');
     }
@@ -900,15 +886,15 @@ class OpenDisplayBLE {
       return this._gattConnecting;
     }
 
-    this._gattConnecting = this._doConnectToGATT().finally(() => {
+    this._gattConnecting = this._doConnectToGATT(selection).finally(() => {
       this._gattConnecting = null;
     });
     return this._gattConnecting;
   }
 
-  async _doConnectToGATT() {
+  async _doConnectToGATT(selection) {
     try {
-      this.autoReconnectEnabled = true;
+      this.autoReconnectEnabled = !selection;
 
       // Browser may still hold an open GATT link while our app state was reset
       // (failed service discovery, mid-reconnect race, etc.). Reuse it and finish
@@ -1010,9 +996,13 @@ class OpenDisplayBLE {
       // Let SoftDevice / Chrome finish link-param negotiation before the first write.
       await this.delay(500);
 
+      if (selection?.reason) { await this.disconnect(); selection.check(); }
       this.isConnected = true;
       this.reconnectAttempts = 0;
       this.setStatus('Connected', true);
+
+      // The explicit claim selection owns the first write and all setup callbacks.
+      if (selection) return true;
 
       // BLE link drop invalidates the device-side crypto session. If we still have
       // a master key from before the disconnect, re-handshake before onConnect so

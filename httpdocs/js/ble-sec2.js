@@ -21,25 +21,40 @@
   class Sec2Link {
     /**
      * @param {object} ble  OpenDisplayBLE (needs writeCommandValue, isConnected, log)
-     * @param {{keyStore, name, maxFrame?, mtu?, fragMax?, onError?}} o
+     * @param {{keyStore, name, maxFrame?, mtu?, onError?}} o
      *   maxFrame / mtu: the frame limit is min(mtu - 3, 244) (244 when the MTU is unknown)
      *   onError(err, {fatal}) is told about refusals that abort what is in flight
      */
-    constructor(ble, { keyStore, name, maxFrame = SS.DEFAULT_MAX_FRAME, mtu = null, fragMax = S.FRAG_MAX_MIN, onError = null, sleep } = {}) {
+    constructor(ble, { keyStore, name, maxFrame = SS.DEFAULT_MAX_FRAME, mtu = null, onError = null, sleep } = {}) {
       this.ble = ble;
       this.onError = onError;
       this.waiters = [];
       this.queue = [];
       const self = this;
+      const characteristic = ble.characteristic;
+      const connection = ble._storeConnection;
+      const current = () => ble.isConnected && ble.characteristic === characteristic && connection === ble._storeConnection;
       this.transport = {
-        get connected() { return !!ble.isConnected; },
+        deviceId: ble.device?.id,
+        capacity() {
+          if (!current() || !characteristic?.writeValueWithResponse) return null;
+          // Web Bluetooth exposes no effective ATT limits. A qualified platform
+          // must supply both directions for this exact subscription and link.
+          return ble.wholeValueLimits?.(connection, characteristic);
+        },
+        close() { if (current()) return ble.disconnect(); },
+        get connected() { return current(); },
         async send(frame) {
-          if (!ble.isConnected) throw new Error('Not connected');
+          if (!current()) throw new Error('Not connected');
+          if (frame[1] === S.OP.CLAIM || frame[1] === S.OP.AUTH) {
+            if (self.queue.some(f => f[1] === frame[1])) throw new Error('Unexpected handshake reply');
+            return characteristic.writeValueWithResponse(S.u8(frame));
+          }
           await ble.writeCommandValue(S.u8(frame));
         },
         receive(match, timeoutMs) { return self._wait(match, timeoutMs); }
       };
-      this.session = new SS.Sec2Session({ transport: this.transport, keyStore, name, maxFrame, mtu, fragMax,
+      this.session = new SS.Sec2Session({ transport: this.transport, keyStore, name, maxFrame, mtu,
         log: (m, l) => ble.log && ble.log(m, l || 'info'), ...(sleep ? { sleep } : {}) });
       this.tapActive = 0;   // > 0 while a handshake or a session-driver request owns the replies
     }
@@ -66,11 +81,15 @@
 
     /** Run fn while the driver reads replies itself (select/auth/claim/rotate/unclaim). */
     async own(fn) {
+      if (this.tapActive) throw new Error('Secure operation already in progress');
       this.tapActive++;
       try { return await fn(this.session); } finally { this.tapActive--; this.queue = []; }
     }
 
-    async outgoing(cmd) { return this.session.sealOutgoing(cmd); }
+    async outgoing(cmd) {
+      if (this.tapActive) throw new Error('Secure operation already in progress');
+      return this.session.sealOutgoing(cmd);
+    }
 
     async incoming(bytes) {
       const b = S.u8(bytes);

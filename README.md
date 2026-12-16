@@ -61,3 +61,22 @@ python3 .github/scripts/validate-simple-config-presets.py
 
 Check with `python3 .github/scripts/validate-simple-config-presets.py` (ids, indexes, install files of `simple_config_presets.json` against the registry) and `node --test tests/*.test.js`.
 
+
+### Direct BLE claim
+
+Claim a display in the Toolbox with updated firmware, a configured panel and persistent origin storage. Use only a freshly drawn code. If ownership is unconfirmed, reconnect for ordinary authentication with the saved credentials. Choose **Recover ownership** in Security to start another pass after exhaustion.
+
+The browser needs Web Locks and a qualified browser, OS and adapter that guarantee one ATT Write Request per write and one notification per reply on this connection. Claim needs effective write/notify/MTU limits of 101/97/104 bytes, ordinary login 86/85/89. No browser combination is currently qualified. Web Bluetooth alone cannot establish these limits. Verify saved-owner access with a qualified host before upgrading firmware.
+
+The offline Toolbox bundle `httpdocs/js/noble-p256.min.js` uses MIT-licensed `@noble/curves@1.9.7` and `@noble/hashes@1.8.0` (licenses alongside). Rebuild with esbuild 0.27.7 using the following entry and command.
+
+```js
+export { p256 } from '@noble/curves/p256';
+export { sha256 } from '@noble/hashes/sha2';
+export { hkdf } from '@noble/hashes/hkdf';
+export { hmac } from '@noble/hashes/hmac';
+```
+
+```sh
+esbuild p256.js --bundle --minify --global-name=ODNoble --footer:js="if(typeof module==='object'&&module.exports)module.exports=ODNoble;" --outfile=httpdocs/js/noble-p256.min.js
+```

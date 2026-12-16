@@ -1,4 +1,4 @@
-// Acceptance test for httpdocs/js/od-sec2.js: every vector of py-opendisplay's
+// Acceptance test for httpdocs/js/od-sec2.js: ordinary SEC2 vectors from py-opendisplay's
 // tests/fixtures/sec2_vectors.json (copied verbatim to tests/fixtures/), recomputed with node's
 // WebCrypto and this repository's own CMAC / CCM. The device-side negative cases run against the
 // small reference device in tests/helpers/sec2-refdevice.js, which is written from the spec too.
@@ -80,95 +80,20 @@ test('V2 key hierarchy, LEGACY and CLAIMED', async () => {
 });
 
 // Drive the client and the reference device through one whole claim, byte for byte.
-for (const c of V.V3_claim) {
-  test(`V3 claim (${c.inputs.claim_mode}, frag_max ${c.frag_max}): every value and every fragment`, async () => {
-    const I = c.inputs;
-    const uid = h(I.uid);
-    const client = new S.ClaimClient({ uid, fragMax: c.frag_max, keyPair: await S.keyPairFromScalar(h(I.dc)), nc: h(I.Nc) });
-    const dev = new RefDevice({ uid, dflags: parseInt(I.dflags, 16), claimMode: I.claim_mode, timeoutS: I.session_timeout_s,
-      rng: { keyPair: await S.keyPairFromScalar(h(I.dd)), nd: h(I.Nd), kNew: h(I.K_new) } });
-    const M = c.messages;
-    // BEGIN
-    const begin = await client.begin();
-    assert.equal(hex(begin), M.BEGIN.h2d_body);
-    const beginFrames = S.fragment(0x55, 1, begin, c.frag_max);
-    assert.deepEqual(beginFrames.map(hex), M.BEGIN.h2d);
-    const beginReply = await feed(dev, beginFrames);
-    assert.deepEqual(beginReply.map(hex), M.BEGIN.d2h);
-    const rb = reassemble(0x55, 1, 81, c.frag_max, beginReply);
-    assert.equal(hex(rb), M.BEGIN.d2h_body);
-    assert.equal(hex(rb.subarray(65)), c.Cd);
-    assert.equal(hex(client.qc), c.Qc);
-    // NONCE
-    const nonce = client.onBeginReply(rb);
-    assert.equal(hex(client.qd), c.Qd);
-    assert.equal(hex(nonce), M.NONCE.h2d_body);
-    const nonceFrames = S.fragment(0x55, 2, nonce, c.frag_max);
-    assert.deepEqual(nonceFrames.map(hex), M.NONCE.h2d);
-    const nonceReply = await feed(dev, nonceFrames);
-    assert.deepEqual(nonceReply.map(hex), M.NONCE.d2h);
-    const rn = reassemble(0x55, 2, 44, c.frag_max, nonceReply);
-    assert.equal(hex(rn), M.NONCE.d2h_body);
-    assert.equal(hex(rn.subarray(16)), c.W);
-    const shown = await client.onNonceReply(rn);
-    assert.equal(hex(client.tc), c.Tc);
-    assert.equal(shown.code, c.code);
-    assert.equal(shown.display, c.code_display);
-    assert.equal(hex(client.kNew), I.K_new);
-    assert.equal(hex(await S.codeRaw(h(I.Nc), uid, h(c.Qc), h(c.Qd), h(I.Nd))), c.code_raw);
-    assert.ok(client.codeMatches(c.code_display));
-    assert.ok(!client.codeMatches(String((Number(c.code) + 1) % 1000000).padStart(6, '0')));
-    // Intermediate values, recomputed from the spec formulas.
-    const z = await S.ecdh((await S.keyPairFromScalar(h(I.dc))).privateKey, h(c.Qd));
-    assert.equal(hex(z), c.Z);
-    const prk = await S.extract(new Uint8Array(16), z);
-    assert.equal(hex(prk), c.PRK);
-    assert.equal(hex(await S.kdf(prk, 'OD2/wrap', h(c.Tc))), c.k_wrap);
-    // CONFIRM
-    const conf = await client.confirm();
-    assert.equal(hex(client.kConf), c.K_conf);
-    assert.equal(hex(conf), c.tag_c);
-    assert.equal(hex(conf), M.CONFIRM.h2d_body);
-    const confFrames = S.fragment(0x55, 3, conf, c.frag_max);
-    assert.deepEqual(confFrames.map(hex), M.CONFIRM.h2d);
-    const confReply = await feed(dev, confFrames);
-    assert.deepEqual(confReply.map(hex), M.CONFIRM.d2h);
-    const rc = reassemble(0x55, 3, 18, c.frag_max, confReply);
-    assert.equal(hex(rc), M.CONFIRM.d2h_body);
-    assert.equal(hex(rc.subarray(0, 16)), c.tag_d);
-    const done = await client.onConfirmReply(rc);
-    assert.equal(done.timeoutS, I.session_timeout_s);
-    assert.equal(hex(done.keys.kH2d), c.k_h2d);
-    assert.equal(hex(done.keys.kD2h), c.k_d2h);
-    assert.equal(hex(done.keys.sid), c.sid);
-    // ABORT / EXIT: empty bodies, one empty LAST fragment each way.
-    for (const [name, sub] of [['ABORT', 4], ['EXIT', 5]]) {
-      assert.deepEqual(S.fragment(0x55, sub, new Uint8Array(0), c.frag_max).map(hex), M[name].h2d);
-      assert.deepEqual(M[name].d2h, M[name].h2d);
-      const r = new S.Reassembler(0x55, sub, 0, c.frag_max).push(h(M[name].d2h[0]));
-      assert.ok(r.done && r.body.length === 0);
-    }
-    count('V3');
-  });
-}
-
 for (const c of V.V4_auth) {
-  test(`V4 auth (${c.inputs.origin}, frag_max ${c.frag_max}): every value and every fragment`, async () => {
+  test(`V4 auth (${c.inputs.origin}, frag_max ${c.frag_max}): whole-value login`, async () => {
     const I = c.inputs;
     const uid = h(I.uid);
     const kDev = h(I.k_dev);
-    const client = new S.AuthClient({ uid, kDev, fragMax: c.frag_max, keyPair: await S.keyPairFromScalar(h(I.dc)), nc: h(I.Nc) });
+    const client = new S.AuthClient({ uid, kDev, keyPair: await S.keyPairFromScalar(h(I.dc)), nc: h(I.Nc) });
     const dev = new RefDevice({ uid, dflags: parseInt(I.dflags, 16), kDev, origin: I.origin, timeoutS: I.session_timeout_s,
       rng: { keyPair: await S.keyPairFromScalar(h(I.dd)), nd: h(I.Nd) } });
     assert.equal(hex(await S.kdf(kDev, 'OD2/k-ext', uid)), c.K_ext);
     const M = c.messages;
     const hello = await client.hello();
-    assert.equal(hex(hello), M.HELLO.h2d_body);
-    const hf = S.fragment(0x56, 1, hello, c.frag_max);
-    assert.deepEqual(hf.map(hex), M.HELLO.h2d);
-    const hr = await feed(dev, hf);
-    assert.deepEqual(hr.map(hex), M.HELLO.d2h);
-    const rh = reassemble(0x56, 1, 81, c.frag_max, hr);
+    assert.equal(hex(hello), '0256' + M.HELLO.h2d_body.slice(4));
+    const [hr] = await dev.receive(S.concat(0, 0x56, 1, 0x80, hello));
+    const rh = hr.slice(4);
     assert.equal(hex(rh), M.HELLO.d2h_body);
     const fin = await client.onHelloReply(rh);
     assert.equal(hex(client.qc), c.Qc);
@@ -178,11 +103,8 @@ for (const c of V.V4_auth) {
     const z = await S.ecdh((await S.keyPairFromScalar(h(I.dc))).privateKey, h(c.Qd));
     assert.equal(hex(z), c.Z);
     assert.equal(hex(await S.extract(h(c.K_ext), z)), c.PRK);
-    const ff = S.fragment(0x56, 2, fin, c.frag_max);
-    assert.deepEqual(ff.map(hex), M.FINISH.h2d);
-    const fr = await feed(dev, ff);
-    assert.deepEqual(fr.map(hex), M.FINISH.d2h);
-    const rf = reassemble(0x56, 2, 18, c.frag_max, fr);
+    const [fr] = await dev.receive(S.concat(0, 0x56, 2, 0x80, fin));
+    const rf = fr.slice(4);
     assert.equal(hex(rf.subarray(0, 16)), c.tag_d);
     const done = await client.onFinishReply(rf);
     assert.equal(done.keyLegacy, I.origin === 'LEGACY');
@@ -257,17 +179,13 @@ test('V6 rotation: K_conf_new, the tag, the new K_v1 and the sealed exchange', a
 });
 
 test('V7 negative cases: the exact error, refusal, silence or discard', async () => {
-  const claim0 = V.V3_claim[0], auth0 = V.V4_auth[0], R = V.V5_records;
+  const auth0 = V.V4_auth[0], R = V.V5_records;
   for (const c of V.V7_negative) {
-    if (c.case.startsWith('index 127')) { count('V7'); continue; } // unreachable by construction (note in the file)
-    if (c.side === 'device' && c.h2d) {
-      let dev;
-      if (c.expect === 'AUTH_FAILED' && c.h2d[0].startsWith('005503')) dev = await RefDevice.afterNonce(claim0);
-      else if (c.expect === 'AUTH_FAILED') dev = await RefDevice.afterHello(auth0);
-      else dev = new RefDevice({ uid: h(claim0.inputs.uid), dflags: 1, claimMode: 'gesture',
-        rng: { keyPair: await S.keyPairFromScalar(h(claim0.inputs.dd)), nd: h(claim0.inputs.Nd), kNew: h(claim0.inputs.K_new) } });
-      const out = await feed(dev, c.h2d.map(h));
-      assert.deepEqual(out.map(hex), c.d2h, c.case);
+    if (c.h2d?.[0].startsWith('0056')) {
+      const dev = await RefDevice.afterHello(auth0);
+      assert.deepEqual((await dev.receive(h(c.h2d[0]))).map(hex), c.d2h);
+    } else if (c.h2d || c.begin_reply || c.case.startsWith('index 127')) {
+      continue; // Retired split and claim-mode transcripts.
     } else if (c.side === 'device' && c.frame) {
       const dev = await RefDevice.withSession(h(R.k_h2d), h(R.k_d2h));
       if (c.verdict_first) {
@@ -285,12 +203,6 @@ test('V7 negative cases: the exact error, refusal, silence or discard', async ()
         assert.equal(hex(r.plaintext), 'ff' + c.frame.slice(2, 4) + code, c.case);
         assert.equal(dev.strikes, c.verdict === 'integrity' ? 1 : 0, c.case);
       }
-    } else if (c.side === 'client' && c.begin_reply) {
-      const I = V.V3_claim.find(x => x.messages.BEGIN.d2h_body.slice(2, 130) === c.begin_reply.slice(2, 130) && x.inputs.dflags === c.begin_reply.slice(0, 2)).inputs;
-      const cl = new S.ClaimClient({ uid: h(I.uid), keyPair: await S.keyPairFromScalar(h(I.dc)), nc: h(I.Nc) });
-      await cl.begin();
-      cl.onBeginReply(h(c.begin_reply));
-      await assert.rejects(cl.onNonceReply(h(c.nonce_reply)), c.expect.includes('commitment') ? /commitment mismatch/ : /could not unwrap/, c.case);
     } else if (c.side === 'client' && c.frame) {
       const rl = new S.ClientRecordLayer({ kH2d: h(R.k_h2d), kD2h: h(R.k_d2h) });
       if (c.case.includes('repeated')) {
@@ -308,35 +220,6 @@ test('V7 negative cases: the exact error, refusal, silence or discard', async ()
     }
     count('V7');
   }
-});
-
-test('V8 code edge cases', () => {
-  for (const c of V.V8_code) {
-    assert.equal(S.codeFromRaw(h(c.code_raw)), c.code);
-    assert.equal(S.formatCode(c.code), c.display);
-    assert.equal(S.normalizeTypedCode(c.display), c.code);
-    count('V8');
-  }
-  assert.equal(S.normalizeTypedCode(' 508-279 '), '508279');
-  assert.equal(S.normalizeTypedCode('5082790'), null);
-  assert.equal(S.normalizeTypedCode('5O8279'), null);
-  assert.equal(S.normalizeTypedCode(''), null);
-});
-
-test('client reassembler is strict about the deterministic split', () => {
-  const body = new Uint8Array(81).map((_, i) => i);
-  const frames = S.fragment(0x55, 1, body, 20);
-  const r = new S.Reassembler(0x55, 1, 81, 20);
-  for (const f of frames.slice(0, -1)) assert.deepEqual(r.push(f), { done: false });
-  assert.deepEqual(Array.from(r.push(frames[frames.length - 1]).body), Array.from(body));
-  // A short non-LAST fragment (any split the device may legally accept from a host) is refused here.
-  const odd = new S.Reassembler(0x55, 1, 81, 20);
-  assert.ok(odd.push(Uint8Array.of(0, 0x55, 1, 0, 1, 2)).error);
-  // A SEC error ends the message.
-  const e = new S.Reassembler(0x55, 1, 81, 20).push(h('ff550104'));
-  assert.equal(e.secError.name, 'NOT_IN_CLAIM_MODE');
-  // Frames of other opcodes are not ours.
-  assert.ok(new S.Reassembler(0x55, 1, 81, 20).push(h('004300')).ignore);
 });
 
 test('point validation rejects off-curve, (0,0), X >= p and Y >= p', () => {
@@ -384,19 +267,3 @@ test.after(() => {
   // Printed so the report can quote the counts (the run's TAP output carries them).
   console.log('# SEC2 vectors reproduced: ' + Object.entries(counts).map(([k, v]) => k + '=' + v).join(' '));
 });
-
-async function feed(dev, frames) {
-  const out = [];
-  for (const f of frames) out.push(...await dev.receive(f));
-  return out;
-}
-function reassemble(cmdLo, sub, len, fragMax, frames) {
-  const r = new S.Reassembler(cmdLo, sub, len, fragMax);
-  let res = null;
-  for (const f of frames) {
-    res = r.push(f);
-    assert.ok(!res.error, res.error);
-  }
-  assert.ok(res && res.done);
-  return res.body;
-}

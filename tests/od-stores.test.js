@@ -543,11 +543,13 @@ async function authenticatedPeer() {
   ble.log = () => {};
   ble.setStatus = () => {};
   ble.isConnected = true;
+  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 86, notify: 85, mtu: 89 });
   const transport = { exchange: request => device.receive(request) };
   ble.characteristic = { async writeValueWithoutResponse(request) {
     writes.push(Uint8Array.from(request));
     for (const reply of await transport.exchange(request)) await ble.handleNotification(event(Uint8Array.from(reply)));
   } };
+  ble.characteristic.writeValueWithResponse = ble.characteristic.writeValueWithoutResponse;
   const link = new Sec2Link(ble, { keyStore, name, onError: (error, options) => ble._onSec2Error(error, options) });
   ble.attachSec2(link);
   await link.own(async session => { await session.select(); await session.authenticate(); });

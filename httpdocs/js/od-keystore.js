@@ -3,7 +3,7 @@
 // Per device (by advertised name, e.g. "OD1A2B3C"; the uid is recorded once known):
 //   confirmed   the key that last completed an authenticated handshake (or null)
 //   candidates  keys that might work: typed by the user, from a ?key= link, from the 2.x key
-//               store, a new key staged before CONFIRM / ROTATE_CONFIRM
+//               store, a new key staged before FINISH / ROTATE_CONFIRM
 //   sec2        pinned: this device was seen speaking SEC2; never talk v1 to it again
 //   displaySeen the device reported a working panel once (a later "no panel" claim is suspicious)
 //   noRotate    the owner's opt-out for rotating a migrated 2.x key, for this device
@@ -16,8 +16,8 @@
 //     or any unauthenticated reply never removes a key.
 //   - stage() writes a new key and reads it back BEFORE the caller lets it become the device's
 //     only key. If the store cannot hold it, stage() throws Sec2StorageError and the caller
-//     must not send CONFIRM / ROTATE_CONFIRM.
-//   - keysToTry() returns at most three keys (the spec's HELLO budget per connection).
+//     must not send FINISH / ROTATE_CONFIRM.
+//   - The pass cursor survives the per-connection HELLO limit.
 //
 // The storage backend is injectable (localStorage in the browser, a Map in tests).
 // UMD: module.exports under node, window.OpenDisplayKeyStore in the browser.
@@ -59,6 +59,7 @@
      *   persisted  async () => boolean, navigator.storage.persisted() in the browser
      */
     constructor({ storage = null, now = () => Date.now(), persisted = null, persist = null } = {}) {
+      this.alias = new Map();
       this.storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
       this.now = now;
       this._persisted = persisted;
@@ -71,7 +72,7 @@
      */
     _load() {
       let raw = null;
-      try { raw = this.storage ? this.storage.getItem(STORE_KEY) : null; } catch (e) { raw = null; }
+      try { raw = this.storage ? this.storage.getItem(STORE_KEY) : null; } catch (e) { return { d: { devices: {} }, unreadable: true }; }
       if (raw == null || raw === '') return { d: { format: FORMAT, devices: {} }, unreadable: false };
       try {
         const d = JSON.parse(raw);
@@ -113,12 +114,13 @@
       if (this.storage.getItem(STORE_KEY) !== s) throw new Sec2StorageError('read-back mismatch');
     }
     _update(name, fn) {
-      const n = normName(name);
+      const n = this.alias.get(name) || normName(name);
       if (!n) throw new TypeError('device name required');
       const d = this._writable();
-      const rec = d.devices[n] || { name: n, uid: null, confirmed: null, candidates: [], sec2: false, displaySeen: false, noRotate: false };
+      const rec = Object.hasOwn(d.devices, n) ? d.devices[n] : { name: n, uid: null, confirmed: null, candidates: [], sec2: false, displaySeen: false, noRotate: false };
       const out = fn(rec) || rec;
-      d.devices[n] = out;
+      out.revision = (rec.revision || 0) + 1;
+      Object.defineProperty(d.devices, n, { value: out, enumerable: true, writable: true, configurable: true });
       this._write(d);
       return out;
     }
@@ -154,9 +156,97 @@
       return (await this.persisted()) || (await this.requestPersist());
     }
 
+    // One localStorage document covers every UID. Serialize the entire read/modify/write.
+    async locked(fn) {
+      if (typeof window === 'undefined') return fn();
+      if (!navigator.locks) throw new Sec2StorageError('Cross-tab locking unavailable');
+      return navigator.locks.request(STORE_KEY, fn);
+    }
+
+    // Keep the original format-1 entries. A name collision gets a separate index.
+    bind(name, uid) {
+      if (!/^[0-9a-f]{16}$/.test(uid)) throw new Sec2StorageError('Invalid display identity');
+      const { devices } = this._writable();
+      const existing = Object.keys(devices).find(k => devices[k].uid === uid);
+      const index = existing || (devices[name]?.uid && devices[name].uid !== uid ? '@' + uid : name);
+      this.alias.set(name, index);
+      if (!devices[index]?.sec2 || devices[index].uid !== uid) this.pin(name, uid);
+    }
+
+    // Called under locked(). IDs, unlike array offsets, survive newer arrivals.
+    pending(name, uid, id, key, deviceId) {
+      const expected = this.deviceUid(deviceId);
+      if (expected && expected !== uid) throw new Sec2StorageError('Display identity changed');
+      this.bind(name, uid);
+      const r = this._update(name, rec => {
+        if (!/^[0-9a-f]{56}$/.test(id) || rec.candidates.some(c => c.id === id)) throw new Sec2StorageError('Invalid challenge identity');
+        if (deviceId) rec.deviceIds = [...new Set([...(rec.deviceIds || []), deviceId])];
+        rec.candidates.unshift({ key, id, source: 'pending-claim', added: this.now() });
+      });
+      return { name, uid, id, key, revision: r.revision };
+    }
+
+    recovery(name, uid, restart = false) {
+      this.bind(name, uid);
+      let r = this.get(name);
+      if (!r.confirmed && !r.candidates.length) return null;
+      if (!r.pass || (restart && r.pass.cursor === r.pass.ids.length)) {
+        r = this._update(name, rec => {
+          for (const c of rec.candidates) c.id ||= c.transaction || crypto.randomUUID();
+          if (new Set(rec.candidates.map(c => c.id)).size !== rec.candidates.length)
+            throw new Sec2StorageError('Duplicate credential identity');
+          rec.pass = { ids: [...(rec.confirmed ? ['active'] : []), ...rec.candidates.map(c => c.id)], cursor: 0 };
+        });
+      }
+      const id = r.pass.ids[r.pass.cursor];
+      if (!id) return { exhausted: true };
+      const key = id === 'active' ? r.confirmed : r.candidates.find(c => c.id === id)?.key;
+      if (!normKey(key)) throw new Sec2StorageError('Saved credential missing');
+      return { name, uid, id, key, revision: r.revision };
+    }
+
+    check(ticket) {
+      const { name, uid, id, key, revision } = ticket;
+      const r = this.get(name);
+      if (r?.uid !== uid || r.revision !== revision ||
+          (id === 'active' ? r.confirmed : r.candidates.find(c => c.id === id)?.key) !== key)
+        throw new Sec2StorageError('Saved credentials changed');
+    }
+
+    deviceUid(deviceId) {
+      if (!deviceId) return null;
+      return Object.values(this._writable().devices).find(r => r.deviceIds?.includes(deviceId))?.uid;
+    }
+
+    settle(ticket, action, deviceId) {
+      this.check(ticket);
+      const { name, id, key } = ticket;
+      this._update(name, r => {
+        if (action === 'advance') {
+          if (r.pass?.ids[r.pass.cursor] !== id) throw new Sec2StorageError('Recovery changed');
+          r.pass.cursor++;
+        } else {
+          if (action === 'verified') {
+            if (deviceId) {
+              const uid = this.deviceUid(deviceId);
+              if (uid && uid !== ticket.uid) throw new Sec2StorageError('Display identity changed');
+              r.deviceIds = [...new Set([...(r.deviceIds || []), deviceId])];
+            }
+            r.confirmed = key;
+            r.confirmedAt = this.now();
+            delete r.pass;
+          } else if (action !== 'unsent' || id === 'active' || r.pass?.ids.includes(id)) {
+            throw new Sec2StorageError('Credential in use');
+          }
+          r.candidates = r.candidates.filter(c => c.id !== id);
+        }
+      });
+    }
+
     get(name) {
-      const n = normName(name);
-      const rec = n ? this._read().devices[n] : null;
+      const n = this.alias.get(name) || normName(name);
+      const devices = this._read().devices;
+      const rec = n && Object.hasOwn(devices, n) ? devices[n] : null;
       return rec ? JSON.parse(JSON.stringify(rec)) : null;
     }
     names() { return Object.keys(this._read().devices); }
@@ -199,35 +289,39 @@
       if (!back || !back.candidates.some(c => c.key === k)) throw new Sec2StorageError('the staged key did not read back');
       return true;
     }
-    /**
-     * `key` completed an authenticated handshake (AUTH FINISH verified, or the claim's CONFIRM
-     * reply verified, or ROTATE_CONFIRM's sealed ACK opened). It becomes confirmed; the old
-     * confirmed key and the other candidates are dropped only now. The device is pinned to SEC2.
-     */
+    /** Import an already verified credential. Live handshakes use settle with a revision. */
     promote(name, key, { uid = null } = {}) {
       const k = normKey(key);
       if (!k) throw new TypeError('invalid key');
       return this._update(name, rec => {
+        if (rec.uid && uid && rec.uid !== uid) throw new Sec2StorageError('Display identity changed');
         rec.confirmed = k;
-        rec.candidates = [];
+        rec.candidates = rec.candidates.filter(c => c.id || c.key !== k);
+        delete rec.pass;
         rec.sec2 = true;
         if (uid) rec.uid = String(uid);
         rec.confirmedAt = this.now();
         return rec;
       });
     }
-    /** Up to three keys: the confirmed one, then candidates in stored order (typed / link keys and a staged key are kept at the front). */
+    /** All keys, in backup order. Recovery freezes IDs separately. */
     keysToTry(name) {
       const rec = this.get(name);
       if (!rec) return [];
       const out = [];
       if (rec.confirmed) out.push(rec.confirmed);
       for (const c of rec.candidates) if (!out.includes(c.key)) out.push(c.key);
-      return out.slice(0, MAX_TRY);
+      return out;
     }
     hasAnyKey(name) { return this.keysToTry(name).length > 0; }
 
-    pin(name, uid) { return this._update(name, rec => { rec.sec2 = true; if (uid) rec.uid = String(uid); return rec; }); }
+    pin(name, uid) {
+      return this._update(name, rec => {
+        if (rec.uid && uid && rec.uid !== uid) throw new Sec2StorageError('Display identity changed');
+        rec.sec2 = true;
+        if (uid) rec.uid = String(uid);
+      });
+    }
     isPinned(name) { const r = this.get(name); return !!(r && r.sec2); }
     /**
      * Explicit user action only: the user confirmed that this display runs firmware 2.x now
@@ -275,13 +369,14 @@
      * spoken to with v1 just because its key was forgotten).
      */
     forget(name, { unpin = false } = {}) {
-      const n = normName(name);
+      const n = this.alias.get(name) || normName(name);
       if (!n) return;
       const d = this._writable();
+      if (!Object.hasOwn(d.devices, n)) return;
       const rec = d.devices[n];
       if (!rec) return;
       if (unpin) delete d.devices[n];
-      else { rec.confirmed = null; rec.candidates = []; }
+      else { rec.confirmed = null; rec.candidates = []; delete rec.pass; }
       this._write(d);
     }
     /** After an authenticated UNCLAIM: the keys are dead, the device stays pinned. */

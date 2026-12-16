@@ -4235,8 +4235,7 @@ async function startSimpleAutoInstall() {
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
-    // A new display set up without a key leaves setup mode (EXIT restarts it); else a plain restart.
-    if (!(await tbLeaveSetupModeWithoutKey())) await reboot();
+    await reboot();
     await bleLib.delay(3500);
     updateProgressBar(100);
     toolboxDeviceConfigured = true;
@@ -4272,15 +4271,11 @@ async function startSimpleAutoInstall() {
   }
 }
 /** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
-/** toolbox-sec2.js leaveSetupModeWithoutKey, when loaded: true when the display was told to leave setup mode. */
-async function tbLeaveSetupModeWithoutKey() {
-  return typeof TbSec2 !== 'undefined' && TbSec2.leaveSetupModeWithoutKey ? TbSec2.leaveSetupModeWithoutKey() : false;
-}
 function tbDeviceSec2() {
   return !!(bleLib && bleLib.sec2Link && bleLib.sec2Link.mode === 'sec2');
 }
 /**
- * Should a display in claim mode be claimed (protected by a key)? The "Protect with an
+ * Should the setup screen suggest claiming this display (protected by a key)? The "Protect with an
  * encryption key" switch says so, and WiFi needs a key. Read by toolbox-sec2.js.
  */
 function tbWantsKey() {
@@ -4334,15 +4329,13 @@ function showDone(kind) {
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
-    // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
-    // replaces this text's promise once it is made.
     text.textContent = tbInstallBurned && !tbClaimedKeyHex
-      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.'
+      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.'
       : !tbDeviceSec2() || tbClaimedKeyHex
       ? 'It restarts in a moment.'
       : tbWantsKey()
-      ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
-      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.';
+      ? 'It restarts in a moment. Then choose Claim a display and enter the newly refreshed code. Its key appears here.'
+      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.';
     tbRenderDoneKey();
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';
@@ -6030,14 +6023,6 @@ function initToolboxUi() {
       const newKey = tbSyncKeyAfterWrite();
       editorMarkClean();
       renderEditor();
-      // A new display written here without a key would stay in setup mode and refuse images for up
-      // to 10 minutes; end it as simple setup does (EXIT restarts the display with the new settings).
-      if (!newKey && await tbLeaveSetupModeWithoutKey()) {
-        document.getElementById('editorRestart').hidden = true;
-        tbFlash('Written. The display left setup mode and restarts with the new settings.', 'info');
-        updateEditorChanges();
-        return;
-      }
       document.getElementById('editorRestart').hidden = false;
       document.getElementById('editorRestartText').textContent = newKey && newKey !== oldKey
         ? 'Written. After the restart it uses the new encryption key; this browser remembers it.'
@@ -6063,6 +6048,7 @@ loadYamlFromFile();
 tbWatchBluetooth();
 </script>
 <script src="/js/toolbox-v3.js"></script>
+<script src="/js/noble-p256.min.js"></script>
 <script src="/js/od-sec2.js"></script>
 <script src="/js/od-sec2-policy.js"></script>
 <script src="/js/od-store-bindings.js"></script>
@@ -6070,7 +6056,6 @@ tbWatchBluetooth();
 <script src="/js/od-sec2-session.js"></script>
 <script src="/js/ble-sec2.js"></script>
 <script src="/js/od-texts.js"></script>
-<script src="/js/od-wizard.js"></script>
 <script src="/js/od-setup-url.js"></script>
 <script src="/js/sec2-downgrade.js"></script>
 <script src="/js/toolbox-sec2.js"></script>

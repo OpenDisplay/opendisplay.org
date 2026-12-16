@@ -25,11 +25,13 @@ function setup(devOpts, { keys = [], ask = null, confirmDowngrade = null } = {})
   const logs = [];
   ble.log = (m, k) => logs.push([k, m]);
   ble.setStatus = () => {};
+  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 101, notify: 97, mtu: 104 });
   ble.isConnected = true;
   ble.device = { name: NAME };
   const written = [];
   ble.characteristic = {
     properties: { writeWithoutResponse: true },
+    writeValueWithResponse(data) { return this.writeValueWithoutResponse(data); },
     async writeValueWithoutResponse(data) {
       const f = Uint8Array.from(data);
       written.push(f);

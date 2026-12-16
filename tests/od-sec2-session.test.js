@@ -1,5 +1,5 @@
 // The session driver against the reference device (tests/helpers/sec2-refdevice.js): selection
-// and pinning, auth with several keys, claim (typed code, no panel, blank panel, display seen),
+// and pinning, auth with several keys,
 // rotation (store before confirm), unclaim, sealed requests, oversize and FE handling, config
 // read-back and the client-side secret refusal. Host-tested only: no Bluetooth here.
 'use strict';
@@ -28,9 +28,6 @@ function reconnect(r) {
   r.s = new Sec2Session({ transport: r.tr, keyStore: r.store, name: NAME, sleep: noSleep, budget: r.budget });
   return r;
 }
-const typed = code => async ({ display }) => code === 'right' ? display : code;
-const ack = yes => async () => yes;
-
 // A minimal valid config: 0x01 system packet and the CRC (P.buildBlob computes it).
 function cfg(packets) { return P.buildBlob(packets); }
 function sec27(key, flags = 0) {
@@ -58,101 +55,6 @@ test('selection: firmware 2.x -> v1; 3.x with SEC_STATUS -> SEC2 and pinned; pin
   await assert.rejects(mute.select(), e => e.code === 'downgrade_refused' && e.fw === null);
 });
 
-test('claim with the typed code, then a sealed config read-back', async () => {
-  const blob = cfg([{ type: 0x01, body: new Uint8Array(22) }]);
-  const r = rig({ claimMode: 'fresh', config: blob });
-  await r.s.select();
-  let shown = null;
-  const res = await r.s.claim({ askCode: async ({ display }) => { shown = display; return display.replace(' ', ''); }, acknowledge: ack(false) });
-  assert.match(shown, /^\d{3} \d{3}$/);
-  assert.equal(res.codeChecked, true);
-  assert.equal(S.bytesToHex(r.dev.kDev), res.key);
-  assert.equal(r.store.get(NAME).confirmed, res.key);
-  assert.equal(r.store.displaySeen(NAME), true);
-  assert.ok(r.s.hasSession);
-  const back = await r.s.readConfig();
-  assert.equal(S.bytesToHex(back), S.bytesToHex(blob));
-  // Everything after the claim went sealed.
-  const after = r.tr.sent.slice(r.tr.sent.findIndex(f => f[1] === 0x55 && f[2] === 3) + 1);
-  assert.ok(after.length >= 1 && after.every(f => f[0] === 0x00 && f[1] === 0x40 && f.length >= S.H2D_OVERHEAD));
-});
-
-test('claim: a wrong code aborts, nothing is stored, the device stays unclaimed', async () => {
-  const r = rig({ claimMode: 'fresh' });
-  await r.s.select();
-  await assert.rejects(r.s.claim({ askCode: async () => '000000x', acknowledge: ack(true) }), e => e.code === 'code_mismatch');
-  await assert.rejects(rig({ claimMode: 'fresh' }).s.claim({ askCode: async ({ display }) => String((Number(display.replace(' ', '')) + 1) % 1e6).padStart(6, '0'), acknowledge: ack(true) }),
-    e => e.textKey === 'code_mismatch');
-  assert.equal(r.dev.claimed, false);
-  assert.equal(r.store.hasAnyKey(NAME), false);
-  assert.ok(r.tr.sent.some(f => f[1] === 0x55 && f[2] === S.CLAIM_SUB.ABORT));
-});
-
-test('claim: no panel needs the acknowledgement; refused when this browser saw a panel before', async () => {
-  const r = rig({ claimMode: 'fresh', dflags: 0 });
-  await r.s.select();
-  let asked = null;
-  await assert.rejects(r.s.claim({ askCode: async () => { throw new Error('must not ask'); }, acknowledge: async k => { asked = k; return false; } }),
-    e => e.code === 'cancelled');
-  assert.equal(asked, 'no_panel');
-  assert.equal(r.dev.claimed, false);
-  const ok = await r.s.claim({ askCode: async () => { throw new Error('must not ask'); }, acknowledge: ack(true) });
-  assert.equal(ok.codeChecked, false);
-  assert.equal(r.store.displaySeen(NAME), false);
-
-  const seen = rig({ claimMode: 'fresh', dflags: 0 });
-  seen.store.setDisplaySeen(NAME);
-  await assert.rejects(seen.s.claim({ askCode: async () => '1', acknowledge: ack(true) }), e => e.textKey === 'display_seen');
-  assert.equal(seen.dev.claimed, false);
-});
-
-test('claim: a blank panel is the user\'s acknowledgement path', async () => {
-  const r = rig({ claimMode: 'fresh' });
-  let asked = null;
-  const res = await r.s.claim({ askCode: async () => ({ blank: true }), acknowledge: async k => { asked = k; return true; } });
-  assert.equal(asked, 'blank_panel'); assert.equal(res.codeChecked, false); assert.equal(r.dev.claimed, true);
-  assert.equal(r.store.displaySeen(NAME), false);
-});
-
-test('claim: NOT_IN_CLAIM_MODE gives the two-cycle text; non-durable storage refuses before BEGIN', async () => {
-  const r = rig({});
-  await assert.rejects(r.s.claim({ askCode: typed('right'), acknowledge: ack(true) }), e => e.textKey === 'not_in_claim_mode');
-  const broken = { getItem: () => null, setItem: () => { throw new Error('QuotaExceeded'); }, removeItem: () => {} };
-  const nd = rig({ claimMode: 'fresh' }, { storage: broken });
-  await assert.rejects(nd.s.claim({ askCode: typed('right'), acknowledge: ack(true) }), e => e.textKey === 'storage_not_durable');
-  assert.ok(!nd.tr.sent.some(f => f[1] === 0x55), 'nothing sent');
-  // The device itself refuses BEGIN outside claim mode with 0x04.
-  const t = rig({});
-  t.s.status = S.parseSecStatus(Uint8Array.from([...t.dev.status().slice(0, 4), 0x01, ...t.dev.status().slice(5)]));
-  t.s.readStatus = async () => t.s.status;
-  await assert.rejects(t.s.claim({ askCode: typed('right'), acknowledge: ack(true) }), e => e.code === 'not_in_claim_mode');
-});
-
-test('claim: beforeOnlyKey sees persisted=false and can abort; the staged key stays a candidate', async () => {
-  const r = rig({ claimMode: 'fresh' }, { persisted: async () => false });
-  let info = null;
-  await assert.rejects(r.s.claim({ askCode: async ({ display }) => display, acknowledge: ack(true),
-    beforeOnlyKey: async i => { info = i; return false; } }), e => e.code === 'cancelled');
-  assert.equal(info.persisted, false); assert.equal(info.kind, 'claim');
-  assert.equal(r.dev.claimed, false);
-  assert.equal(r.store.get(NAME).candidates[0].source, 'pending-claim');
-});
-
-test('claim: CONFIRM sent but no reply -> claim_unconfirmed, the key is kept and opens the next session', async () => {
-  const r = rig({ claimMode: 'fresh' });
-  const orig = r.tr.send.bind(r.tr);
-  r.tr.send = async f => { await orig(f); if (f[1] === 0x55 && f[2] === S.CLAIM_SUB.CONFIRM) r.tr.drain(); };
-  await assert.rejects(r.s.claim({ askCode: async ({ display }) => display, acknowledge: ack(true) }), e => e.code === 'claim_unconfirmed');
-  assert.equal(r.dev.claimed, true);
-  assert.equal(r.store.get(NAME).confirmed, null);
-  assert.equal(r.store.keysToTry(NAME).length, 1);
-  reconnect(r);
-  await r.s.select();
-  const a = await r.s.authenticate();
-  assert.equal(a.key, S.bytesToHex(r.dev.kDev));
-  assert.equal(r.store.get(NAME).confirmed, a.key);
-});
-
 test('auth: up to three keys, wrong keys are never deleted before a success, the right one is promoted', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const r = rig({ kDev });
@@ -161,14 +63,14 @@ test('auth: up to three keys, wrong keys are never deleted before a success, the
   await r.s.select();
   const a = await r.s.authenticate();
   assert.equal(a.key, S.bytesToHex(kDev));
-  assert.deepEqual(r.store.get(NAME).candidates, []);
+  assert.equal(r.store.get(NAME).candidates.length, 1);
   // Only wrong keys: not authorised, and they are all still there.
   const w = rig({ kDev });
   for (const b of [1, 2, 3, 4]) w.store.addCandidate(NAME, new Uint8Array(16).fill(b), 'user');
   await w.s.select();
-  await assert.rejects(w.s.authenticate(), e => e.code === 'not_authorised' && e.textKey === 'not_authorised');
+  await assert.rejects(w.s.authenticate(), e => e.code === 'recovery_paused');
   assert.equal(w.store.get(NAME).candidates.length, 4);
-  assert.equal(w.tr.sent.filter(f => f[1] === 0x56 && f[2] === 1 && f[3] === 0).length, 3, 'three HELLOs at most');
+  assert.equal(w.tr.sent.filter(f => f[1] === 0x56 && f[2] === 1 && f[3] === 0x80).length, 3, 'three HELLOs at most');
 });
 
 test('auth: BUSY backs off and retries; a 2.x key from the old store is a candidate', async () => {
@@ -212,9 +114,9 @@ test('rotation: the new key is stored before ROTATE_CONFIRM; the old key stays a
   await r.s.readStatus();
   const again = await r.s.authenticate();
   assert.equal(again.key, res.key); assert.equal(again.keyLegacy, false);
-  // The new key's first session confirms it; only now is the old key dropped.
+  // The new key is active. The unrelated candidate remains recoverable.
   assert.equal(r.store.get(NAME).confirmed, res.key);
-  assert.deepEqual(r.store.get(NAME).candidates, []);
+  assert.equal(r.store.get(NAME).candidates.length, 1);
 });
 
 test('rotation: opt-out, refused confirm and a lost ACK keep the old key usable', async () => {
@@ -272,7 +174,7 @@ test('automatic rotation needs a store the browser keeps: private window / evict
   assert.equal(await kept.keepsKeys(), true);
 });
 
-test('frame limit: min(MTU - 3, 244) on every target; frag_max 20..limit; sealed frames are refused, never split', async () => {
+test('frame limit: min(MTU - 3, 244) on every target; sealed frames are refused, never split', async () => {
   assert.equal(frameLimit(null), 244);
   assert.equal(frameLimit(247), 244);
   assert.equal(frameLimit(256), 244);
@@ -281,21 +183,18 @@ test('frame limit: min(MTU - 3, 244) on every target; frag_max 20..limit; sealed
   const tr = new RefTransport(new RefDevice({ uid: UID }));
   assert.equal(new Sec2Session({ transport: tr, maxFrame: 300 }).maxFrame, 244);
   assert.equal(new Sec2Session({ transport: tr, mtu: 185 }).maxFrame, 182);
-  assert.equal(new Sec2Session({ transport: tr, mtu: 185, fragMax: 244 }).fragMax, 182);
-  assert.equal(new Sec2Session({ transport: tr, fragMax: 5 }).fragMax, 20);
-  // The HELLO declares the session's frag_max, and no handshake frame exceeds it.
   const kDev = new Uint8Array(16).fill(0x42);
-  for (const fragMax of [20, 182]) {
+  {
     const dev = new RefDevice({ uid: UID, kDev });
     const t = new RefTransport(dev);
     const store = new KS.KeyStore({ storage: KS.memoryStorage(), persisted: async () => true });
     store.addCandidate(NAME, kDev);
-    const s = new Sec2Session({ transport: t, keyStore: store, name: NAME, sleep: noSleep, mtu: 185, fragMax });
+    const s = new Sec2Session({ transport: t, keyStore: store, name: NAME, sleep: noSleep, mtu: 185 });
     await s.select(); await s.authenticate();
-    const hello = t.sent.find(f => f[0] === 0x00 && f[1] === 0x56 && f[2] === 0x01 && (f[3] & 0x7f) === 0);
+    const hello = t.sent.find(f => f[0] === 0x00 && f[1] === 0x56 && f[2] === 0x01 && f[3] === 0x80);
     assert.ok(hello, 'HELLO sent');
-    assert.equal(hello[5], fragMax);   // [00][56][sub][frag][ver][frag_max]
-    assert.ok(t.sent.filter(f => f[1] === 0x56).every(f => f.length <= fragMax));
+    assert.equal(hello[5], 86);   // [00][56][sub][frag][ver][frag_max]
+    assert.ok(t.sent.filter(f => f[1] === 0x56).every(f => f.length <= 86));
     // A sealed request one byte over the 182 B limit is refused before anything is sent.
     const n = t.sent.length;
     await assert.rejects(s.request(S.concat(Uint8Array.of(0x00, 0x30), new Uint8Array(182 - 18 + 1))), e => e.code === 'frame_too_long');
@@ -491,13 +390,13 @@ test('RATE_LIMITED is not counted (the mirror drops that start); AUTH_FAILED on 
   const r = rig({ kDev, rateLimit: true });
   r.store.addCandidate(NAME, new Uint8Array(16).fill(1));
   await r.s.select();
-  await assert.rejects(r.s.authenticate(), e => e.code === 'not_authorised');
+  await assert.rejects(r.s.authenticate(), e => e.code === 'exhausted');
   assert.equal(r.budget.used(UID), 2, 'HELLO + the AUTH_FAILED');
   assert.equal(r.dev.rateRing.length, 2);
   // A full device ring answers RATE_LIMITED (not counted on either side).
   r.dev.rateRing = new Array(10).fill(r.dev.now());
   r.store.addCandidate(NAME, kDev);
-  await assert.rejects(r.s.authenticate(), e => e.code === 'rate_limited');
+  await assert.rejects(r.s.authenticate({ restart: true }), e => e.code === 'rate_limited');
   assert.equal(r.budget.used(UID), 2);
 });
 
@@ -516,7 +415,7 @@ test('rotation ACKed, then the device came back with its OLD key (reset between 
   await r.s.select();
   assert.equal((await r.s.authenticate()).key, oldHex);            // new key refused, old one opens
   assert.equal(r.store.get(NAME).confirmed, oldHex);
-  assert.deepEqual(r.store.get(NAME).candidates, []);
+  assert.equal(r.store.get(NAME).candidates.length, 1);
 });
 
 test('M6: a plaintext hard NACK [FF][lo][00] inside a session fails the command at once, never completes it', async () => {

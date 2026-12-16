@@ -1,255 +1,337 @@
-// Replay logical H0 events through the chooser wrapper with a synthetic Web Bluetooth boundary.
+// Public synthetic inputs and expected exchanges from opendisplay-protocol
+// 6fbe1622d6912540008802805ba16dad07a3adc3, tests/ble_claim_{vectors,credentials}.json.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { KeyStore, memoryStorage } = require('../httpdocs/js/od-keystore.js');
-const scenarios = require('./fixtures/claim_events.json');
-
-const { createHash, createHmac } = require('node:crypto');
-const { Sec2Session } = require('../httpdocs/js/od-sec2-session.js');
+const S = require('../httpdocs/js/od-sec2.js');
+const { Sec2Session, Selection } = require('../httpdocs/js/od-sec2-session.js');
+const { KeyStore, memoryStorage, STORE_KEY } = require('../httpdocs/js/od-keystore.js');
 const { RefDevice, RefTransport } = require('./helpers/sec2-refdevice.js');
-const { AUTH_SUB, hexToBytes } = require('../httpdocs/js/od-sec2.js');
-const { wire, success, corrections } = require('./fixtures/ble_claim_vectors.json');
+const { expected, input, status, invalid_shares } = require('./fixtures/ble_claim_vectors.json');
+const { records: { A, B, C } } = require('./fixtures/ble_claim_credentials.json');
+const h = S.hexToBytes, hex = S.bytesToHex, name = 'OD123456';
 
-// Git blobs from opendisplay-protocol 01e1d2352916ddcffdaf36534ca78a5de60f6407
-// and the shared logical transcript from py-opendisplay 02106b2.
-test('claim fixtures match the pinned bytes', () => {
-  for (const [name, blob] of Object.entries({
-    ble_claim_vectors: 'f5edc06155f2e6fcf58f6923c1a2bd2b78fd5d85',
-    ble_claim_credentials: '950c9103a40dbd0709c63a0808dba49413a97fca',
-    claim_events: '0456d0bdfa64b290a3fd1f1b6e5ca5d414249ed0'
+test('canonical Git blobs match byte for byte', () => {
+  for (const [file, blob] of Object.entries({
+    vectors: '5c1efccdd840e78fc3f4e0d5ed8cc62d27abc771',
+    credentials: '5e915aa4c808a3dbe381784cc61fa9b1c4f860c5'
   })) {
-    const data = fs.readFileSync(path.join(__dirname, 'fixtures', name + '.json'));
+    const data = fs.readFileSync(__dirname + '/fixtures/ble_claim_' + file + '.json');
     assert.equal(createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex'), blob);
   }
 });
 
-test('claim preflight rejects an evictable profile', async () => {
-  const store = new KeyStore({ storage: memoryStorage(), persisted: async () => false, persist: async () => false });
-  assert.equal(store.durable(), true);
-  assert.equal(await store.keepsKeys(), false);
-});
-
-// Each wire example is independent. In particular the refused Start and
-// accepted Start are alternatives, not a serial to reuse on reselection.
-function body(name, kind, input = success[0].input, submission = 0) {
-  const { frames, payload } = wire[name];
-  const data = Buffer.concat(frames.map((hex, i) => {
-    const frame = Buffer.from(hex, 'hex');
-    assert.equal(frame.readUInt16BE(), 0x0059);
-    assert.equal(frame[2], kind);
-    assert.equal(frame[3], i | (i === frames.length - 1 ? 0x80 : 0));
-    assert.equal(frame.readUInt32LE(4), input.T);
-    assert.equal(frame.readUInt16LE(8), submission);
-    assert.ok(frame.length <= 20);
-    return frame.subarray(10);
-  }));
-  assert.equal(data.toString('hex'), payload);
-  return data;
+function random() {
+  let i = 0;
+  return size => h(size === 12 ? input.H : input.x[i++]);
 }
-
-function mac(key, message) {
-  return createHmac('sha256', Buffer.from(key, 'hex')).update(Buffer.from(message, 'hex')).digest('hex');
-}
-
-const outcomes = {
-  success: 'receipt', 'two-typos': 'receipt', exhausted: 'failed', reselect: 'receipt',
-  'lost-receipt': 'ready-to-verify', reconnect: 'reconnect',
-  proxy: 'unsupported', unknown: 'unsupported', locked: 'unsupported'
-};
-
-function expectedEvents(scenario, outcome) {
-  if (outcome === 'unsupported') return ['select', 'unsupported'];
-  const events = ['select', 'start'];
-  if (scenario === 'reselect') events.push('refused', 'eligible', 'reselect', 'start');
-  events.push('draw', 'ready');
-  if (['two-typos', 'exhausted', 'reselect'].includes(scenario)) {
-    events.push('enter', 'claim', 'retry-2', 'enter', 'claim', 'retry-1');
-  }
-  events.push('enter', 'claim');
-  if (outcome === 'failed') events.push('failed');
-  else events.push('proved', 'staged', 'commit', outcome, 'verified');
-  return events;
-}
-
-for (const [scenario, outcome] of Object.entries(outcomes)) {
-  test('claim chooser and actions: ' + scenario, async () => {
-    const events = scenarios[scenario];
-    assert.deepEqual(events, expectedEvents(scenario, outcome));
-    let chooserCalls = 0;
-    const display = { name: 'OD123456' };
-    const bluetooth = {
-      async requestDevice(options) {
-        chooserCalls++;
-        assert.ok(options.filters.length);
-        return display;
-      }
-    };
-    const ctx = vm.createContext({ window: {}, navigator: { bluetooth }, console, document: {}, setTimeout, clearTimeout });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../httpdocs/js/ble-common.js'), 'utf8')
-      + ';this.OD = OpenDisplayBLE;', ctx);
-    const ble = new ctx.OD({});
-    ble.log = () => {};
-    const storage = memoryStorage();
-    let store = new KeyStore({ storage });
-    const { uid, D, H, remaining_ms } = success[0].input;
-    let eligible = true;
-    let attempt = 0;
-    let proof;
-    let key;
-    let canVerify = false;
-    let expiry;
-    let previousS = 0;
-    let deviceExpiry = corrections.completion + 120000;
-    let confirmed;
-    let selected;
-    let starts = 0;
-    let ready = false;
-    let entered = false;
-    let actions = 0;
-    for (const [index, event] of events.entries()) {
-      switch (event) {
-        case 'select':
-          selected = await ble.requestBleDevice('OD');
-          actions++;
-          break;
-        case 'refused': {
-          const refusal = body('Refused', 0x83);
-          assert.equal(refusal[0], 7);
-          assert.equal(refusal.readUInt16LE(1), 600);
-          eligible = false;
-          break;
-        }
-        case 'eligible': {
-          assert.equal(eligible, false);
-          const status = body('Status', 0x81, wire.Discover);
-          assert.equal(status.subarray(2, 10).toString('hex'), uid);
-          eligible = status[10] === 0 && status.readUInt16LE(11) === 0;
-          assert.equal(starts, 1);
-          break;
-        }
-        case 'reselect':
-          assert.ok(eligible);
-          assert.equal(selected, display);
-          actions++;
-          break;
-        case 'start':
-          assert.equal(selected, display);
-          assert.ok(['select', 'reselect'].includes(events[index - 1]));
-          assert.ok(eligible);
-          assert.equal(body('Start', 0x02).toString('hex'), '0101' + H);
-          starts++;
-          break;
-        case 'draw':
-          assert.equal(body('Accepted', 0x82).readUInt16LE(), success[0].input.draw_ms);
-          break;
-        case 'proved':
-          assert.ok(confirmed);
-          assert.equal(mac(proof.KcB, proof.TT), proof.cB);
-          if (attempt === 1) assert.equal(body('ConfirmB', 0x86, success[0].input, previousS).toString('hex'), '01' + proof.cB);
-          key = proof.owner;
-          break;
-        case 'staged':
-          store.stage(selected.name, key, 'claim');
-          break;
-        case 'commit':
-          assert.deepEqual(store.keysToTry(selected.name), [key]);
-          assert.equal(mac(proof.kc, proof.commit_input), proof.U);
-          if (attempt === 1) assert.equal(body('Commit', 0x06, success[0].input, previousS).toString('hex'), '0101' + proof.U);
-          break;
-        case 'receipt':
-          assert.equal(mac(proof.kr, proof.receipt_input), proof.V);
-          if (attempt === 1) assert.equal(body('Receipt', 0x88, success[0].input, previousS).toString('hex'), '0101' + proof.V);
-          canVerify = true;
-          break;
-        case 'ready-to-verify':
-          assert.equal(body('ReadinessQuery', 0x07).length, 0);
-          canVerify = body('Readiness', 0x89)[0] === 3;
-          break;
-        case 'reconnect':
-          canVerify = true;
-          store = new KeyStore({ storage });
-          break;
-        case 'verified': {
-          assert.ok(canVerify);
-          assert.notEqual(store.get(selected.name).confirmed, key);
-          assert.deepEqual(store.keysToTry(selected.name), [key]);
-          const device = new RefDevice({ uid: hexToBytes(uid), kDev: hexToBytes(proof.owner) });
-          const transport = new RefTransport(device);
-          const session = new Sec2Session({ transport, keyStore: store, name: selected.name });
-          const [pending] = store.keysToTry(selected.name);
-          await session._authOnce(hexToBytes(uid), pending);
-          assert.equal(transport.sent.filter(f => f[1] === 0x56 && f[2] === AUTH_SUB.HELLO && !(f[3] & 127)).length, 1);
-          store.promote(selected.name, pending, { uid });
-          const promoted = store.get(selected.name);
-          assert.equal(promoted.uid, uid);
-          assert.equal(promoted.confirmed, proof.owner);
-          assert.deepEqual(promoted.candidates, []);
-          break;
-        }
-        case 'ready': {
-          const data = body('Ready', 0x84);
-          assert.equal(data.subarray(0, 16).toString('hex'), D);
-          assert.equal(data.readUInt32LE(16), remaining_ms);
-          expiry = corrections.first_ready + remaining_ms - 2000;
-          ready = true;
-          break;
-        }
-        case 'retry-2':
-        case 'retry-1': {
-          assert.equal(confirmed, false);
-          if (attempt === 1) assert.deepEqual(body('Mismatch', 0x87, success[0].input, previousS), Buffer.from([1, 2]));
-          assert.equal(event, 'retry-' + (3 - attempt));
-          const timing = corrections.mismatches[attempt - 1];
-          assert.ok(timing.click < expiry && timing.arrival < deviceExpiry);
-          assert.ok(timing.handoff - timing.click <= 8000);
-          assert.ok(timing.editable - timing.handoff <= 1000);
-          assert.ok(timing.editable - timing.received <= 250);
-          expiry = Math.max(expiry, timing.editable + 30000);
-          deviceExpiry = Math.max(deviceExpiry, timing.handoff + 32000);
-          assert.deepEqual([expiry, deviceExpiry], timing.expiry);
-          ready = true;
-          break;
-        }
-        case 'failed':
-          assert.equal(confirmed, false);
-          assert.equal(attempt, 3);
-          assert.equal(store.hasAnyKey(selected.name), false);
-          break;
-        case 'enter':
-          assert.ok(ready);
-          entered = true;
-          actions++;
-          break;
-        case 'claim': {
-          assert.ok(entered);
-          // P2 supplies independent successful proofs for each attempt.
-          // A typo is a scripted mismatch, never a successful peer proof.
-          const { input, expected } = success[attempt++];
-          assert.equal(input.a, attempt);
-          assert.ok(input.S > previousS);
-          assert.equal(expected.transaction, success[0].expected.transaction);
-          if (attempt === 3) assert.ok(corrections.third_click < expiry);
-          previousS = input.S;
-          proof = expected;
-          const confirmation = attempt === 1
-            ? body('ConfirmA', 0x04, input, input.S) : Buffer.from(proof.cA, 'hex');
-          if (outcome === 'failed' || (['two-typos', 'reselect'].includes(scenario) && attempt < 3)) {
-            confirmation[0] ^= 1;
-          }
-          confirmed = confirmation.toString('hex') === mac(proof.KcA, proof.TT);
-          entered = ready = false;
-          actions++;
-          break;
-        }
-      }
+for (const [index, vector] of expected.success.entries()) {
+  test('all SPAKE2 and SEC_AUTH values on attempt ' + (index + 1), async () => {
+    const c = new S.ClaimClient(input.uid, random());
+    assert.equal(hex(c.h), input.H);
+    c.ready(h(expected.ready).slice(4));
+    for (const v of expected.wrong.slice(0, index)) {
+      assert.equal(hex(c.submit(input.wrong_digits)), v.submit.slice(8));
+      c.mismatch(h(v.mismatch).slice(4));
     }
-    assert.equal(chooserCalls, 1);
-    const unsupported = ['proxy', 'unknown', 'locked'].includes(scenario);
-    assert.equal(starts, unsupported ? 0 : scenario === 'reselect' ? 2 : 1);
-    assert.equal(actions, unsupported ? 1 : ({ reselect: 8, 'two-typos': 7, exhausted: 7 })[scenario] || 3);
+    assert.equal(hex(c.submit(input.digits)), vector.submit.slice(8));
+    const owner = c.proof(h(vector.proof).slice(4));
+    assert.equal(hex(owner), vector.owner);
+    for (const install of [true, false]) {
+      const a = install ? vector.install : vector.ordinary;
+      const auth = new S.AuthClient({ uid: c.uid, kDev: owner, keyPair: await S.keyPairFromScalar(h(a.dc)), nc: h(a.Nc), install });
+      assert.equal(hex(await auth.hello()), a.hello.slice(8));
+      const swapped = h(a.hello_reply).slice(4);
+      swapped[0] ^= 16;
+      await assert.rejects(auth.onHelloReply(swapped), /INSTALL/);
+      assert.equal(hex(await auth.onHelloReply(h(a.hello_reply).slice(4))), a.finish.slice(8));
+      assert.equal(hex(auth.ta), a.Ta);
+      const result = await auth.onFinishReply(h(a.finish_reply).slice(4));
+      assert.equal(hex(result.keys.sid), a.sid);
+    }
   });
 }
+
+test('validate READY before entry and never reuse the first share', () => {
+  for (const ms of [0, 1, 180000, 180001]) {
+    const body = h(expected.ready).slice(4);
+    body.set(S.u32le(ms), 24);
+    const ready = () => new S.ClaimClient().ready(body);
+    if (ms && ms <= 180000) ready(); else assert.throws(ready);
+  }
+  assert.throws(() => new S.ClaimClient(C.uid).ready(h(expected.ready).slice(4)));
+  for (const { bytes, name } of invalid_shares) {
+    const c = new S.ClaimClient(input.uid, random());
+    // Canonical invalid A cases use M. Reflect the host's A or use wN
+    // instead for the corresponding two invalid B cases.
+    let point = h(bytes);
+    if (name === 'reflection') point = h(expected.success[0].A);
+    if (name === 'unmasked identity') {
+      const { p256 } = require('../httpdocs/js/noble-p256.min.js');
+      point = p256.ProjectivePoint.fromHex('03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292b49')
+        .multiply(BigInt('0x' + expected.success[0].host.w)).toRawBytes(false);
+    }
+    assert.throws(() => {
+      c.ready(S.concat(h(expected.ready).slice(4, 32), point));
+      c.submit(input.digits);
+    }, name);
+  }
+  const c = new S.ClaimClient(input.uid, random());
+  c.ready(h(expected.ready).slice(4));
+  c.submit(input.digits);
+  assert.throws(() => c.mismatch(S.concat(2, 0, 0, c.b)));
+});
+
+function rig(attempt = 1) {
+  const storage = memoryStorage();
+  const store = new KeyStore({ storage, persisted: async () => true });
+  const win = expected.success[attempt - 1];
+  const dev = new RefDevice({ uid: h(input.uid), kDev: win ? h(win.owner) : null });
+  const t = new RefTransport(dev);
+  const receive = dev.receive.bind(dev);
+  const flags = dev.authDflags.bind(dev);
+  dev.authDflags = () => flags() | 16;
+  dev.receive = async frame => {
+    if (frame[1] !== 0x5a) return receive(frame);
+    if (frame[2] === 16) { assert.equal(hex(frame), expected.start); return [h(expected.ready)]; }
+    const i = frame[2] - 16;
+    const v = i === attempt ? win : expected.wrong[i - 1];
+    assert.equal(hex(frame), v.submit);
+    return [h(v.proof || v.mismatch)];
+  };
+  const session = new Sec2Session({ name, keyStore: store, transport: t });
+  const selection = new Selection();
+  const ui = { random: random(), askCode: ({ left }) => 4 - left === attempt ? '004 729' : input.wrong_digits };
+  return { storage, store, dev, t, session, selection, ui, run: () => session.claim(ui, selection) };
+}
+for (const i of [1, 2, 3, 4]) {
+  test('offline peer, success on ' + i + ' or terminal mismatch', async () => {
+    const r = rig(i);
+    if (i === 4) {
+      await assert.rejects(r.run(), { code: 'exhausted' });
+      assert.equal(r.store.get(name), null);
+    } else {
+      const result = await r.run();
+      assert.equal(result.key, expected.success[i - 1].owner);
+      assert.equal(r.store.get(name).confirmed, result.key);
+      assert.equal(r.session.hasSession, true);
+    }
+    assert.deepEqual(r.t.sent.map(f => f.length), [16, ...Array(Math.min(i, 3)).fill(101), ...(i === 4 ? [] : [86, 20])]);
+  });
+}
+test('fail locally on unknown or insufficient link, with distinct login limits', async () => {
+  const r = rig();
+  const base = r.t.capacity();
+  for (const [install, write, notify, mtu] of [[true, 101, 97, 104], [false, 86, 85, 89]]) {
+    const limits = { ...base, write, notify, mtu };
+    r.t.capacity = () => limits;
+    r.session.checkLink(install);
+    for (const key of Object.keys(limits)) {
+      r.t.capacity = () => ({ ...limits, [key]: Number.isInteger(limits[key]) ? limits[key] - 1 : false });
+      assert.throws(() => r.session.checkLink(install), { code: 'unsupported' });
+    }
+  }
+  r.t.capacity = () => null;
+  await assert.rejects(r.run(), { code: 'unsupported' });
+  assert.equal(r.t.sent.length, 0);
+});
+
+test('suspension and expiry fence delayed UI callbacks', async () => {
+  for (const expire of [true, false]) {
+    const r = rig();
+    r.ui.askCode = async () => {
+      if (expire) r.selection.now = () => r.selection.end;
+      else r.selection.suspend();
+      return input.digits;
+    };
+    await assert.rejects(r.run(), { code: 'cancelled' });
+    assert.equal(r.t.sent.length, 1);
+  }
+});
+
+test('installation FINISH exceptions retain the credential across reopen for ordinary authentication', async () => {
+  const r = rig();
+  const send = r.t.send.bind(r.t);
+  r.t.send = async f => {
+    await send(f);
+    if (f[1] === 86 && f[2] === 2) throw new Error('lost');
+  };
+  await assert.rejects(r.run(), { code: 'claim_unconfirmed' });
+  const store = new KeyStore({ storage: r.storage });
+  assert.equal(store.get(name).candidates[0].id, input.H + input.D);
+  const t = new RefTransport(new RefDevice({ uid: h(input.uid), kDev: h(expected.success[0].owner) }));
+  const s = new Sec2Session({ transport: t, keyStore: store, name });
+  await s.authenticate();
+  assert.equal(store.get(name).confirmed, expected.success[0].owner);
+  assert.deepEqual(store.get(name).candidates, []);
+  assert.deepEqual(t.sent.map(f => f[1]), [84, 86, 86]);
+});
+
+test('capacity and revision failures before FINISH fence the write', async () => {
+  for (const full of [true, false]) {
+    const r = rig();
+    const set = r.storage.setItem;
+    r.storage.setItem = (k, value) => {
+      if (full && k === STORE_KEY && value.includes('pending-claim')) throw new Error('full');
+      set(k, value);
+    };
+    const send = r.t.send.bind(r.t);
+    r.t.send = async f => {
+      await send(f);
+      if (f[1] === 86 && f[2] === 1) r.store.addCandidate(name, C.owner);
+    };
+    await assert.rejects(r.run());
+    assert.equal(r.t.sent.length, full ? 2 : 3);
+  }
+});
+
+test('known owner routing decodes eligibility before the LOCKED placeholder', async () => {
+  for (const v of status) {
+    const r = rig();
+    r.store.promote(name, A.owner, { uid: input.uid });
+    r.dev.status = () => h(v.status);
+    if (v.reason === 0) await r.run();
+    else await assert.rejects(r.run());
+    assert.equal(r.t.sent[0][1], 84);
+    if (v.reason === 3) assert.equal(r.t.sent[1][1], 86);
+    else if (v.reason) {
+      assert.equal(r.t.sent.length, 1);
+      assert.equal(r.store.get(name).confirmed, A.owner);
+    }
+  }
+});
+
+test('migration, same-name separation, frozen pass, interrupted promotion and stale revision', () => {
+  const storage = memoryStorage();
+  let s = new KeyStore({ storage });
+  s.promote(name, A.owner, { uid: A.uid });
+  s.pending(name, B.uid, B.transaction, B.owner);
+  const first = s.recovery(name, A.uid);
+  assert.equal(first.key, A.owner);
+  s.settle(first, 'advance');
+  s = new KeyStore({ storage });
+  const next = s.recovery(name, A.uid);
+  assert.equal(next.key, B.owner);
+  s.pending(name, A.uid, A.transaction, A.owner);
+  assert.throws(() => s.settle(next, 'verified'));
+  const resume = s.recovery(name, A.uid);
+  assert.equal(resume.id, B.transaction);
+  const set = storage.setItem;
+  storage.setItem = () => { throw new Error('quota'); };
+  assert.throws(() => s.settle(resume, 'verified'));
+  storage.setItem = set;
+  s = new KeyStore({ storage });
+  s.settle(s.recovery(name, A.uid), 'verified');
+  s.pending(name, C.uid, C.transaction, C.owner);
+  assert.equal(s.get(name).confirmed, null);
+  s.bind(name, A.uid);
+  assert.equal(s.get(name).confirmed, B.owner);
+  assert.deepEqual(s.get(name).candidates.map(c => c.id), [A.transaction]);
+  assert.equal(s.get(name).pass, undefined);
+});
+
+test('mismatch metadata, ordinal, header and lengths cannot advance installation', async () => {
+  for (const corrupt of [
+    f => { f[2]++; return f; },
+    f => { f[3] = 0; return f; },
+    f => { f[4]++; return f; },
+    f => { f[5]++; return f; },
+    f => f.slice(0, -1),
+    f => S.concat(f, 0)
+  ]) {
+    const r = rig(2);
+    r.t.tamper = f => f[2] === 0xb1 ? corrupt(f) : f;
+    await assert.rejects(r.run());
+    assert.equal(r.t.sent.length, 2);
+    assert.equal(r.store.get(name), null);
+  }
+});
+
+test('cancel while waiting for the FINISH lock fences callbacks and permits only unsent cleanup', async () => {
+  const r = rig();
+  const lock = r.store.locked.bind(r.store);
+  let delayed;
+  r.store.locked = fn => {
+    if (r.t.sent.length !== 3 || delayed) return lock(fn);
+    return new Promise((resolve, reject) => {
+      delayed = () => lock(fn).then(resolve, reject);
+      r.selection.cancel();
+    });
+  };
+  await assert.rejects(r.run(), { code: 'cancelled' });
+  await delayed();
+  assert.equal(r.t.sent.length, 3);
+  assert.equal(r.store.hasAnyKey(name), false);
+});
+
+test('cancel after invocation fences the server proof and retains the candidate', async () => {
+  const r = rig();
+  const send = r.t.send.bind(r.t);
+  r.t.send = async f => {
+    await send(f);
+    if (f[1] === 86 && f[2] === 2) r.selection.cancel();
+  };
+  await assert.rejects(r.run(), { code: 'claim_unconfirmed' });
+  assert.equal(r.session.hasSession, false);
+  assert.equal(r.t.sent.length, 4);
+  assert.equal(r.store.get(name).candidates[0].key, expected.success[0].owner);
+});
+
+test('reopen a complete promoted snapshot when cancellation races storage readback', async () => {
+  const r = rig();
+  const set = r.storage.setItem;
+  r.storage.setItem = (key, value) => {
+    set(key, value);
+    if (key === STORE_KEY && JSON.parse(value).devices[name].confirmed) r.selection.cancel();
+  };
+  await assert.rejects(r.run(), { code: 'claim_unconfirmed' });
+  const record = new KeyStore({ storage: r.storage }).get(name);
+  assert.equal(record.confirmed, expected.success[0].owner);
+  assert.equal(record.pass, undefined);
+  assert.equal(r.session.hasSession, false);
+});
+
+test('malformed, uncorrelated and bad-tag FINISH pause a frozen pass, only correlated AUTH_FAILED advances', async () => {
+  for (const fault of ['bad_tag', 'wrong_sub', 'split', 'auth_failed']) {
+    const store = new KeyStore({ storage: memoryStorage() });
+    store.pending(name, A.uid, A.transaction, A.owner);
+    store.pending(name, B.uid, B.transaction, B.owner);
+    const t = new RefTransport(new RefDevice({ uid: h(B.uid), kDev: h(B.owner) }));
+    const s = new Sec2Session({ transport: t, keyStore: store, name });
+    t.tamper = f => {
+      if (f[1] !== 86 || f[2] !== 2) return f;
+      if (fault === 'bad_tag') f[4] ^= 1;
+      if (fault === 'split') f[3] = 0;
+      if (fault === 'wrong_sub') return h('ff560107');
+      if (fault === 'auth_failed') return h('ff560207');
+      return f;
+    };
+    await assert.rejects(s.authenticate());
+    assert.equal(store.get(name).pass.cursor, fault === 'auth_failed' ? 2 : 0);
+    assert.equal(store.get(name).candidates.length, 2);
+    if (fault === 'auth_failed') {
+      const resumed = new Sec2Session({ transport: t, keyStore: store, name });
+      await assert.rejects(resumed.authenticate(), { code: 'exhausted' });
+      t.tamper = null;
+      assert.equal((await resumed.authenticate({ restart: true })).key, B.owner);
+    }
+  }
+});
+
+test('preserve pending identity on an address mismatch, including an old format-1 entry', async () => {
+  const storage = memoryStorage();
+  storage.setItem(STORE_KEY, JSON.stringify({ format: 1, devices: {
+    [name]: { name, uid: B.uid, sec2: true, confirmed: null, candidates: [{ key: B.owner, source: 'pending-claim', added: 1 }] }
+  } }));
+  const store = new KeyStore({ storage });
+  const open = async record => {
+    const t = new RefTransport(new RefDevice({ uid: h(record.uid), kDev: h(record.owner) }));
+    t.deviceId = 'same-address';
+    return new Sec2Session({ name, keyStore: store, transport: t }).authenticate();
+  };
+  assert.equal((await open(B)).key, B.owner);
+  await assert.rejects(open(C), { code: 'wrong_uid' });
+  assert.equal(store.get(name).confirmed, B.owner);
+});
