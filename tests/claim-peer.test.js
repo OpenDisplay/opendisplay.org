@@ -184,7 +184,10 @@ for (const [scenario, outcome] of Object.entries(outcomes)) {
           await session._authOnce(hexToBytes(uid), pending);
           assert.equal(transport.sent.filter(f => f[1] === 0x56 && f[2] === AUTH_SUB.HELLO && !(f[3] & 127)).length, 1);
           store.promote(selected.name, pending, { uid });
-          assert.equal(store.get(selected.name).uid, uid);
+          const promoted = store.get(selected.name);
+          assert.equal(promoted.uid, uid);
+          assert.equal(promoted.confirmed, proof.owner);
+          assert.deepEqual(promoted.candidates, []);
           break;
         }
         case 'ready': {
