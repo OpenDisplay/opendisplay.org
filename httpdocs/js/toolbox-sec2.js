@@ -296,8 +296,8 @@
     } catch (e) {
       if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); return false; }
       addLog('Secure session failed: ' + e.message, 'error');
-      tbFlash(e.code === 'exhausted' ? 'Ownership unconfirmed. Choose Recover ownership in Security.' :
-        e.textKey ? txt(e.textKey) : e.message);
+      if (e.code === 'exhausted' && !restart) return openSession(true);
+      tbFlash(e.textKey ? txt(e.textKey) : e.message);
       return false;
     }
   }
@@ -434,7 +434,9 @@
       if (ble.isConnected) await selection.wait(ble.disconnect());
       selection.check();
       ble.device = device;
-      device.addEventListener('gattserverdisconnected', ble._onDisconnect);
+      // Setup owns disconnects during retries, including cleanup of stale GATT
+      // services. Only a fully subscribed link enters normal disconnect handling.
+      device.removeEventListener('gattserverdisconnected', ble._onDisconnect);
       const generation = ble._storeConnection;
       selection.close = () => {
         if (ble.device === device && ble._storeConnection === generation) return ble.disconnect();
@@ -442,8 +444,12 @@
       for (let attempt = 0; ; attempt++) {
         if (ble.device !== device) selection.cancel('Connection changed');
         selection.check();
-        try { await selection.wait(ble.connectToGATT(selection)); break; }
-        catch (e) {
+        try {
+          await selection.wait(ble.connectToGATT(selection));
+          if (!device.gatt.connected) throw new Error('Disconnected during setup');
+          device.addEventListener('gattserverdisconnected', ble._onDisconnect);
+          break;
+        } catch (e) {
           selection.check();
           if (attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
           await selection.wait(ble.delay(ble.reconnectDelay));
@@ -467,7 +473,8 @@
       return true;
     } catch (e) {
       selection?.cancel();
-      tbFlash(e.textKey ? txt(e.textKey) : e.message);
+      tbFlash(e.code === 'exhausted' ? 'Ownership unconfirmed. Choose Connect over Bluetooth to recover ownership.' :
+        e.textKey ? txt(e.textKey) : e.message);
       return false;
     } finally {
       selection?.dispose();

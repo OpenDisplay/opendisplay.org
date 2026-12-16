@@ -225,7 +225,6 @@
         if (this.retired || generation !== this.generation || this.t.connected === false) fail('disconnected');
       };
       check();
-      if (this.loginFailures >= KS.MAX_TRY) fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
       this.checkLink();
       const st = this.status || await this.readStatus();
       if (!st) fail('no_status');
@@ -236,11 +235,14 @@
       const expectedUid = store.deviceUid(this.t.deviceId);
       if (expectedUid && st.uidHex !== expectedUid) fail('wrong_uid');
       await store.locked(() => { check(); store.bind(this.name, st.uidHex); store.importV1(this.name); });
-      while (this.loginFailures < KS.MAX_TRY) {
+      for (;;) {
         const ticket = await store.locked(() => { check(); return store.recovery(this.name, st.uidHex, restart); });
         restart = false;
         if (!ticket) fail('no_key', 'not_authorised', 'No saved credential');
         if (ticket.exhausted) fail('exhausted', null, 'Ownership unconfirmed');
+        // An explicit recovery can freeze a new pass here, but its first HELLO
+        // must wait for a new connection if the last refusal spent the limit.
+        if (this.loginFailures >= KS.MAX_TRY) fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
         try {
           const r = await this._authOnce(st.uid, ticket.key, { check, selection });
           await store.locked(() => { check(); store.settle(ticket, 'verified', this.t.deviceId); });
@@ -266,7 +268,6 @@
           throw e;
         }
       }
-      fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
     }
     _activate(r, key) {
       this.mode = 'sec2';
@@ -364,7 +365,7 @@
           if (result[2] === 0xb0 + i) {
             if (!cc.mismatch(result.slice(4))) {
               const wait = S.readU16le(result, 5);
-              fail('exhausted', null, 'No attempts left' + (wait ? '. Wait ' + wait + ' s' : ''));
+              fail('attempts_exhausted', null, 'No attempts left' + (wait ? '. Wait ' + wait + ' s' : ''));
             }
             continue;
           }

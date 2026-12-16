@@ -71,6 +71,7 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
       const button = el('button'); button.id = id; byId.set(id, button);
     }
   }
+  for (const id of ['tbStartStatus', 'tbStartBleBtn', 'tbStartBleLabel']) byId.set(id, el('div'));
   const panel = el('div'); panel.id = 'bleConnectionPanel'; byId.set('bleConnectionPanel', panel);
   const np = el('input'); np.id = 'namePrefix'; np.value = 'OD'; const npWrap = el('div'); npWrap.appendChild(np); byId.set('namePrefix', np); body.appendChild(npWrap);
   const storage = new Map();
@@ -543,7 +544,7 @@ test('direct selection uses one chooser offline, one dialog, local validation an
   ctx.navigator.onLine = false;
   ctx.navigator.bluetooth = { requestDevice: async () => {
     picks++;
-    return { id: 'synthetic-connection', name: NAME, addEventListener() {} };
+    return gattDevice(ble);
   } };
   ctx.crypto = { subtle: crypto.subtle, getRandomValues(bytes) {
     if (bytes.length === 12 || bytes.length === 32) {
@@ -553,7 +554,7 @@ test('direct selection uses one chooser offline, one dialog, local validation an
     return crypto.getRandomValues(bytes);
   } };
   ble.isConnected = false;
-  ble.connectToGATT = async selection => { selection.check(); ble.isConnected = true; };
+  ble.connectToGATT = async selection => { selection.check(); await ble.device.gatt.connect(); ble.isConnected = true; };
   const auth = dev.receive.bind(dev);
   dev.authDflags = () => 19;
   dev.receive = async f => {
@@ -602,6 +603,7 @@ test('unknown browser capacity and refused persistence block before the chooser'
 test('Toolbox Security recovers an exhausted pass with a replacement key', async () => {
   const key = '42'.repeat(16);
   const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+    () => ({ button: 'cancel' }),
     () => ({ button: 'recover' }),
     dlg => { assert.match(dlg.text(), /Ownership unconfirmed/); return { button: 'ok', value: key }; }
   ] });
@@ -609,7 +611,7 @@ test('Toolbox Security recovers an exhausted pass with a replacement key', async
   store.addCandidate(NAME, 'ab'.repeat(16));
   await w.connect();
   assert.equal(store.get(NAME).pass.cursor, 1);
-  assert.ok(w.flashes.some(m => /Ownership unconfirmed/.test(m)));
+  assert.match(w.shown[0], /Ownership unconfirmed/);
   await w.ctx.document.getElementById('tbHomeSecurity').onclick();
   assert.equal(store.get(NAME).confirmed, key);
   assert.equal(w.ble.sec2Link.sealed, true);
@@ -631,13 +633,21 @@ test('Toolbox pause cannot bypass the per-link limit or replace the frozen pass'
 function gattDevice(ble) {
   const characteristic = ble.characteristic;
   Object.assign(characteristic, { async startNotifications() {}, removeEventListener() {}, addEventListener() {} });
+  const listeners = new Set();
   const gatt = {
     connected: false,
     async connect() { this.connected = true; return this; },
-    disconnect() { this.connected = false; },
+    disconnect() {
+      this.connected = false;
+      for (const listener of listeners) listener();
+    },
     async getPrimaryService() { return { getCharacteristic: async () => characteristic }; }
   };
-  return { id: 'synthetic', name: NAME, gatt, addEventListener() {}, removeEventListener() {} };
+  return {
+    id: 'synthetic', name: NAME, gatt,
+    addEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.delete(fn); }
+  };
 }
 
 test('done and home actions keep ordinary recovery distinct from installation', async () => {
@@ -691,4 +701,104 @@ test('cancel during connect or service lookup drains only the late selected GATT
     assert.equal(lookups, phase === 'connect' ? 0 : 1);
     assert.equal(connects, 1);
   }
+});
+
+test('Start Bluetooth recovers before a gated read, including the third refusal and explicit cancellation', async () => {
+  const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
+  for (const count of [1, 3, 4]) {
+    const key = '42'.repeat(16);
+    const config = P.buildBlob([sysPkt()]);
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key), config }), answers: [
+      dlg => {
+        assert.match(dlg.text(), /Ownership unconfirmed/);
+        return count === 4 ? { button: 'cancel' } : { button: 'ok', value: key };
+      }
+    ] });
+    const { ctx, ble } = w;
+    const store = w.TbSec2.keyStore();
+    const characteristic = ble.characteristic;
+    let reads = 0;
+    for (let i = 1; i <= count; i++) store.addCandidate(NAME, ('0' + i).repeat(16));
+    Object.assign(ctx, {
+      tbSharedConfig: null, tbScreen: 'start', tbSetBusy() {}, tbClearBusy() {}, updateStartScreen() {},
+      connectToBleDevice: async () => {
+        ble.characteristic = characteristic;
+        ble.isConnected = true;
+        await w.connect();
+      },
+      tbMigrateIfNeeded() {}, renderDeviceHome() {}, showScreen(screen) { ctx.tbScreen = screen; },
+      parseRawBytes() {}, editorMarkClean() {}, renderEditor() {}, isAuthError: () => true
+    });
+    ble.readConfig = done => {
+      reads++;
+      ble.sec2Link.own(ss => ss.readConfig()).then(bytes => done(bytes), error => done(null, error));
+    };
+    vm.runInContext(html.slice(html.indexOf('async function readDeviceConfig('), html.indexOf('async function editorReadConfig(')) +
+      html.slice(html.indexOf('async function tbConnectBluetooth('), html.indexOf('function tbReadFirmwareVersion()')) +
+      html.match(/document.getElementById\('tbStartBleBtn'\).onclick = tbConnectBluetooth;/)[0], ctx);
+    const connect = ctx.document.getElementById('tbStartBleBtn').onclick;
+    await connect();
+    if (count > 1) {
+      assert.equal(reads, 0);
+      assert.equal(ble.isConnected, false);
+      assert.equal(ctx.tbScreen, 'start');
+      assert.match(ctx.document.getElementById('tbStartStatus').textContent, /Ownership unconfirmed/);
+      assert.equal(store.get(NAME).pass.cursor, count === 3 ? 0 : 3);
+      await connect();
+    }
+    assert.equal(w.shown.length, 1);
+    if (count === 4) {
+      assert.equal(reads, 0);
+      assert.equal(store.get(NAME).pass.cursor, 4);
+    } else {
+      assert.equal(reads, 1);
+      assert.equal(store.get(NAME).confirmed, key);
+      assert.equal(ctx.tbScreen, 'home');
+    }
+  }
+});
+
+test('setup disconnect event preserves the selected device for one pre-START retry', async () => {
+  for (const phase of ['service', 'characteristic', 'notify']) {
+    const w = world({ dev: new RefDevice({}), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    let connects = 0, drops = 0, picks = 0, starts = 0;
+    const characteristic = ble.characteristic;
+    const check = at => { if (at === phase && connects === 1) throw new Error('setup failed'); };
+    device.gatt.connect = async function () { connects++; this.connected = true; return this; };
+    device.gatt.getPrimaryService = async () => {
+      check('service');
+      return { async getCharacteristic() { check('characteristic'); return characteristic; } };
+    };
+    characteristic.startNotifications = async () => check('notify');
+    device.addEventListener('gattserverdisconnected', () => { drops++; });
+    device.addEventListener('gattserverdisconnected', ble._onDisconnect);
+    ble.isConnected = false;
+    ctx.navigator.bluetooth = { requestDevice: async () => { picks++; return device; } };
+    w.dev.receive = async f => {
+      assert.equal(S.bytesToHex(f.slice(0, 4)), '005a1080');
+      starts++;
+      return [S.u8('ff5a')];
+    };
+    assert.equal(await ctx.document.getElementById('tbStartClaim').onclick(), false);
+    assert.equal(picks, 1);
+    assert.equal(connects, 2);
+    assert.ok(drops >= 1);
+    assert.equal(starts, 1);
+    assert.equal(w.shown.length, 1);
+    assert.match(w.flashes.at(-1), /Unsupported Bluetooth operation/);
+  }
+});
+
+test('Start Claim sends an exhausted owner to the accessible Bluetooth recovery path', async () => {
+  const w = world({ dev: new RefDevice({ kDev: S.u8('42'.repeat(16)) }), answers: [() => ({ manual: true })] });
+  const { ctx, ble } = w;
+  const device = gattDevice(ble);
+  ble.isConnected = false;
+  ctx.navigator.bluetooth = { requestDevice: async () => device };
+  w.TbSec2.keyStore().addCandidate(NAME, 'ab'.repeat(16));
+  assert.equal(await ctx.document.getElementById('tbStartClaim').onclick(), false);
+  assert.match(w.flashes.at(-1), /Ownership unconfirmed.*Connect over Bluetooth/);
+  assert.equal(w.TbSec2.keyStore().get(NAME).pass.cursor, 1);
 });

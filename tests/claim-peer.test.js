@@ -110,7 +110,7 @@ for (const i of [1, 2, 3, 4]) {
   test('offline peer, success on ' + i + ' or terminal mismatch', async () => {
     const r = rig(i);
     if (i === 4) {
-      await assert.rejects(r.run(), { code: 'exhausted' });
+      await assert.rejects(r.run(), { code: 'attempts_exhausted', message: /^No attempts left/ });
       assert.equal(r.store.get(name), null);
     } else {
       const result = await r.run();

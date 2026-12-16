@@ -186,3 +186,19 @@ test('recovery pause preserves a frozen cursor without offering a fresh pass', a
   assert.equal(r.keyStore.get(NAME).pass.cursor, 3);
   assert.deepEqual(r.asked, []);
 });
+
+test('third refusal exhausts the pass, replacement waits for a new link', async () => {
+  let offered = 0;
+  const r = setup({ kDev: KEY }, { keys: ['01', '02', '03'].map(x => x.repeat(16)),
+    recover: () => { offered++; return true; }, ask: () => S.bytesToHex(KEY) });
+  assert.equal(await r.secure(), 'failed');
+  assert.equal(offered, 1);
+  assert.deepEqual(r.asked, [true]);
+  assert.equal(r.written.filter(f => f[1] === 86 && f[2] === 1).length, 3);
+  assert.equal(r.keyStore.get(NAME).pass.cursor, 0);
+  assert.equal(await r.secure(), 'failed');
+  assert.equal(r.written.filter(f => f[1] === 86 && f[2] === 1).length, 3);
+  r.ble._storeConnection = {};
+  assert.equal(await r.secure(), 'sec2');
+  assert.equal(r.keyStore.get(NAME).confirmed, S.bytesToHex(KEY));
+});

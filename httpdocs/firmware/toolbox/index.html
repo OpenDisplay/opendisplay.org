@@ -5550,6 +5550,14 @@ async function tbConnectBluetooth() {
     return;
   }
   tbConnectTarget = null;
+  const session = bleLib?.sec2Link?.session;
+  if (session?.status?.claimed && !session.hasSession) {
+    tbClearBusy(row);
+    updateStartScreen();
+    say('Ownership unconfirmed. Reconnect to continue.', 'error');
+    if (bleLib.isConnected) await bleLib.disconnect();
+    return;
+  }
   if (tbSharedConfig) {
     tbClearBusy(row);
     updateStartScreen();
