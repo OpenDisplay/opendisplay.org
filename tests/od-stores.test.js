@@ -91,6 +91,29 @@ test('level 10 without STORE support leaves config available and storage disable
   done();
 });
 
+test('silent or malformed LIST leaves config usable but blocks STORE until reconnect', async () => {
+  for (const reply of [null, bytes('00 58 01 00')]) {
+    const { client, ble, writes, done } = peer([ident(0),
+      { request: bytes('00 58 01 00 20'), reply },
+      { request: bytes('00 45'), reply: bytes('00 45') },
+      ident(0), ...inventory], { sealed: false });
+    assert.equal(await client.discover(), null);
+    assert.equal(ble.isConnected, true);
+    await ble.clearConfig();
+    await ble.handleNotification(event(vector('empty_inventory').reply));
+    assert.equal(await client.discover(), null);
+    await assert.rejects(client.info(0), /Discover storage/);
+    assert.deepEqual(writes, [bytes('00 46'), bytes('00 58 01 00 20'), bytes('00 45')]);
+
+    const characteristic = ble.characteristic;
+    await ble.disconnect();
+    ble.characteristic = characteristic;
+    ble.isConnected = true;
+    assert.deepEqual((await client.discover()).ids, [2, 7, 254]);
+    done();
+  }
+});
+
 test('a zero-store LIST ACK still enables discovery', async () => {
   const empty = peer([ident(0), vector('empty_inventory', { limit: 32 })], { sealed: false });
   const discovery = await empty.client.discover();
@@ -398,7 +421,8 @@ test('invalid discovery and an invalid INFO never grant qualified availability',
     'unknown_subcommand_nack', 'wrong_list_cursor']) {
     const { client, ble, done } = peer([ident(), vector(problem, { limit: 32 })]);
     assert.equal(await client.discover(), null);
-    assert.equal(ble.isConnected, false);
+    assert.equal(ble.isConnected, true);
+    assert.equal(await client.discover(), null);
     done();
   }
   for (const problem of ['available_unadopted', 'operations_without_binding', 'unadopted_display_flag',
