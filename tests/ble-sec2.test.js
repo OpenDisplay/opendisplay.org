@@ -23,12 +23,14 @@ function setup(devOpts) {
   const ble = new ctx.OD({});
   ble.log = () => {};
   ble.setStatus = () => {};
+  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 101, notify: 97, mtu: 104 });
   ble.isConnected = true;
   const written = [];
   const notes = [];
   ble.onNotification = b => notes.push(Uint8Array.from(b));
   ble.characteristic = {
     properties: { writeWithoutResponse: true },
+    writeValueWithResponse(data) { return this.writeValueWithoutResponse(data); },
     async writeValueWithoutResponse(data) {
       const f = Uint8Array.from(data);
       written.push(f);
@@ -82,15 +84,6 @@ test('an oversize refusal aborts the in-flight operation at once (no 90 s wait)'
   assert.equal(r.written.length, n);
 });
 
-test('claim over the link with the typed code; the session survives for a config read', async () => {
-  const r = setup({ claimMode: 'fresh' });
-  const res = await r.link.own(s => s.claim({ askCode: async ({ display }) => display, acknowledge: async () => true }));
-  assert.equal(S.bytesToHex(r.dev.kDev), res.key);
-  r.dev.handlers[0x0040] = () => S.concat(Uint8Array.of(0x00, 0x40, 0, 0, 3, 0), Uint8Array.of(1, 2, 3));
-  await r.ble.sendCommand(Uint8Array.of(0x00, 0x40));
-  assert.deepEqual(Array.from(r.notes[r.notes.length - 1]), [0x00, 0x40, 0, 0, 3, 0, 1, 2, 3]);
-});
-
 test('disconnect drops the session; a claimed device without a session gets at most two gated commands', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const r = setup({ kDev });
@@ -141,4 +134,21 @@ test('with fewer refusals a link error is "not authorised" only once the disconn
   assert.equal(sess.refusedAway(), false);
   r.ble.isConnected = false;
   assert.equal(sess.refusedAway(), true);
+});
+
+test('drain pending notifications and ignore out-of-phase FINISH during HELLO', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const r = setup({ kDev });
+  r.store.addCandidate(NAME, kDev);
+  const send = r.ble.characteristic.writeValueWithResponse.bind(r.ble.characteristic);
+  r.ble.characteristic.writeValueWithResponse = async frame => {
+    if (frame[2] === 1) await r.link.incoming(S.u8('ff560207'));
+    return send(frame);
+  };
+  await r.link.own(async s => {
+    await s.select();
+    await r.link.incoming(S.u8('ff560107'));
+    assert.equal((await s.authenticate()).key, S.bytesToHex(kDev));
+  });
+  assert.equal(r.link.sealed, true);
 });

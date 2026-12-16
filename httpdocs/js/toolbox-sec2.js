@@ -1,6 +1,6 @@
 // Toolbox glue for SEC2 (firmware 3.0 security) and the one setup wizard. Loaded after
 // toolbox-v3.js; needs od-sec2.js, od-sec2-policy.js, od-keystore.js, od-sec2-session.js,
-// ble-sec2.js, od-texts.js, od-wizard.js and od-setup-url.js.
+// ble-sec2.js, od-texts.js and od-setup-url.js.
 //
 // What it changes on the page:
 //   - every connect: READ the version, probe SEC_STATUS, pin SEC2 devices, open a session with a
@@ -9,11 +9,7 @@
 //     filter, usable before connecting) or the device's own opt-out is on. No prompt; one
 //     non-blocking notice afterwards with "Back up this key". Without a store the browser keeps
 //     (private window, eviction allowed) the rotation is skipped and reported, never attempted;
-//   - unclaimed devices: the wizard (claim with the typed code, or use without a key). A device
-//     in claim mode is claimed only when the page wants a key (the "Protect with an encryption
-//     key" switch, or WiFi; tbWantsKey()); the claimed key is handed to the page (tbOnClaimed)
-//     for the done screen. The key is never taken from 0x27: a key typed into 0x27 on an
-//     unclaimed device is left out of the write, the claim makes the real one;
+//   - direct claim selection, six-digit entry and recovery of unresolved credentials;
 //   - config writes: secrets refused client-side on an unclaimed device (or written after the
 //     claim), confirmations for SHOW_KEY_ON_SCREEN and "no recovery", NACKs explained;
 //   - ?key= in the address bar is taken and removed; no generated link carries a key;
@@ -22,14 +18,14 @@
 // Texts come from od-texts.js only.
 /* global bleLib, addLog, tbFlash, toolboxDeviceName, ensureAuthenticatedOnConnect:writable,
    ensureAuthenticatedOnDemand:writable, getEncryptionKeyFromUrl:writable, tbSavedKey, tbAskForKey,
-   tbWantsKey, tbOnClaimed */
+   ensureToolboxBleLib, tbOnClaimed */
 'use strict';
 
 (function (root) {
   const S = root.OpenDisplaySec2, P = root.OpenDisplaySec2Policy, KS = root.OpenDisplayKeyStore;
-  const T = root.OpenDisplayTexts, W = root.OpenDisplayWizard, U = root.OpenDisplaySetupUrl;
+  const T = root.OpenDisplayTexts, U = root.OpenDisplaySetupUrl;
   const L = root.OpenDisplaySec2Link;
-  if (!S || !P || !KS || !T || !W || !L) return;
+  if (!S || !P || !KS || !T || !L) return;
   const txt = (k, v) => T.text(k, v);
 
   // ---- key store ------------------------------------------------------------------------
@@ -150,11 +146,11 @@
   // ---- the link per connection -------------------------------------------------------------
   let link = null;
   let lastStored = null;   // the config last read or written on this device (for the confirmations)
-  let pendingSecrets = null;
+  let pendingSecrets = null, pendingUid = null;
   function deviceName() { return typeof toolboxDeviceName === 'function' ? toolboxDeviceName() : ''; }
   function attachLink() {
     const name = deviceName();
-    if (link && link.session.name === name && bleLib.sec2Link === link) return link;
+    if (link && link.transport.connected && link.session.name === name && bleLib.sec2Link === link) return link;
     link = new L.Sec2Link(bleLib, { keyStore: keyStore(), name,
       onError: (e, o) => { bleLib._onSec2Error(e, o); if (e.textKey) tbFlash(txt(e.textKey)); } });
     bleLib.attachSec2(link);
@@ -165,10 +161,13 @@
   /** Ask for a key and add it as a candidate. False on cancel. */
   async function askForKey(again) {
     const name = deviceName();
-    const v = await ask({ title: 'This display is claimed', lines: [again ? txt('not_authorised') : 'Enter its key to continue.'],
-      input: { label: 'Key', placeholder: '32 hex characters' }, buttons: [CANCEL, { id: 'ok', label: 'Unlock', primary: true }] });
+    const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
+      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
+      input: { label: 'Key', placeholder: '32 hex characters' },
+      buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
+    if (again && v && !v.value.trim()) return true;
     if (!v || !KS.normKey(v.value)) return false;
-    keyStore().addCandidate(name, v.value, 'user');
+    await keyStore().locked(() => keyStore().addCandidate(name, v.value, 'user'));
     return true;
   }
 
@@ -236,7 +235,7 @@
       buttons: [CANCEL, { id: 'reset', label: 'Keep a copy and start a new list', primary: true }] });
     if (a !== 'reset') return false;
     try {
-      const raw = s.quarantine();
+      const raw = await keyStore().locked(() => s.quarantine());
       if (raw) downloadText('opendisplay-keys-unreadable.txt', raw);
       return true;
     } catch (e) { tbFlash(e.message); return false; }
@@ -261,7 +260,7 @@
       if (e.code === 'downgrade_refused') {
         const D = root.OpenDisplaySec2Downgrade;
         if (D && D.applies(e) && await D.ask({ doc: root.document, name: deviceName(), fw: e.fw })) {
-          keyStore().unpin(deviceName());
+          await keyStore().locked(() => keyStore().unpin(deviceName()));
           addLog(deviceName() + ' runs firmware ' + e.fw.text + ' now: no longer treated as a secure-session display in this browser', 'warning');
           detachLink(); return 'v1';
         }
@@ -269,41 +268,38 @@
         return 'sec2';   // stay attached: no v1 to a pinned device
       }
       addLog('SEC2 probe failed: ' + e.message, 'warning');
-      detachLink(); return 'v1';
+      l.session.mode = 'refused'; return 'sec2';
     }
     if (sel.mode !== 'sec2') { detachLink(); return 'v1'; }
     const st = sel.status;
     addLog('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
-    if (st.claimed && !st.claimMode) { await openSession(); return 'sec2'; }
-    if (st.locked) { tbFlash(txt('locked') + ' ' + txt('factory_reset')); return 'sec2'; }
-    let ident = null;
-    try { ident = root.OpenDisplayV3 ? root.OpenDisplayV3.parseReadIdent(await l.own(ss => ss.readIdent())) : null; } catch (e) { ident = null; }
-    await runWizard({ status: st, ident });
+    if (st.checking) tbFlash('Checking ownership', 'info');
+    else if (st.claimed) await openSession();
+    else if (st.locked) tbFlash(txt('locked'));
     return 'sec2';
   }
 
   /** Open a session with the stored keys, asking for one when none works. */
-  async function openSession() {
+  async function openSession(restart = false) {
     const s = keyStore(), name = deviceName();
-    if (linkKey) s.addCandidate(name, linkKey, 'link');
+    if (linkKey) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
-    if (v1) s.addCandidate(name, v1, 'v1-store');
-    for (let tries = 0; tries < 4; tries++) {
-      if (!s.hasAnyKey(name) && !(await askForKey(false))) return false;
-      try {
-        const a = await link.own(ss => ss.authenticate());
-        addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
-        await maybeRotate();
-        return true;
-      } catch (e) {
-        if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); continue; }
-        if (e.code !== 'not_authorised') { addLog('Secure session failed: ' + e.message, 'error'); tbFlash(e.textKey ? txt(e.textKey) : e.message); return false; }
-        if (!(await askForKey(true))) { tbFlash(txt('not_authorised') + ' ' + txt('factory_reset')); return false; }
-        // Reconnect-free retry: the device keeps the link after AUTH_FAILED.
-        link.session.status = null;
-      }
+    if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
+    const pass = s.get(name)?.pass;
+    if (restart && pass && pass.cursor === pass.ids.length && !(await askForKey(true))) return false;
+    if (!s.hasAnyKey(name) && !(await askForKey(false))) return false;
+    try {
+      const a = await link.own(ss => ss.authenticate({ restart }));
+      addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
+      await maybeRotate();
+      return true;
+    } catch (e) {
+      if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); return false; }
+      addLog('Secure session failed: ' + e.message, 'error');
+      if (e.code === 'exhausted' && !restart) return openSession(true);
+      tbFlash(e.textKey ? txt(e.textKey) : e.message);
+      return false;
     }
-    return false;
   }
 
   /**
@@ -358,98 +354,132 @@
     return box;
   }
 
-  // ---- the wizard ------------------------------------------------------------------------
-  /** Does the page want this display protected by a key? (Its encryption switch, or WiFi.) */
-  function wantsKey() { return typeof tbWantsKey === 'function' ? !!tbWantsKey() : true; }
-  const CLAIM_STATES = ['virgin', 'fresh', 'gesture'];
-
-  async function runWizard({ status, ident = null, choice = null, asked = false }) {
-    const sp = setupParams(root.location ? root.location.search : '');
-    const plan = W.planWizard({ trigger: sp ? 'qr' : 'toolbox', status, ident, choice,
-      url: sp ? { status: sp.newer ? 'generic' : 'setup', kind: sp.kind, name: sp.name, newerFormat: sp.newer, preset: { b: null, d: null, p: null } } : null,
-      noRotate: keyStore().noRotateFor(deviceName()) });
-    addLog('Setup: ' + plan.state + (plan.entry ? ', step ' + plan.entry : ''), 'info');
-    // Claim mode, but the page was told not to protect this display: leave it unclaimed. The
-    // Security dialog can still claim it later (asked = true).
-    if (!asked && CLAIM_STATES.includes(plan.state) && !wantsKey()) {
-      addLog(txt('use_without_key'), 'info');
-      if (plan.entry === 'configure') tbFlash('Choose the board and display, then write the configuration.', 'info');
-      return;
+  function entry(selection) {
+    const doc = root.document, dialog = doc.createElement('dialog');
+    dialog.className = 'tb-dialog';
+    function add(tag, text) {
+      const el = doc.createElement(tag);
+      el.textContent = text;
+      dialog.appendChild(el);
+      return el;
     }
-    if (plan.offer.length) {
-      const a = await ask({ title: 'Set up security', lines: plan.textKeys.map(k => txt(k)),
-        // No key is the default; Claim is the primary choice only when the page asked for a key.
-        buttons: wantsKey()
-          ? [{ id: 'no_key', label: 'Use without a key' }, { id: 'claim', label: 'Claim', primary: true }]
-          : [{ id: 'claim', label: 'Claim' }, { id: 'no_key', label: 'Use without a key', primary: true }] });
-      if (!a) return;
-      if (a === 'no_key') { tbFlash(txt('use_without_key'), 'info'); return; }
-      const g = await ask({ title: 'Claim mode', lines: [txt('gesture')], buttons: [CANCEL, { id: 'ok', label: 'The display shows SETUP MODE', primary: true }] });
-      if (!g) return;
-      const st = await link.own(ss => ss.readStatus());
-      if (!st || !st.claimMode) { tbFlash(txt('not_in_claim_mode')); return; }
-      return runWizard({ status: st, asked: true });
-    }
-    if (plan.entry === 'configure') {
-      tbFlash(txt('awaiting_claim') + ' Choose the board and display, then write the configuration. The claim follows.', 'info');
-      return;
-    }
-    if (plan.entry === 'verify') {
-      const id = deviceName();
-      const a = await ask({ title: 'Check the display', lines: [txt('verify_panel', { id })],
-        buttons: [{ id: 'no', label: 'No' }, { id: 'yes', label: 'Yes', primary: true }] });
-      if (a !== 'yes') { tbFlash('Check the display configuration (board and display), write it again, and reconnect.', 'info'); return; }
-    }
-    if (plan.entry === 'verify' || plan.entry === 'claim') await claim();
+    const title = add('h2', 'Preparing');
+    const time = add('p', '');
+    add('p', 'Use only a newly refreshed code. Cancel if the screen did not refresh.');
+    const input = add('input', '');
+    input.type = 'password'; input.inputMode = 'numeric'; input.autocomplete = 'off';
+    input.setAttribute('aria-label', 'Six-digit code');
+    const send = add('button', 'Claim');
+    const cancel = add('button', 'Cancel');
+    let accept;
+    cancel.onclick = dialog.oncancel = () => selection.cancel();
+    input.disabled = send.disabled = true;
+    send.onclick = () => {
+      if (!accept || selection.reason) return;
+      const digits = S.normalizeTypedCode(input.value);
+      if (!digits) { title.textContent = 'Enter six digits'; input.focus(); return; }
+      const resolve = accept;
+      accept = null;
+      input.disabled = send.disabled = true;
+      input.value = '';
+      title.textContent = 'Confirming';
+      resolve(digits);
+    };
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); send.onclick(); } };
+    const tick = () => { time.textContent = Math.ceil(selection.remaining() / 1000) + ' s remaining'; };
+    tick();
+    const timer = setInterval(tick, 250);
+    doc.body.appendChild(dialog);
+    dialog.showModal();
+    return {
+      askCode({ left }) {
+        selection.check();
+        title.textContent = left === 3 ? 'Enter the new six-digit code' : 'Try again. Attempts left ' + left;
+        input.disabled = send.disabled = false;
+        input.value = ''; input.focus();
+        return new Promise(resolve => { accept = resolve; });
+      },
+      close() {
+        clearInterval(timer);
+        input.value = '';
+        accept?.(null);
+        dialog.close(); dialog.remove();
+      }
+    };
   }
 
-  /**
-   * No key wanted, and the display is new (FRESH claim mode, unclaimed): end setup mode with
-   * SEC_CLAIM EXIT once its config is written. Claim mode refuses every upload, and the reboot
-   * that applies a config write keeps it (SECURITY_V2 § 7.3), so without this the display
-   * refuses images for up to 10 minutes. EXIT reboots it into normal mode, unclaimed and open
-   * (§ 13.2 "Cancel setup"); claiming later takes the power-cycle gesture. A gesture claim mode
-   * (the user asked for it) is left alone. Resolves true when EXIT was sent.
-   */
-  async function leaveSetupModeWithoutKey() {
-    // Secrets stripped from the write wait for the claim; EXIT would end the claim mode they need.
-    if (!link || link.mode !== 'sec2' || wantsKey() || pendingSecrets) return false;
-    let st = null;
-    try { st = await link.own(ss => ss.readStatus()); } catch (e) { return false; }
-    if (!st || st.claimed || !st.claimMode || !st.claimModeFresh) return false;
+  let choosing = false;
+  async function claim(device = null) {
+    if (choosing) return false;
+    choosing = true;
+    let selection, ui;
     try {
-      await link.own(ss => ss.exitClaimMode());
-      addLog('Setup mode ended without a key; the display restarts in normal mode.', 'info');
-      return true;
-    } catch (e) {
-      addLog('Could not end setup mode: ' + e.message + '. It ends by itself within 10 minutes.', 'warning');
-      return false;
-    }
-  }
-
-  async function claim() {
-    try {
-      const res = await link.own(ss => ss.claim({
-        askCode: async () => {
-          const a = await ask({ title: 'Claim this display', lines: [txt('enter_code')],
-            input: { label: 'Code', inputmode: 'numeric', placeholder: '123 456' },
-            buttons: [CANCEL, { id: 'blank', label: 'The screen shows nothing' }, { id: 'ok', label: 'Claim', primary: true }] });
-          if (a === 'blank') return { blank: true };
-          return a && a.value != null ? a.value : '';
-        },
-        acknowledge: async key => (await ask({ title: 'Claim without the code', lines: [txt(key)],
-          buttons: [CANCEL, { id: 'ok', label: 'Continue', primary: true }] })) === 'ok',
-        beforeOnlyKey
-      }));
+      const ble = ensureToolboxBleLib('OD');
+      if (link?.tapActive) throw new Error('Secure operation already in progress');
+      // An ordinary Web Bluetooth chooser cannot attest capacity or route.
+      if (!root.navigator.locks || !ble.wholeValueLimits || !root.navigator.bluetooth)
+        throw new Error('Unsupported Bluetooth platform. A qualified direct link is required.');
+      if (!await keyStore().keepsKeys() || keyStore().unreadable()) throw new Error(txt('storage_not_durable'));
+      if (ble._gattConnecting) throw new Error('Connection in progress');
+      if (!device) {
+        let timer;
+        try {
+          device = await Promise.race([root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]),
+            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Discovery timed out')), 30000); })]);
+        } finally { clearTimeout(timer); }
+      }
+      if (!device.id) throw new Error('Missing Bluetooth device identity');
+      selection = new root.OpenDisplaySec2Session.Selection();
+      ui = entry(selection);
+      if (ble.isConnected) await selection.wait(ble.disconnect());
+      selection.check();
+      ble.device = device;
+      // Setup owns disconnects during retries, including cleanup of stale GATT
+      // services. Only a fully subscribed link enters normal disconnect handling.
+      device.removeEventListener('gattserverdisconnected', ble._onDisconnect);
+      const generation = ble._storeConnection;
+      selection.close = () => {
+        if (ble.device === device && ble._storeConnection === generation) return ble.disconnect();
+      };
+      for (let attempt = 0; ; attempt++) {
+        if (ble.device !== device) selection.cancel('Connection changed');
+        selection.check();
+        try {
+          await selection.wait(ble.connectToGATT(selection));
+          if (!device.gatt.connected) throw new Error('Disconnected during setup');
+          device.addEventListener('gattserverdisconnected', ble._onDisconnect);
+          break;
+        } catch (e) {
+          selection.check();
+          if (attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
+          await selection.wait(ble.delay(ble.reconnectDelay));
+        }
+      }
+      selection.check();
+      wrapWrites();
+      const current = attachLink();
+      const res = await current.own(ss => ss.claim(ui, selection));
+      ui.close(); ui = null;
+      selection = null;
+      const startStatus = root.document.getElementById('tbStartStatus');
+      if (startStatus) startStatus.textContent = '';
+      if (!res.installed) {
+        addLog('Secure session open', 'success'); tbFlash('Secure session open', 'info');
+        return true;
+      }
       addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
-      if (!res.codeChecked) addLog('Claimed without checking the code.', 'warning');
       if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
-      if (pendingSecrets) await writeSecretsAfterClaim();
+      if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
       return true;
     } catch (e) {
-      addLog('Claim: ' + e.message, 'error');
-      tbFlash(e.textKey ? txt(e.textKey) : e.message);
+      selection?.cancel();
+      tbFlash(e.code === 'exhausted' ? 'Ownership unconfirmed. Choose Connect over Bluetooth to recover ownership.' :
+        e.textKey ? txt(e.textKey) : e.message);
       return false;
+    } finally {
+      selection?.dispose();
+      ui?.close();
+      choosing = false;
     }
   }
 
@@ -493,7 +523,7 @@
         buttons: [CANCEL, { id: 'strip', label: 'Write without them now', primary: true }] });
       const stripped = a === 'strip' ? stripSecrets(blob) : null;
       if (!stripped) { const e = new Error(txt('claim_first')); e.tbFriendly = true; e.textKey = 'claim_first'; throw e; }
-      pendingSecrets = blob;
+      pendingSecrets = blob; pendingUid = st.uidHex;
       blob = stripped;
     } else if (!chk.ok) {
       const e = new Error(txt(chk.textKey)); e.tbFriendly = true; e.textKey = chk.textKey; throw e;
@@ -568,6 +598,7 @@
     if (link && link.mode === 'sec2' && bleLib && bleLib.sec2Link === link) {
       if (link.session.hasSession) return;
       const st = link.session.status;
+      if (st?.checking) throw new Error('Checking ownership');
       if (st && !st.claimed) return;          // open device: no session needed
       if (!(await openSession())) throw new Error(txt('not_authorised'));
       return;
@@ -583,14 +614,17 @@
     const st = await link.own(ss => ss.readStatus());
     const lines = [name + ': ' + (st ? st.stateName : 'unknown') + (sess.hasSession ? ', secure session open' : '')];
     const buttons = [CANCEL];
-    if (st && !st.claimed) buttons.push({ id: 'claim', label: 'Claim', primary: true });
+    if (st?.checking) { tbFlash('Checking ownership', 'info'); return; }
+    if (st?.claimed && !sess.hasSession) buttons.push({ id: 'recover', label: 'Recover ownership' });
+    if (st?.capable && st.eligibility === 0) buttons.push({ id: 'claim', label: 'Claim', primary: true });
     if (sess.hasSession) buttons.push({ id: 'rotate', label: 'Replace the key' }, { id: 'unclaim', label: 'Unclaim' });
     if (s.hasAnyKey(name)) buttons.push({ id: 'show', label: 'Show the key' }, { id: 'forget', label: 'Forget the key' });
     const a = await ask({ title: 'Security', lines, buttons, checkbox: { label: txt('no_rotate_this_display'), checked: s.noRotate(name) } });
     if (!a) return;
     const id = typeof a === 'string' ? a : a.id;
-    if (a && typeof a === 'object') s.setNoRotate(name, !!a.checked);
-    if (id === 'claim') return runWizard({ status: st, asked: true });
+    if (a && typeof a === 'object' && !!a.checked !== s.noRotate(name)) await keyStore().locked(() => s.setNoRotate(name, !!a.checked));
+    if (id === 'claim') return claim(bleLib.device);
+    if (id === 'recover') return openSession(true);
     if (id === 'rotate') {
       try { await link.own(async ss => { await ss.rotate({ beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
@@ -603,7 +637,7 @@
       const f = await ask({ title: 'Forget the key', lines: [txt('forget_key_confirm', { name })],
         buttons: [CANCEL, { id: 'show', label: 'Show the key first' }, { id: 'forget', label: 'Forget the key' }] });
       if (f === 'show') await showKey(name, null);
-      else if (f === 'forget') { s.forget(name); tbFlash('Key forgotten in this browser.', 'info'); }
+      else if (f === 'forget') { await keyStore().locked(() => s.forget(name)); tbFlash('Key forgotten in this browser.', 'info'); }
     }
   }
 
@@ -619,18 +653,23 @@
       addLog('Security: ' + m, 'error'); tbFlash(m);
     });
     bar.appendChild(b);
+    for (const id of ['tbHomeSecurity', 'tbDoneSecurity']) {
+      const action = doc.getElementById(id);
+      if (action) action.onclick = b.onclick;
+    }
   }
-  /** The "waiting to be claimed" scan option next to the name filter (degrades to the name filter). */
-  function addClaimModeOption() {
-    const doc = root.document;
-    const np = doc && doc.getElementById && doc.getElementById('namePrefix');
-    if (!np || !np.parentNode || doc.getElementById('tbClaimModeScan')) return;
-    const lab = doc.createElement('label'); lab.className = 'tb-switch';
-    const cb = doc.createElement('input'); cb.type = 'checkbox'; cb.id = 'tbClaimModeScan';
-    const sp = doc.createElement('span'); sp.textContent = 'Only displays waiting to be claimed (Chrome / Edge)';
-    lab.appendChild(cb); lab.appendChild(sp);
-    np.parentNode.appendChild(lab);
-    cb.onchange = () => { if (typeof OpenDisplayBLE !== 'undefined') OpenDisplayBLE.prototype.claimModeScan = cb.checked; setClaimModeScan(cb.checked); };
+  function addClaimButton() {
+    for (const id of ['tbStartClaim', 'tbHomeClaim', 'tbDoneClaim']) {
+      const action = root.document?.getElementById(id);
+      if (action) action.onclick = () => claim(id !== 'tbStartClaim' && bleLib?.isConnected && bleLib.device?.id ? bleLib.device : null);
+    }
+    const bar = root.document?.getElementById('bleConnectionPanel');
+    if (!bar) return;
+    const button = root.document.createElement('button');
+    button.type = 'button'; button.className = 'bt-btn bt-btn--outline';
+    button.textContent = 'Claim a display';
+    button.onclick = () => claim();
+    bar.appendChild(button);
   }
   /** The persistent "Do not replace keys carried over from firmware 2.x" setting, usable before connecting. */
   function addNoRotateOption() {
@@ -656,12 +695,9 @@
     if (sp.kind === 'reset') tbFlash(txt('setup_reset'), 'info');
     if (sp.newer) tbFlash(txt('setup_newer_format'), 'info');
   }
-  /** Optional: list only displays waiting to be claimed (Chrome/Edge; others ignore it). */
-  function setClaimModeScan(on) { if (typeof bleLib !== 'undefined' && bleLib) bleLib.claimModeScan = !!on; }
-
   captureUrlKey();
-  try { addSecurityButton(); addClaimModeOption(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
+  try { addSecurityButton(); addClaimButton(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
-  root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, runWizard, claim,
-    securityMenu, showKey, setClaimModeScan, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+  root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, claim,
+    securityMenu, showKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);

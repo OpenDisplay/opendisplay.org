@@ -1,5 +1,5 @@
 // A small SEC2 *device* for the website's tests, written from SECURITY_V2.md (revision 4): the
-// fragment reassembly any-split rules (§ 3.3), claim (§ 8), auth (§ 9), the device receive rules
+// whole-value auth (§ 9), the device receive rules
 // with the 256-entry window (§ 9.5), FE gating and the abuse limit (§ 6 rule 5), the oversize
 // refusal (§ 3.4), SEC_KEY rotation / unclaim (§ 11) and the config-write rules (§ 10.3 / § 10.4,
 // via the website's own client-side policy module, which the vectors V10 check independently).
@@ -10,35 +10,6 @@ const P = require('../../httpdocs/js/od-sec2-policy.js');
 
 const NOACK = new Set([0x0081]);
 const E = S.SEC_ERR;
-
-class DeviceReassembler {
-  constructor() { this.reset(); }
-  reset() { this.cmdLo = null; this.sub = null; this.parts = []; this.got = 0; this.next = 0; }
-  // -> { body } | { err } | null (need more)
-  push(frame, bodyLenOf) {
-    const cmdLo = frame[1];
-    if (frame.length < 4) { this.reset(); return { err: E.MALFORMED, sub: frame.length > 2 ? frame[2] : 0 }; }
-    const sub = frame[2], idx = frame[3] & 0x7f, last = !!(frame[3] & 0x80);
-    const data = frame.subarray(4);
-    if (this.next === 0) {
-      const len = bodyLenOf(cmdLo, sub);
-      if (len == null) { this.reset(); return { err: E.MALFORMED, sub }; }
-      this.cmdLo = cmdLo; this.sub = sub; this.len = len;
-    }
-    if (cmdLo !== this.cmdLo || sub !== this.sub || idx !== this.next) { this.reset(); return { err: E.MALFORMED, sub }; }
-    if (!last && data.length === 0) { this.reset(); return { err: E.MALFORMED, sub }; }
-    if (!last && idx === 127) { this.reset(); return { err: E.MALFORMED, sub }; }
-    if (this.got + data.length > this.len) { this.reset(); return { err: E.MALFORMED, sub }; }
-    this.parts.push(Uint8Array.from(data));
-    this.got += data.length;
-    this.next++;
-    if (!last) return null;
-    if (this.got !== this.len) { this.reset(); return { err: E.MALFORMED, sub }; }
-    const body = S.concat(...this.parts);
-    this.reset();
-    return { body, sub };
-  }
-}
 
 class RefDevice {
   constructor({ uid, dflags = 1, claimMode = null, kDev = null, origin = 'CLAIMED', timeoutS = 3600, rng = {}, maxFrame = 244,
@@ -56,7 +27,7 @@ class RefDevice {
     this.fw = fw;
     this.panel = panel;
     this.config = config ? S.u8(config) : null;
-    this.reasm = new DeviceReassembler();
+
     this.session = null; this.strikes = 0; this.feRun = 0; this.closed = false;
     this.pending = null; this.renders = 0; this.configLocked = claimMode === 'gesture';
     this.log = [];
@@ -72,18 +43,11 @@ class RefDevice {
     d.handlers[0x0040] = () => null; // the vectors only check acceptance; no reply body needed
     return d;
   }
-  static async afterNonce(vec) {
-    const I = vec.inputs;
-    const d = new RefDevice({ uid: S.hexToBytes(I.uid), dflags: parseInt(I.dflags, 16), claimMode: I.claim_mode,
-      rng: { keyPair: await S.keyPairFromScalar(S.hexToBytes(I.dd)), nd: S.hexToBytes(I.Nd), kNew: S.hexToBytes(I.K_new) } });
-    for (const f of vec.messages.BEGIN.h2d.concat(vec.messages.NONCE.h2d)) await d.receive(S.hexToBytes(f));
-    return d;
-  }
   static async afterHello(vec) {
     const I = vec.inputs;
     const d = new RefDevice({ uid: S.hexToBytes(I.uid), dflags: parseInt(I.dflags, 16), kDev: S.hexToBytes(I.k_dev), origin: I.origin,
       rng: { keyPair: await S.keyPairFromScalar(S.hexToBytes(I.dd)), nd: S.hexToBytes(I.Nd) } });
-    for (const f of vec.messages.HELLO.h2d) await d.receive(S.hexToBytes(f));
+    await d.receive(S.concat(0, 0x56, 1, 0x80, 2, 86, S.hexToBytes(vec.messages.HELLO.h2d_body).slice(2)));
     return d;
   }
 
@@ -138,7 +102,7 @@ class RefDevice {
     return null;
   }
   _rateFail() { if (this.rateLimit) this.rateRing.push(this.now()); }
-  _frag(cmdLo, sub, body) { return S.fragment(cmdLo, sub, body, this.fragMax || 20); }
+  _value(cmdLo, sub, body) { return [S.concat(0, cmdLo, sub, 0x80, body)]; }
 
   /** One host frame in; the device's reply frames out (possibly none). */
   async receive(frame) {
@@ -201,7 +165,7 @@ class RefDevice {
     return rl.open(frame);
   }
   disconnect() {
-    this.session = null; this.pending = null; this.reasm.reset(); this.feRun = 0; this.closed = false; this.strikes = 0;
+    this.session = null; this.pending = null; this.feRun = 0; this.closed = false; this.strikes = 0;
     if (this.claimMode && this.claimed) this.claimMode = null; // END(CLAIMED) on disconnect, then reboot
   }
 
@@ -214,64 +178,10 @@ class RefDevice {
       case 0x0043: return [Uint8Array.of(0x00, 0x43, this.fw[0], this.fw[1], 7, ...Buffer.from('abc1234'), this.fw[2])];
       case 0x0044: return [S.concat(Uint8Array.of(0x00, 0x44), new Uint8Array(16))];
       case 0x0050: return [Uint8Array.of(0x00, 0x50, this.claimed ? 0x05 : 0x03)];
-      case 0x0055: case 0x0056: {
-        const lens = S.BODY_LEN.h2d;
-        const r = this.reasm.push(f, (lo, sub) => (lens[lo] ? lens[lo][sub] : undefined));
-        if (!r) return [];
-        if (r.err) { this.pending = null; return this._err(f[1], r.sub, r.err); }
-        return cmd === 0x0055 ? this._claim(r.sub, r.body) : this._auth(r.sub, r.body);
-      }
+      case 0x0056:
+        if (f[3] !== 0x80 || f.length !== S.BODY_LEN.h2d[cmd][f[2]] + 4) return this._err(0x56, f[2], E.MALFORMED);
+        return this._auth(f[2], f.slice(4));
       default: return [];
-    }
-  }
-
-  async _claim(sub, body) {
-    if (this.claimed && sub !== S.CLAIM_SUB.EXIT) return this._err(0x55, sub, E.ALREADY_CLAIMED);
-    if (!this.claimMode) return this._err(0x55, sub, this.claimed ? E.ALREADY_CLAIMED : E.NOT_IN_CLAIM_MODE);
-    switch (sub) {
-      case S.CLAIM_SUB.BEGIN: {
-        { const rl = this._rateStart(0x55, sub); if (rl) return rl; }
-        if (this.renders >= 3) { this.claimMode = null; return this._err(0x55, sub, E.ATTEMPTS_EXHAUSTED); }
-        if (body[0] !== 0x02 || body[1] < 20 || body[1] > 244) return this._err(0x55, sub, E.MALFORMED);
-        const qc = body.subarray(2, 66);
-        if (!S.isValidPoint(qc)) return this._err(0x55, sub, E.BAD_POINT);
-        this.fragMax = body[1];
-        const kp = await this._keyPair();
-        const nd = this._rand('nd'), kNew = this._rand('kNew');
-        const cd = await S.commitment(nd, this.uid, kp.Q, qc);
-        const df = this.dflags();
-        this.pending = { step: 'begun', qc: Uint8Array.from(qc), kp, nd, kNew, dflags: df };
-        return this._frag(0x55, sub, S.concat(df, kp.Q, cd));
-      }
-      case S.CLAIM_SUB.NONCE: {
-        const p = this.pending;
-        if (!p || p.step !== 'begun') { this.pending = null; return this._err(0x55, sub, E.BAD_STATE); }
-        const z = await S.ecdh(p.kp.privateKey, p.qc);
-        const tc = S.claimTranscript(p.dflags, this.uid, p.qc, p.kp.Q, body, p.nd);
-        const prk = await S.extract(new Uint8Array(16), z);
-        const kWrap = await S.kdf(prk, 'OD2/wrap', tc);
-        const w = await S.ccmEncrypt(kWrap, S.WRAP_NONCE, S.wrapAad(this.uid), p.kNew);
-        this.renders++;
-        this.configLocked = true;
-        this.lastCode = S.codeFromRaw(await S.codeRaw(body, this.uid, p.qc, p.kp.Q, p.nd));
-        Object.assign(p, { step: 'nonce', tc, prk, nc: Uint8Array.from(body) });
-        return this._frag(0x55, sub, S.concat(p.nd, w));
-      }
-      case S.CLAIM_SUB.CONFIRM: {
-        const p = this.pending;
-        if (!p || p.step !== 'nonce') { this.pending = null; return this._err(0x55, sub, E.BAD_STATE); }
-        const kConf = await S.kdf(p.kNew, 'OD2/k-conf', this.uid);
-        if (!S.ctEqual(body, await S.kdf(kConf, 'OD2/claim-c', p.tc))) { this.pending = null; this._rateFail(); return this._err(0x55, sub, E.AUTH_FAILED); }
-        this.kDev = p.kNew; this.origin = 'CLAIMED';
-        const tagD = await S.kdf(kConf, 'OD2/claim-d', p.tc);
-        const keys = await S.sessionKeys(p.prk, p.tc);
-        this.session = { kH2d: keys.kH2d, kD2h: keys.kD2h, sid: keys.sid, rxLast: 0, seen: new Set(), txCtr: 0 };
-        this.pending = null;
-        return this._frag(0x55, sub, S.concat(tagD, S.u16le(this.timeoutS)));
-      }
-      case S.CLAIM_SUB.ABORT: this.pending = null; return this._frag(0x55, sub, new Uint8Array(0));
-      case S.CLAIM_SUB.EXIT: this.pending = null; this.claimMode = null; this.exited = true; return this._frag(0x55, sub, new Uint8Array(0));
-      default: return this._err(0x55, sub, E.MALFORMED);
     }
   }
 
@@ -280,11 +190,10 @@ class RefDevice {
     if (sub === S.AUTH_SUB.HELLO) {
       { const rl = this._rateStart(0x56, sub); if (rl) return rl; }
       if (this.busy) { return this._err(0x56, sub, E.BUSY); }
-      if (body[0] !== 0x02 || body[1] < 20 || body[1] > 244) return this._err(0x56, sub, E.MALFORMED);
+      if (body[0] !== 0x02 || body[1] < 85 || body[1] > 244) return this._err(0x56, sub, E.MALFORMED);
       const qc = body.subarray(2, 66), nc = body.subarray(66, 82);
       this.session = null;
       if (!S.isValidPoint(qc)) return this._err(0x56, sub, E.BAD_POINT);
-      this.fragMax = body[1];
       const kp = await this._keyPair();
       const nd = this._rand('nd');
       const z = await S.ecdh(kp.privateKey, qc);
@@ -293,7 +202,7 @@ class RefDevice {
       const kExt = await S.kdf(this.kDev, 'OD2/k-ext', this.uid);
       const prk = await S.extract(kExt, z);
       this.pending = { step: 'hello', expC: await S.kdf(prk, 'OD2/auth-c', ta), tagD: await S.kdf(prk, 'OD2/auth-d', ta), keys: await S.sessionKeys(prk, ta) };
-      return this._frag(0x56, sub, S.concat(df, kp.Q, nd));
+      return this._value(0x56, sub, S.concat(df, kp.Q, nd));
     }
     if (sub === S.AUTH_SUB.FINISH) {
       const p = this.pending;
@@ -302,7 +211,7 @@ class RefDevice {
       if (!S.ctEqual(body, p.expC)) { this._rateFail(); return this._err(0x56, sub, E.AUTH_FAILED); }
       this.session = { kH2d: p.keys.kH2d, kD2h: p.keys.kD2h, sid: p.keys.sid, rxLast: 0, seen: new Set(), txCtr: 0 };
       this.feRun = 0; this.strikes = 0;
-      return this._frag(0x56, sub, S.concat(p.tagD, S.u16le(this.timeoutS)));
+      return this._value(0x56, sub, S.concat(p.tagD, S.u16le(this.timeoutS)));
     }
     return this._err(0x56, sub, E.MALFORMED);
   }
@@ -363,6 +272,7 @@ class RefTransport {
     this.device = device; this.queue = []; this.sent = []; this.waiters = []; this.connected = true;
     this.dropReplies = dropReplies; this.tamper = tamper;
   }
+  capacity() { return { direct: true, subscribed: true, singleRequest: true, write: 101, notify: 97, mtu: 104 }; }
   async send(frame) {
     if (!this.connected || this.device.closed) { this.connected = false; throw new Error('disconnected'); }
     this.sent.push(Uint8Array.from(frame));
@@ -390,4 +300,4 @@ class RefTransport {
   drain() { const q = this.queue; this.queue = []; return q; }
 }
 
-module.exports = { RefDevice, RefTransport, DeviceReassembler };
+module.exports = { RefDevice, RefTransport };

@@ -249,7 +249,7 @@ function sharedSetup() {
     OpenDisplayV3: { ...V3, planMigration: () => ({ needed: false }) },
     configKeyHex: () => '', tbConnectTarget: null, connectToBleDevice: async () => {}, toolboxDeviceName: () => 'test',
     updateBackButton() {}, setSimpleConfigStatus: (message, kind) => { if (kind === 'error') flashes.push(message); },
-    tbSetBusy() {}, tbClearBusy() {}, updateStepStates() {}, tbSyncKeyAfterWrite() {}, tbLeaveSetupModeWithoutKey: async () => true,
+    tbSetBusy() {}, tbClearBusy() {}, updateStepStates() {}, tbSyncKeyAfterWrite() {}, reboot: async () => {},
     updateProgressBar() {}, toolboxDeviceConfigured: false, updateLeaveWarning() {}, showDone() {}, TOOLBOX_CONFIGURE_BTN_LABEL: ''
   });
   context.parseRawBytes(readyMade);

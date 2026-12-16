@@ -584,22 +584,8 @@ class OpenDisplayBLE {
     return this.usesBluefyBleEngine();
   }
 
-  /**
-   * With `claimModeScan` set (Chrome/Edge), the first attempt lists only displays whose
-   * advertisement says "waiting to be claimed" (MSD status bit 2 CLAIM_MODE set, bit 3
-   * SESSION_REQUIRED clear; SECURITY_V2 rev 5 § 5.3). Browsers that reject a masked
-   * manufacturerData filter fall through to the normal attempts. The bits are advisory: the
-   * page confirms with READ_IDENT / SEC_STATUS after connecting.
-   */
   buildRequestDeviceOptionAttempts(prefix) {
-    const base = this._baseRequestDeviceOptionAttempts(prefix);
-    if (!this.claimModeScan || this.usesBluefyBleEngine()) return base;
-    const prefixes = String(prefix || '').split(',').map(p => p.trim()).filter(p => p);
-    const dataPrefix = new Uint8Array(14); dataPrefix[13] = 0x04;
-    const mask = new Uint8Array(14); mask[13] = 0x0C;
-    const cm = { manufacturerData: [{ companyIdentifier: OPENDISPLAY_MSD_COMPANY_ID, dataPrefix, mask }] };
-    const filters = !prefixes.length || (prefixes.length === 1 && prefixes[0] === 'OD') ? [cm] : prefixes.map(p => ({ ...cm, namePrefix: p }));
-    return [{ optionalServices: [this.serviceUUID], filters }, ...base];
+    return this._baseRequestDeviceOptionAttempts(prefix);
   }
 
   _baseRequestDeviceOptionAttempts(prefix) {
@@ -803,10 +789,11 @@ class OpenDisplayBLE {
    * Enable notifications with retry logic
    * Some devices need time for encryption to fully establish before CCCD can be written
    */
-  async enableNotificationsWithRetry(maxRetries = 5, delayMs = 400) {
+  async enableNotificationsWithRetry(maxRetries = 5, delayMs = 400, check = null) {
     let lastError = null;
     
     for (let i = 0; i < maxRetries; i++) {
+      check?.();
       try {
         await this.characteristic.startNotifications();
         if (i > 0) {
@@ -841,10 +828,11 @@ class OpenDisplayBLE {
    * Wait for encryption to be established with retries
    * Attempts to get the characteristic, which will trigger encryption if needed
    */
-  async waitForEncryptionAndGetCharacteristic(maxRetries = 5, delayMs = 400) {
+  async waitForEncryptionAndGetCharacteristic(maxRetries = 5, delayMs = 400, check = null) {
     let lastError = null;
     
     for (let i = 0; i < maxRetries; i++) {
+      check?.();
       try {
         // Try to get characteristic (this will trigger encryption if needed)
         const char = await this.service.getCharacteristic(this.characteristicUUID);
@@ -883,7 +871,7 @@ class OpenDisplayBLE {
   /**
    * Connect to GATT server
    */
-  async connectToGATT() {
+  async connectToGATT(selection = null) {
     if (!this.device) {
       throw new Error('No device selected');
     }
@@ -896,19 +884,34 @@ class OpenDisplayBLE {
 
     // Coalesce concurrent connectToGATT calls (stacked reconnect timers / listeners).
     if (this._gattConnecting) {
+      if (selection) throw new Error('Connection in progress');
       this.log('GATT connect already in progress', 'info');
       return this._gattConnecting;
     }
 
-    this._gattConnecting = this._doConnectToGATT().finally(() => {
+    this._gattConnecting = this._doConnectToGATT(selection).finally(() => {
       this._gattConnecting = null;
     });
     return this._gattConnecting;
   }
 
-  async _doConnectToGATT() {
+  async _doConnectToGATT(selection) {
+    const device = this.device;
+    const generation = this._storeConnection;
+    const check = () => {
+      if (!selection) return;
+      if (this.device !== device || generation !== this._storeConnection) selection.cancel('Connection changed');
+      selection.check();
+    };
+    const connect = async () => {
+      check();
+      const server = await device.gatt.connect();
+      check();
+      return server;
+    };
     try {
-      this.autoReconnectEnabled = true;
+      check();
+      this.autoReconnectEnabled = !selection;
 
       // Browser may still hold an open GATT link while our app state was reset
       // (failed service discovery, mid-reconnect race, etc.). Reuse it and finish
@@ -919,7 +922,7 @@ class OpenDisplayBLE {
       } else {
         this.log(`Connecting to GATT Server on: ${this.device.name || this.device.id}...`, 'info');
         this.setStatus('Connecting...', false);
-        this.gattServer = await this.device.gatt.connect();
+        this.gattServer = await connect();
         this.log('GATT Server connected', 'success');
       }
 
@@ -938,8 +941,12 @@ class OpenDisplayBLE {
       this.service = null;
       for (let attempt = 1; attempt <= 3 && !this.service; attempt++) {
         try {
-          this.service = await this.gattServer.getPrimaryService(this.serviceUUID);
+          check();
+          const service = await this.gattServer.getPrimaryService(this.serviceUUID);
+          check();
+          this.service = service;
         } catch (svcError) {
+          check();
           if (svcError.name !== 'NotFoundError' || attempt === 3) {
             if (svcError.name === 'NotFoundError') {
               this.log(
@@ -960,7 +967,7 @@ class OpenDisplayBLE {
           try {
             try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
             await new Promise(r => setTimeout(r, 600));
-            this.gattServer = await this.device.gatt.connect();
+            this.gattServer = await connect();
           } finally {
             this._gattRetrying = false;
           }
@@ -970,7 +977,9 @@ class OpenDisplayBLE {
 
       this.log('Accessing characteristic (encryption will be established if needed)...', 'info');
       try {
-        this.characteristic = await this.waitForEncryptionAndGetCharacteristic(5, 400);
+        const characteristic = await this.waitForEncryptionAndGetCharacteristic(5, 400, check);
+        check();
+        this.characteristic = characteristic;
         this.log(`Characteristic ${bluetoothUuidShortLabel(this.characteristicUUID)} found`, 'success');
       } catch (charError) {
         this.log(`Failed to get characteristic: ${charError.name} - ${charError.message}`, 'error');
@@ -982,7 +991,8 @@ class OpenDisplayBLE {
       await new Promise(resolve => setTimeout(resolve, 800));
 
       try {
-        await this.enableNotificationsWithRetry(5, 400);
+        await this.enableNotificationsWithRetry(5, 400, check);
+        check();
         // Remove first so a reconnect against Chrome's cached characteristic
         // object doesn't stack a second listener (which would process every
         // notification twice). No-op the first time / on a fresh characteristic.
@@ -990,6 +1000,7 @@ class OpenDisplayBLE {
         this.characteristic.addEventListener('characteristicvaluechanged', this._onNotification);
         this.log('Notifications started', 'success');
       } catch (notifyError) {
+        check();
         this.log(`Failed to start notifications: ${notifyError.name} - ${notifyError.message}`, 'error');
         this.log(`Error details: code=${notifyError.code}, stack=${notifyError.stack}`, 'error');
 
@@ -1010,9 +1021,13 @@ class OpenDisplayBLE {
       // Let SoftDevice / Chrome finish link-param negotiation before the first write.
       await this.delay(500);
 
+      check();
       this.isConnected = true;
       this.reconnectAttempts = 0;
       this.setStatus('Connected', true);
+
+      // The explicit claim selection owns the first write and all setup callbacks.
+      if (selection) return true;
 
       // BLE link drop invalidates the device-side crypto session. If we still have
       // a master key from before the disconnect, re-handshake before onConnect so
@@ -1045,6 +1060,12 @@ class OpenDisplayBLE {
 
       return true;
     } catch (error) {
+      if (selection) {
+        // Cancel can precede physical connection. Drain this attempt before another
+        // attempt may reuse the browser's cached GATT handle.
+        if (device.gatt.connected) device.gatt.disconnect();
+        check();
+      }
       this.handleError(error);
       throw error;
     }

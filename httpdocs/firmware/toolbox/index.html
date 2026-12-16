@@ -175,6 +175,7 @@
           <div class="tb-start__option" id="tbStartBleOption">
             <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbStartBleBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg><span id="tbStartBleLabel" class="tb-btn-label">Connect over Bluetooth</span></button>
             <p class="bt-hint" id="tbStartBleSub">Already runs OpenDisplay.</p>
+              <button type="button" class="bt-btn bt-btn--outline" id="tbStartClaim">Claim a display</button>
           </div>
         </div>
         <div id="tbStartStatus" class="toolbox-status" role="status"></div>
@@ -200,6 +201,8 @@
         <div class="panel bt-card">
           <div class="bt-card__head"><span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></span><h2>Settings</h2><p>Display, power, buttons and more.</p></div>
           <button type="button" class="bt-btn bt-btn--outline bt-btn--block" id="tbHomeEditBtn">Change settings</button>
+          <button type="button" class="bt-btn bt-btn--outline" id="tbHomeClaim">Claim a display</button>
+          <button type="button" class="bt-btn bt-btn--outline" id="tbHomeSecurity">Security</button>
           <button type="button" class="tb-link tb-card-link" id="tbHomeResetupBtn">Set it up again for different hardware</button>
           <button type="button" class="tb-link tb-card-link" id="tbHomeBackupBtn">Save the settings to a file</button>
           <button type="button" class="tb-link tb-card-link" id="tbHomeRestoreBtn">Restore settings from a file</button>
@@ -396,6 +399,8 @@
         </div>
         <div class="tb-actions">
           <a class="bt-btn bt-btn--primary" id="tbDoneTesterLink" href="../display/index.html">Send an image</a>
+          <button type="button" class="bt-btn bt-btn--outline" id="tbDoneClaim">Claim a display</button>
+          <button type="button" class="bt-btn bt-btn--outline" id="tbDoneSecurity">Security</button>
           <button type="button" class="bt-btn bt-btn--primary" id="tbDoneRestoreBtn" hidden>Connect and restore the settings</button>
           <button type="button" class="bt-btn bt-btn--outline" id="tbDoneAgainBtn">Set up another device</button>
         </div>
@@ -4235,8 +4240,7 @@ async function startSimpleAutoInstall() {
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
-    // A new display set up without a key leaves setup mode (EXIT restarts it); else a plain restart.
-    if (!(await tbLeaveSetupModeWithoutKey())) await reboot();
+    await reboot();
     await bleLib.delay(3500);
     updateProgressBar(100);
     toolboxDeviceConfigured = true;
@@ -4272,15 +4276,11 @@ async function startSimpleAutoInstall() {
   }
 }
 /** Is the connected device a firmware 3 (SEC2) one? Set once toolbox-sec2.js has probed it. */
-/** toolbox-sec2.js leaveSetupModeWithoutKey, when loaded: true when the display was told to leave setup mode. */
-async function tbLeaveSetupModeWithoutKey() {
-  return typeof TbSec2 !== 'undefined' && TbSec2.leaveSetupModeWithoutKey ? TbSec2.leaveSetupModeWithoutKey() : false;
-}
 function tbDeviceSec2() {
   return !!(bleLib && bleLib.sec2Link && bleLib.sec2Link.mode === 'sec2');
 }
 /**
- * Should a display in claim mode be claimed (protected by a key)? The "Protect with an
+ * Should the setup screen suggest claiming this display (protected by a key)? The "Protect with an
  * encryption key" switch says so, and WiFi needs a key. Read by toolbox-sec2.js.
  */
 function tbWantsKey() {
@@ -4334,15 +4334,13 @@ function showDone(kind) {
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
-    // Firmware 3: the claim follows the restart (toolbox-sec2.js, on the reconnect); its key
-    // replaces this text's promise once it is made.
     text.textContent = tbInstallBurned && !tbClaimedKeyHex
-      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.'
+      ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.'
       : !tbDeviceSec2() || tbClaimedKeyHex
       ? 'It restarts in a moment.'
       : tbWantsKey()
-      ? 'It restarts in a moment. Then confirm what the display shows to claim it; its key appears here.'
-      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, put it into claim mode (switch it off and on twice) and press Security.';
+      ? 'It restarts in a moment. Then choose Claim a display and enter the newly refreshed code. Its key appears here.'
+      : 'It restarts in a moment. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.';
     tbRenderDoneKey();
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     tester.textContent = 'Send an image';
@@ -5552,6 +5550,14 @@ async function tbConnectBluetooth() {
     return;
   }
   tbConnectTarget = null;
+  const session = bleLib?.sec2Link?.session;
+  if (session?.status?.claimed && !session.hasSession) {
+    tbClearBusy(row);
+    updateStartScreen();
+    say('Ownership unconfirmed. Reconnect to continue.', 'error');
+    if (bleLib.isConnected) await bleLib.disconnect();
+    return;
+  }
   if (tbSharedConfig) {
     tbClearBusy(row);
     updateStartScreen();
@@ -6030,14 +6036,6 @@ function initToolboxUi() {
       const newKey = tbSyncKeyAfterWrite();
       editorMarkClean();
       renderEditor();
-      // A new display written here without a key would stay in setup mode and refuse images for up
-      // to 10 minutes; end it as simple setup does (EXIT restarts the display with the new settings).
-      if (!newKey && await tbLeaveSetupModeWithoutKey()) {
-        document.getElementById('editorRestart').hidden = true;
-        tbFlash('Written. The display left setup mode and restarts with the new settings.', 'info');
-        updateEditorChanges();
-        return;
-      }
       document.getElementById('editorRestart').hidden = false;
       document.getElementById('editorRestartText').textContent = newKey && newKey !== oldKey
         ? 'Written. After the restart it uses the new encryption key; this browser remembers it.'
@@ -6063,6 +6061,7 @@ loadYamlFromFile();
 tbWatchBluetooth();
 </script>
 <script src="/js/toolbox-v3.js"></script>
+<script src="/js/noble-p256.min.js"></script>
 <script src="/js/od-sec2.js"></script>
 <script src="/js/od-sec2-policy.js"></script>
 <script src="/js/od-store-bindings.js"></script>
@@ -6070,7 +6069,6 @@ tbWatchBluetooth();
 <script src="/js/od-sec2-session.js"></script>
 <script src="/js/ble-sec2.js"></script>
 <script src="/js/od-texts.js"></script>
-<script src="/js/od-wizard.js"></script>
 <script src="/js/od-setup-url.js"></script>
 <script src="/js/sec2-downgrade.js"></script>
 <script src="/js/toolbox-sec2.js"></script>
