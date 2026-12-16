@@ -294,16 +294,18 @@ test('reopen a complete promoted snapshot when cancellation races storage readba
 });
 
 test('malformed, uncorrelated and bad-tag FINISH pause a frozen pass, only correlated AUTH_FAILED advances', async () => {
-  for (const fault of ['bad_tag', 'wrong_sub', 'split', 'auth_failed']) {
+  for (const fault of ['bad_tag', 'wrong_sub', 'split', 'malformed', 'auth_failed']) {
     const store = new KeyStore({ storage: memoryStorage() });
     store.pending(name, A.uid, A.transaction, A.owner);
     store.pending(name, B.uid, B.transaction, B.owner);
     const t = new RefTransport(new RefDevice({ uid: h(B.uid), kDev: h(B.owner) }));
     const s = new Sec2Session({ transport: t, keyStore: store, name });
+    t.close = () => { t.connected = false; };
     t.tamper = f => {
       if (f[1] !== 86 || f[2] !== 2) return f;
       if (fault === 'bad_tag') f[4] ^= 1;
       if (fault === 'split') f[3] = 0;
+      if (fault === 'malformed') return h('ff560201');
       if (fault === 'wrong_sub') return h('ff560107');
       if (fault === 'auth_failed') return h('ff560207');
       return f;
@@ -311,7 +313,18 @@ test('malformed, uncorrelated and bad-tag FINISH pause a frozen pass, only corre
     await assert.rejects(s.authenticate());
     assert.equal(store.get(name).pass.cursor, fault === 'auth_failed' ? 2 : 0);
     assert.equal(store.get(name).candidates.length, 2);
-    if (fault === 'auth_failed') {
+    if (fault !== 'auth_failed') {
+      assert.equal(t.connected, false);
+      const sent = t.sent.length;
+      t.queue.push(h('ff560207'));
+      await assert.rejects(s.authenticate(), { code: 'disconnected' });
+      assert.equal(t.sent.length, sent);
+      assert.equal(store.get(name).pass.cursor, 0);
+      const fresh = new RefTransport(new RefDevice({ uid: h(B.uid), kDev: h(B.owner) }));
+      fresh.queue.push(h('ff560207'));
+      const resumed = new Sec2Session({ transport: fresh, keyStore: store, name });
+      assert.equal((await resumed.authenticate()).key, B.owner);
+    } else {
       const resumed = new Sec2Session({ transport: t, keyStore: store, name });
       await assert.rejects(resumed.authenticate(), { code: 'exhausted' });
       t.tamper = null;
@@ -334,4 +347,13 @@ test('preserve pending identity on an address mismatch, including an old format-
   assert.equal((await open(B)).key, B.owner);
   await assert.rejects(open(C), { code: 'wrong_uid' });
   assert.equal(store.get(name).confirmed, B.owner);
+});
+test('legacy unknown START is unsupported, silence remains unclassified', async () => {
+  for (const reply of [true, false]) {
+    const r = rig();
+    r.dev.receive = async () => reply ? [h('ff5a')] : [];
+    await assert.rejects(r.run(), { code: reply ? 'unsupported' : 'timeout' });
+    assert.deepEqual(r.t.sent.map(f => hex(f)), [expected.start]);
+    assert.equal(r.store.get(name), null);
+  }
 });

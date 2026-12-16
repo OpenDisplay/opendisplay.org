@@ -133,6 +133,7 @@
       this.t = transport; this.store = keyStore; this.name = name;
       this.maxFrame = Math.min(maxFrame, frameLimit(mtu));
       this.generation = 0;
+      this.loginFailures = 0;
       this.sleep = sleep; this.log = log; this.now = now; this.budget = budget;
       this.mode = null;          // 'sec2' | 'v1' after select()
       this.status = null;        // last parsed SEC_STATUS (advisory, unauthenticated)
@@ -221,8 +222,10 @@
       const generation = this.generation;
       const check = () => {
         selection?.check();
-        if (generation !== this.generation || this.t.connected === false) fail('disconnected');
+        if (this.retired || generation !== this.generation || this.t.connected === false) fail('disconnected');
       };
+      check();
+      if (this.loginFailures >= KS.MAX_TRY) fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
       this.checkLink();
       const st = this.status || await this.readStatus();
       if (!st) fail('no_status');
@@ -233,8 +236,9 @@
       const expectedUid = store.deviceUid(this.t.deviceId);
       if (expectedUid && st.uidHex !== expectedUid) fail('wrong_uid');
       await store.locked(() => { check(); store.bind(this.name, st.uidHex); store.importV1(this.name); });
-      for (let i = 0; i < KS.MAX_TRY; i++) {
-        const ticket = await store.locked(() => { check(); return store.recovery(this.name, st.uidHex, restart && !i); });
+      while (this.loginFailures < KS.MAX_TRY) {
+        const ticket = await store.locked(() => { check(); return store.recovery(this.name, st.uidHex, restart); });
+        restart = false;
         if (!ticket) fail('no_key', 'not_authorised', 'No saved credential');
         if (ticket.exhausted) fail('exhausted', null, 'Ownership unconfirmed');
         try {
@@ -243,8 +247,17 @@
           check();
           return this._activate(r, ticket.key);
         } catch (e) {
+          const refusal = e instanceof S.Sec2Error;
+          if (!refusal || (e.sub === S.AUTH_SUB.FINISH && e.err !== S.SEC_ERR.AUTH_FAILED)) {
+            // Without a correlated refusal the next FINISH on this link is ambiguous.
+            this.retired = true;
+            this.onDisconnect();
+            this.t.close?.();
+            throw e;
+          }
           check();
-          if (e instanceof S.Sec2Error && e.sub === S.AUTH_SUB.FINISH && e.err === S.SEC_ERR.AUTH_FAILED) {
+          if (e.sub === S.AUTH_SUB.FINISH && e.err === S.SEC_ERR.AUTH_FAILED) {
+            this.loginFailures++;
             await store.locked(() => { check(); store.settle(ticket, 'advance'); });
             continue;
           }
@@ -256,6 +269,8 @@
       fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
     }
     _activate(r, key) {
+      this.mode = 'sec2';
+      this.loginFailures = 0;
       this._openRecordLayer(r.keys, r.timeoutS);
       this.key = key; this.keyLegacy = r.keyLegacy;
       this.gatedWithoutSession = this.feSeen = 0;
@@ -364,10 +379,9 @@
           const r = await this._authOnce(cc.uid, key, op);
           await store.locked(() => { op.check(); store.settle(op.ticket, 'verified', this.t.deviceId); });
           op.check();
-          this.mode = 'sec2';
           this.status = { ...st, uid: cc.uid, uidHex, claimed: true, unclaimed: false,
             state: S.STATE.CLAIMED, stateName: 'CLAIMED', sessionActive: true, eligibility: 3 };
-          return this._activate(r, key);
+          return { ...this._activate(r, key), installed: true };
         }
       } finally { cc.clear(); }
     }
@@ -634,6 +648,7 @@
       }
     }
     async _exchange(cmd, sub, body, op) {
+      if (cmd === S.OP.AUTH && sub === S.AUTH_SUB.HELLO) await this.t.drain?.();
       const send = () => {
         this.checkLink(cmd === 0x5a || !!op.ticket);
         op.check();
@@ -650,9 +665,13 @@
       } else await send();
       op.check();
       const remaining = op.selection?.remaining() ?? Infinity;
-      const fr = await this._receive(isFrom(cmd), cmd === 0x5a ? remaining : Math.min(remaining, HANDSHAKE_TIMEOUT_MS));
+      const from = isFrom(cmd);
+      const match = cmd === S.OP.AUTH ? f => from(f) && f[2] === sub : from;
+      const fr = await this._receive(match, cmd === 0x5a ? remaining : Math.min(remaining, HANDSHAKE_TIMEOUT_MS));
       op.check();
       if (!fr) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'No response');
+      if (cmd === S.OP.CLAIM && sub === S.CLAIM_SUB.START && fr[0] === 0xff && fr.length === 2)
+        fail('unsupported', null, 'Unsupported Bluetooth operation');
       if (fr[0] === 0xff && fr.length === 4 && fr[2] === sub) {
         if (fr[3] === S.SEC_ERR.UNSUPPORTED) fail('unsupported', null, 'Unsupported Bluetooth operation');
         throw new S.Sec2Error(fr[3], sub);

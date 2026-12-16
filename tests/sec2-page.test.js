@@ -19,7 +19,7 @@ vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'ble-common.js'), 'utf8') 
 
 const NAME = 'OD1A2B3C';
 const KEY = new Uint8Array(16).fill(0x42);
-function setup(devOpts, { keys = [], ask = null, confirmDowngrade = null } = {}) {
+function setup(devOpts, { keys = [], ask = null, recover = null, confirmDowngrade = null } = {}) {
   const dev = new RefDevice(Object.assign({ uid: S.hexToBytes('0102030405060708') }, devOpts));
   const ble = new ctx.OD({});
   const logs = [];
@@ -42,7 +42,7 @@ function setup(devOpts, { keys = [], ask = null, confirmDowngrade = null } = {})
   const keyStore = new KS.KeyStore({ storage: KS.memoryStorage() });
   for (const k of keys) keyStore.addCandidate(NAME, k);
   const asked = [];
-  const opts = { keyStore, ask: async again => { asked.push(again); return ask ? ask(again) : null; } };
+  const opts = { keyStore, recover, ask: async again => { asked.push(again); return ask ? ask(again) : null; } };
   if (confirmDowngrade) opts.confirmDowngrade = confirmDowngrade;
   ctx.OD.secureOnConnect = b => Page.secure(b, opts);
   const v1Login = () => written.some(f => f[0] === 0x00 && f[1] === 0x50);
@@ -62,13 +62,14 @@ test('H4: a claimed 3.x device gets a sealed session with the stored key; no v1 
   assert.equal(r.v1Login(), false, 'never 0x0050');
 });
 
-test('H4: no stored key: the page asks; a wrong key asks again, a cancel fails without falling back to v1', async () => {
+test('H4: no stored key: the page asks; a wrong key offers explicit recovery, a cancel fails without falling back to v1', async () => {
   const right = setup({ kDev: KEY }, { ask: () => S.bytesToHex(KEY) });
   assert.equal(await right.secure(), 'sec2');
   assert.deepEqual(right.asked, [false]);
   const wrong = setup({ kDev: KEY }, { ask: again => (again ? null : 'ab'.repeat(16)) });
   assert.equal(await wrong.secure(), 'failed');
-  assert.deepEqual(wrong.asked, [false, true]);
+  assert.deepEqual(wrong.asked, [false]);
+  assert.ok(wrong.logs.some(([, m]) => m === 'Ownership unconfirmed'));
   assert.ok(wrong.ble.sec2Link, 'the link stays attached: nothing speaks v1 to it');
   await assert.rejects(wrong.ble.ensureAuthenticated(() => KEY), /Encryption key required/);
   assert.equal(wrong.v1Login(), false);
@@ -163,4 +164,25 @@ test('the downgrade warning: a big Cancel first, a small Ignore; only offered fo
   dlg.oncancel({ preventDefault() {} });
   assert.equal(await p, false, 'Escape is Cancel');
   assert.equal(await D.ask({ doc: null, name: 'X', fw: { major: 2, text: '2.0.0' } }), false);
+});
+
+test('explicit recovery can supply a replacement, declining preserves the exhausted pass', async () => {
+  for (const confirmed of [false, true]) {
+    let offers = 0;
+    const r = setup({ kDev: KEY }, { keys: ['ab'.repeat(16)],
+      recover: () => { offers++; return confirmed; }, ask: () => S.bytesToHex(KEY) });
+    assert.equal(await r.secure(), confirmed ? 'sec2' : 'failed');
+    assert.equal(offers, 1);
+    assert.deepEqual(r.asked, confirmed ? [true] : []);
+    if (confirmed) assert.equal(r.keyStore.get(NAME).confirmed, S.bytesToHex(KEY));
+    else assert.equal(r.keyStore.get(NAME).pass.cursor, 1);
+  }
+});
+
+test('recovery pause preserves a frozen cursor without offering a fresh pass', async () => {
+  const r = setup({ kDev: KEY }, { keys: [KEY, ...['01', '02', '03'].map(x => x.repeat(16))],
+    recover: () => assert.fail('still paused') });
+  assert.equal(await r.secure(), 'failed');
+  assert.equal(r.keyStore.get(NAME).pass.cursor, 3);
+  assert.deepEqual(r.asked, []);
 });

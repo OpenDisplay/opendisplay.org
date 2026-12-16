@@ -64,7 +64,7 @@
    * (session open), 'open' (SEC2, not claimed: no session needed) or 'failed' (SEC2, but no
    * session: the link stays attached so nothing falls back to v1).
    * @param {object} ble OpenDisplayBLE
-   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
+   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, recover?:()=>Promise<boolean>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
    */
   async function secure(ble, o = {}) {
     if (!ble || !ble.isConnected) return 'v1';
@@ -125,11 +125,11 @@
     if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
     const ask = o.ask || (again => defaultAsk(ble, again));
     let again = false;
-    for (let tries = 0; tries < 4; tries++) {
+    for (let tries = 0; tries < 2; tries++) {
       if (again || !ks.hasAnyKey(name)) {
         const typed = await ask(again);
-        if (!typed || !KS.normKey(typed)) { ble.log(txt('not_authorised'), 'error'); return 'failed'; }
-        await ks.locked(() => ks.addCandidate(name, typed, 'user'));
+        if (typed == null || (!KS.normKey(typed) && !(again && typed === ''))) return 'failed';
+        if (typed) await ks.locked(() => ks.addCandidate(name, typed, 'user'));
       }
       try {
         await link.own(s => s.authenticate({ restart: again }));
@@ -138,7 +138,10 @@
       } catch (e) {
         if (e.code === 'busy') { ble.log(txt('busy_retry'), 'warning'); return 'failed'; }
         if (e.code !== 'exhausted') { ble.log('Secure session failed: ' + e.message, 'error'); return 'failed'; }
-        link.session.status = null;   // the device keeps the link after AUTH_FAILED
+        ble.log('Ownership unconfirmed', 'warning');
+        const recover = o.recover || (() => g.confirm?.('Ownership unconfirmed. Recover ownership? Enter a replacement key or leave it blank to retry saved credentials.'));
+        if (again || !(await recover())) return 'failed';
+        link.session.status = null;
         again = true;
       }
     }

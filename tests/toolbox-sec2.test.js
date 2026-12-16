@@ -64,6 +64,13 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
       return d;
     }
   };
+  const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
+  for (const section of ['Start', 'Home', 'Done']) {
+    const content = html.split('id="toolbox' + section + '"')[1].split('</section>')[0];
+    for (const [, id] of content.matchAll(/<button [^>]*id="(tb\w+(?:Claim|Security))"/g)) {
+      const button = el('button'); button.id = id; byId.set(id, button);
+    }
+  }
   const panel = el('div'); panel.id = 'bleConnectionPanel'; byId.set('bleConnectionPanel', panel);
   const np = el('input'); np.id = 'namePrefix'; np.value = 'OD'; const npWrap = el('div'); npWrap.appendChild(np); byId.set('namePrefix', np); body.appendChild(npWrap);
   const storage = new Map();
@@ -557,7 +564,7 @@ test('direct selection uses one chooser offline, one dialog, local validation an
     assert.equal(S.bytesToHex(f), v.submit);
     return [S.u8(v.proof || v.mismatch)];
   };
-  const result = w.TbSec2.claim();
+  const result = ctx.document.getElementById('tbStartClaim').onclick();
   for (let i = 0; i < 3; i++) {
     await new Promise(resolve => setImmediate(resolve));
     const dlg = ctx.document.body.children.find(x => x.tag === 'dialog');
@@ -589,5 +596,99 @@ test('unknown browser capacity and refused persistence block before the chooser'
     if (persisted) delete w.ble.wholeValueLimits;
     assert.equal(await w.TbSec2.claim(), false);
     assert.equal(calls, 0);
+  }
+});
+
+test('Toolbox Security recovers an exhausted pass with a replacement key', async () => {
+  const key = '42'.repeat(16);
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+    () => ({ button: 'recover' }),
+    dlg => { assert.match(dlg.text(), /Ownership unconfirmed/); return { button: 'ok', value: key }; }
+  ] });
+  const store = w.TbSec2.keyStore();
+  store.addCandidate(NAME, 'ab'.repeat(16));
+  await w.connect();
+  assert.equal(store.get(NAME).pass.cursor, 1);
+  assert.ok(w.flashes.some(m => /Ownership unconfirmed/.test(m)));
+  await w.ctx.document.getElementById('tbHomeSecurity').onclick();
+  assert.equal(store.get(NAME).confirmed, key);
+  assert.equal(w.ble.sec2Link.sealed, true);
+});
+
+test('Toolbox pause cannot bypass the per-link limit or replace the frozen pass', async () => {
+  const key = '42'.repeat(16);
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ button: 'recover' })] });
+  const store = w.TbSec2.keyStore();
+  for (const k of [key, '01'.repeat(16), '02'.repeat(16), '03'.repeat(16)]) store.addCandidate(NAME, k);
+  await w.connect();
+  const pass = store.get(NAME).pass;
+  assert.equal(pass.cursor, 3);
+  await w.ctx.document.getElementById('tbDoneSecurity').onclick();
+  assert.deepEqual(store.get(NAME).pass, pass);
+  assert.equal(w.shown.length, 1);
+});
+
+function gattDevice(ble) {
+  const characteristic = ble.characteristic;
+  Object.assign(characteristic, { async startNotifications() {}, removeEventListener() {}, addEventListener() {} });
+  const gatt = {
+    connected: false,
+    async connect() { this.connected = true; return this; },
+    disconnect() { this.connected = false; },
+    async getPrimaryService() { return { getCharacteristic: async () => characteristic }; }
+  };
+  return { id: 'synthetic', name: NAME, gatt, addEventListener() {}, removeEventListener() {} };
+}
+
+test('done and home actions keep ordinary recovery distinct from installation', async () => {
+  for (const id of ['tbDoneClaim', 'tbHomeClaim']) {
+    const key = '42'.repeat(16);
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    ble.isConnected = false;
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
+    w.TbSec2.keyStore().addCandidate(NAME, key);
+    let installed = 0;
+    ctx.tbOnClaimed = () => { installed++; };
+    assert.equal(await ctx.document.getElementById(id).onclick(), true, w.flashes.join(' '));
+    assert.equal(installed, 0);
+    assert.equal(ble.sec2Link.mode, 'sec2');
+    assert.equal(ble.sec2Link.sealed, true);
+    assert.deepEqual(w.flashes, ['Secure session open']);
+  }
+});
+
+test('cancel during connect or service lookup drains only the late selected GATT link', async () => {
+  for (const phase of ['connect', 'service', 'reject']) {
+    const w = world({ dev: new RefDevice({}), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    const pending = Promise.withResolvers();
+    let connects = 0, lookups = 0;
+    device.gatt.connect = async function () {
+      connects++;
+      if (phase === 'connect') await pending.promise;
+      this.connected = true;
+      return this;
+    };
+    device.gatt.getPrimaryService = async () => {
+      lookups++;
+      await pending.promise;
+      throw Object.assign(new Error('stale'), { name: phase === 'reject' ? 'NetworkError' : 'NotFoundError' });
+    };
+    ble.isConnected = false;
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
+    const result = ctx.document.getElementById('tbDoneClaim').onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    const attempt = ble._gattConnecting;
+    ctx.document.body.children.find(x => x.tag === 'dialog').oncancel();
+    assert.equal(await result, false);
+    pending.resolve();
+    await assert.rejects(attempt, { code: 'cancelled' });
+    assert.equal(device.gatt.connected, false);
+    assert.equal(ble.isConnected, false);
+    assert.equal(lookups, phase === 'connect' ? 0 : 1);
+    assert.equal(connects, 1);
   }
 });

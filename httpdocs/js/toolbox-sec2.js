@@ -161,8 +161,11 @@
   /** Ask for a key and add it as a candidate. False on cancel. */
   async function askForKey(again) {
     const name = deviceName();
-    const v = await ask({ title: 'This display is claimed', lines: [again ? txt('not_authorised') : 'Enter its key to continue.'],
-      input: { label: 'Key', placeholder: '32 hex characters' }, buttons: [CANCEL, { id: 'ok', label: 'Unlock', primary: true }] });
+    const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
+      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
+      input: { label: 'Key', placeholder: '32 hex characters' },
+      buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
+    if (again && v && !v.value.trim()) return true;
     if (!v || !KS.normKey(v.value)) return false;
     await keyStore().locked(() => keyStore().addCandidate(name, v.value, 'user'));
     return true;
@@ -282,22 +285,21 @@
     if (linkKey) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
     if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
-    for (let tries = 0; tries < 4; tries++) {
-      if (!s.hasAnyKey(name) && !(await askForKey(false))) return false;
-      try {
-        const a = await link.own(ss => ss.authenticate({ restart }));
-        addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
-        await maybeRotate();
-        return true;
-      } catch (e) {
-        if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); return false; }
-        if (e.code !== 'not_authorised') { addLog('Secure session failed: ' + e.message, 'error'); tbFlash(e.textKey ? txt(e.textKey) : e.message); return false; }
-        if (!(await askForKey(true))) { tbFlash(txt('not_authorised') + ' ' + txt('factory_reset')); return false; }
-        // Reconnect-free retry: the device keeps the link after AUTH_FAILED.
-        link.session.status = null;
-      }
+    const pass = s.get(name)?.pass;
+    if (restart && pass && pass.cursor === pass.ids.length && !(await askForKey(true))) return false;
+    if (!s.hasAnyKey(name) && !(await askForKey(false))) return false;
+    try {
+      const a = await link.own(ss => ss.authenticate({ restart }));
+      addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
+      await maybeRotate();
+      return true;
+    } catch (e) {
+      if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); return false; }
+      addLog('Secure session failed: ' + e.message, 'error');
+      tbFlash(e.code === 'exhausted' ? 'Ownership unconfirmed. Choose Recover ownership in Security.' :
+        e.textKey ? txt(e.textKey) : e.message);
+      return false;
     }
-    return false;
   }
 
   /**
@@ -433,8 +435,13 @@
       selection.check();
       ble.device = device;
       device.addEventListener('gattserverdisconnected', ble._onDisconnect);
-      selection.close = () => ble.disconnect();
+      const generation = ble._storeConnection;
+      selection.close = () => {
+        if (ble.device === device && ble._storeConnection === generation) return ble.disconnect();
+      };
       for (let attempt = 0; ; attempt++) {
+        if (ble.device !== device) selection.cancel('Connection changed');
+        selection.check();
         try { await selection.wait(ble.connectToGATT(selection)); break; }
         catch (e) {
           selection.check();
@@ -448,6 +455,12 @@
       const res = await current.own(ss => ss.claim(ui, selection));
       ui.close(); ui = null;
       selection = null;
+      const startStatus = root.document.getElementById('tbStartStatus');
+      if (startStatus) startStatus.textContent = '';
+      if (!res.installed) {
+        addLog('Secure session open', 'success'); tbFlash('Secure session open', 'info');
+        return true;
+      }
       addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
       if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
       if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
@@ -633,8 +646,16 @@
       addLog('Security: ' + m, 'error'); tbFlash(m);
     });
     bar.appendChild(b);
+    for (const id of ['tbHomeSecurity', 'tbDoneSecurity']) {
+      const action = doc.getElementById(id);
+      if (action) action.onclick = b.onclick;
+    }
   }
   function addClaimButton() {
+    for (const id of ['tbStartClaim', 'tbHomeClaim', 'tbDoneClaim']) {
+      const action = root.document?.getElementById(id);
+      if (action) action.onclick = () => claim(id !== 'tbStartClaim' && bleLib?.isConnected && bleLib.device?.id ? bleLib.device : null);
+    }
     const bar = root.document?.getElementById('bleConnectionPanel');
     if (!bar) return;
     const button = root.document.createElement('button');

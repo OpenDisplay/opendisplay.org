@@ -444,3 +444,28 @@ test('L2: the firmware version patch comes after the SHA, not from the SHA lengt
   s._plainRequest = async () => Uint8Array.of(0x00, 0x43, 3, 1, 2, 0x61, 0x62);
   assert.equal((await s.readFirmwareVersion()).text, '3.1.0');
 });
+
+test('rotation preserves a concurrent tab’s frozen active ID and cursor', async () => {
+  for (const advanced of [false, true]) {
+    const old = '42'.repeat(16);
+    const r = rig({ kDev: S.u8(old) });
+    r.store.addCandidate(NAME, old);
+    await r.s.select();
+    await r.s.authenticate();
+    const other = new KS.KeyStore({ storage: r.storage });
+    const send = r.tr.send.bind(r.tr);
+    let frozen;
+    r.tr.send = async frame => {
+      if (frame[1] === 0x57 && r.store.get(NAME).candidates.some(c => c.source === 'pending-rotate')) {
+        frozen = other.recovery(NAME, S.bytesToHex(UID));
+        if (advanced) other.settle(frozen, 'advance');
+      }
+      await send(frame);
+    };
+    const rotated = await r.s.rotate();
+    assert.throws(() => other.settle(frozen, 'verified'));
+    const resumed = new KS.KeyStore({ storage: r.storage }).recovery(NAME, S.bytesToHex(UID));
+    assert.equal(resumed.key, advanced ? rotated.key : old);
+    assert.equal((await r.s.authenticate()).key, rotated.key);
+  }
+});

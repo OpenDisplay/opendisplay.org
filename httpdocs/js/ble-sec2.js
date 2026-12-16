@@ -42,12 +42,19 @@
           // must supply both directions for this exact subscription and link.
           return ble.wholeValueLimits?.(connection, characteristic);
         },
+        async drain() {
+          await ble._rxChain;
+          self.queue = [];
+        },
         close() { if (current()) return ble.disconnect(); },
         get connected() { return current(); },
         async send(frame) {
           if (!current()) throw new Error('Not connected');
           if (frame[1] === S.OP.CLAIM || frame[1] === S.OP.AUTH) {
-            if (self.queue.some(f => f[1] === frame[1])) throw new Error('Unexpected handshake reply');
+            if (frame[1] === S.OP.AUTH) {
+              self.authSub = frame[2];
+              self.queue = self.queue.filter(f => f[1] !== S.OP.AUTH);
+            } else if (self.queue.some(f => f[1] === frame[1])) throw new Error('Unexpected handshake reply');
             return characteristic.writeValueWithResponse(S.u8(frame));
           }
           await ble.writeCommandValue(S.u8(frame));
@@ -83,7 +90,7 @@
     async own(fn) {
       if (this.tapActive) throw new Error('Secure operation already in progress');
       this.tapActive++;
-      try { return await fn(this.session); } finally { this.tapActive--; this.queue = []; }
+      try { return await fn(this.session); } finally { this.tapActive--; this.authSub = null; this.queue = []; }
     }
 
     async outgoing(cmd) {
@@ -94,6 +101,7 @@
     async incoming(bytes) {
       const b = S.u8(bytes);
       if (this.tapActive > 0) {
+        if ((b[0] === 0 || b[0] === 0xff) && b[1] === S.OP.AUTH && b[2] !== this.authSub) return null;
         if (this._feedWaiters(b)) return null;
         // Not for a waiter yet: keep raw frames briefly for the next receive() call.
         this.queue.push(Uint8Array.from(b));

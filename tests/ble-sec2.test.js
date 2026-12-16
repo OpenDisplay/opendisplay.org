@@ -135,3 +135,20 @@ test('with fewer refusals a link error is "not authorised" only once the disconn
   r.ble.isConnected = false;
   assert.equal(sess.refusedAway(), true);
 });
+
+test('drain pending notifications and ignore out-of-phase FINISH during HELLO', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const r = setup({ kDev });
+  r.store.addCandidate(NAME, kDev);
+  const send = r.ble.characteristic.writeValueWithResponse.bind(r.ble.characteristic);
+  r.ble.characteristic.writeValueWithResponse = async frame => {
+    if (frame[2] === 1) await r.link.incoming(S.u8('ff560207'));
+    return send(frame);
+  };
+  await r.link.own(async s => {
+    await s.select();
+    await r.link.incoming(S.u8('ff560107'));
+    assert.equal((await s.authenticate()).key, S.bytesToHex(kDev));
+  });
+  assert.equal(r.link.sealed, true);
+});

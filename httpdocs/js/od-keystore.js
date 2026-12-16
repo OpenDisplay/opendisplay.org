@@ -355,9 +355,17 @@
       const k = normKey(newKey);
       if (!k) throw new TypeError('invalid key');
       return this._update(name, rec => {
-        const others = rec.candidates.filter(c => c.key !== k && c.key !== rec.confirmed);
         const staged = rec.candidates.find(c => c.key === k) || { key: k, source: 'pending-rotate', added: this.now() };
-        const old = rec.confirmed && rec.confirmed !== k ? [{ key: rec.confirmed, source: 'pre-rotation', added: this.now() }] : [];
+        const others = rec.candidates.filter(c => c !== staged);
+        const old = rec.confirmed && rec.confirmed !== k
+          ? [{ key: rec.confirmed, source: 'pre-rotation', added: this.now(), id: crypto.randomUUID() }] : [];
+        // Another tab can freeze a pass between staging and the sealed ACK.
+        // Preserve its order and cursor as the active credential moves.
+        if (rec.pass && rec.pass.ids.includes('active')) {
+          const moved = old[0] || staged;
+          moved.id ||= crypto.randomUUID();
+          rec.pass.ids = rec.pass.ids.map(id => id === 'active' ? moved.id : id);
+        }
         rec.confirmed = null;
         rec.candidates = [staged, ...old, ...others];
         return rec;
