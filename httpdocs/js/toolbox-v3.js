@@ -585,7 +585,7 @@ function tbResetStoreBindings(disconnected = false) {
 function tbRenderStoreBindings(message) {
   const panel = document.getElementById('tbStoreBindings');
   if (!panel) return;
-  panel.hidden = tbDeviceGeneration() !== 'v3' || !(tbDeviceIdent?.protoMinor >= 15) || !tbStandardPermissions().configWrite;
+  panel.hidden = tbDeviceGeneration() !== 'v3' || !(tbDeviceIdent?.protoMinor >= 10) || !tbStandardPermissions().configWrite;
   if (panel.hidden) return;
   const controls = document.getElementById('tbStoreBindingChoices');
   controls.replaceChildren();
@@ -656,7 +656,7 @@ async function tbGuardStorageBindings(bytes, edit) {
   const B = OpenDisplayStoreBindings;
   const candidate = OpenDisplaySec2Policy.walk(bytes);
   const hasBinding = candidate.packets.some(packet => packet.type === B.TYPE);
-  if (!edit && !hasBinding && !tbKnownStoreBinding && !(tbDeviceIdent?.protoMinor >= 15)) return bytes;
+  if (!edit && !hasBinding && !tbKnownStoreBinding && !(tbDeviceIdent?.protoMinor >= 10)) return bytes;
   const generation = tbBindingsGeneration;
   let current;
   try { current = await tbReadRawConfig(); } catch (error) {
@@ -777,7 +777,7 @@ function tbRenderSlideshowSources() {
   const el = id => document.getElementById(id);
   const panel = el('tbSlideshowSources');
   if (!panel) return;
-  panel.hidden = !tbConnected() || !(tbDeviceIdent?.protoMinor >= 15);
+  panel.hidden = !tbConnected() || !(tbDeviceIdent?.protoMinor >= 10);
   if (panel.hidden) return;
 
   const { SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX } = OpenDisplayStores;
@@ -857,7 +857,7 @@ function tbRenderSlideshowSources() {
 }
 
 async function tbReadSlideshowSources() {
-  if (tbSourcesOperation || !tbConnected() || !(tbDeviceIdent?.protoMinor >= 15)) return;
+  if (tbSourcesOperation || !tbConnected() || !(tbDeviceIdent?.protoMinor >= 10)) return;
   const client = bleLib.stores;
   if (tbSlideshowSourceClientBusy(client)) return;
   const operation = tbSourcesOperation = { message: 'Reading slideshow sources…' };

@@ -25,7 +25,7 @@ const vector = (name, options = {}) => {
   if (options.editReply) options.editReply(reply);
   return { request, reply, ...options };
 };
-const ident = (flags = 0x18, minor = 15) => ({
+const ident = (flags = 0x18, minor = 10) => ({
   request: bytes('00 46'), reply: Uint8Array.of(0, 0x46, minor, 1, 0, flags), unsealed: true
 });
 const inventory = ['inventory_page', 'inventory_tail'].map(name => vector(name, { limit: 32 }));
@@ -72,10 +72,49 @@ function slotInfo(slot, state = SLOT_STATE.FREE, { mode = 0, passes = 0, availab
   return { request: req, reply };
 }
 
-test('old peer never receives STORE and a zero-store LIST ACK still enables discovery', async () => {
-  const old = peer([{ ...vector('old_peer'), unsealed: true }], { sealed: false });
+test('level 9 skips STORE and can still clear config', async () => {
+  const old = peer([{ ...vector('old_peer'), unsealed: true },
+    { request: bytes('00 45'), reply: bytes('00 45') }], { sealed: false });
   assert.equal(await old.client.discover(), null);
+  await old.ble.clearConfig();
+  assert.deepEqual(old.writes, [bytes('00 46'), bytes('00 45')]);
   old.done();
+});
+
+test('level 10 without STORE support leaves config available and storage disabled', async () => {
+  const { client, ble, done } = peer([ident(0),
+    { request: bytes('00 58 01 00 20'), reply: bytes('FF 58') },
+    { request: bytes('00 45'), reply: bytes('00 45') }], { sealed: false });
+  assert.equal(await client.discover(), null);
+  await assert.rejects(client.info(0), /Discover storage/);
+  await ble.clearConfig();
+  done();
+});
+
+test('silent or malformed LIST leaves config usable but blocks STORE until reconnect', async () => {
+  for (const reply of [null, bytes('00 58 01 00')]) {
+    const { client, ble, writes, done } = peer([ident(0),
+      { request: bytes('00 58 01 00 20'), reply },
+      { request: bytes('00 45'), reply: bytes('00 45') },
+      ident(0), ...inventory], { sealed: false });
+    assert.equal(await client.discover(), null);
+    assert.equal(ble.isConnected, true);
+    await ble.clearConfig();
+    await ble.handleNotification(event(vector('empty_inventory').reply));
+    assert.equal(await client.discover(), null);
+    await assert.rejects(client.info(0), /Discover storage/);
+    assert.deepEqual(writes, [bytes('00 46'), bytes('00 58 01 00 20'), bytes('00 45')]);
+
+    const characteristic = ble.characteristic;
+    await ble.disconnect();
+    ble.characteristic = characteristic;
+    ble.isConnected = true;
+    assert.deepEqual((await client.discover()).ids, [2, 7, 254]);
+    done();
+  }
+});
+
+test('a zero-store LIST ACK still enables discovery', async () => {
   const empty = peer([ident(0), vector('empty_inventory', { limit: 32 })], { sealed: false });
   const discovery = await empty.client.discover();
   assert.deepEqual(discovery.ids, []);
@@ -105,13 +144,13 @@ test('inventory paging, INFO, terminal slots, and indexed detail replay canonica
   done();
 });
 
-test('qualified capabilities obey revision and ignore unrecognized bits', async () => {
-  for (const minor of [14, 15]) {
+test('qualified capabilities at the minimum and future revisions ignore unrecognized bits', async () => {
+  for (const minor of [10, 11]) {
     const { client, done } = peer([ident(0, minor), vector('empty_inventory', {
       limit: 32, editReply: b => { b[3] = 0xf8; b[4] = 0xff; }
     })], { sealed: false });
     assert.equal((await client.discover()).capabilities,
-      minor === 15 ? CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION : 0);
+      CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION);
     done();
   }
 });
@@ -123,30 +162,35 @@ const slideshowInfo = (reply = slideshowVectors.info_replies[0].reply) => ({
   request: compactBytes(slideshowVectors.info_request), reply: compactBytes(reply)
 });
 
-test('2.14 qualified discovery tolerates optional READ_IDENT board and trailing fields', async () => {
-  const base = bytes('00 46 0E 01 01 1E 00 A8 00 80 01 03 00 10 00 00 00 00');
+test('2.10 qualified discovery tolerates optional READ_IDENT board and trailing fields', async () => {
+  const base = bytes('00 46 0A 01 01 1E 00 A8 00 80 01 03 00 10 00 00 00 00');
   const board = Buffer.from('xiao_nrf52840');
   for (const [tail, name] of [
     [[board.length, ...board, 0xfe, 0xdd], 'xiao_nrf52840'],
-    [[0, 0xfe, 0xdd], undefined],
-    [[3, 0x78, 0x69], undefined]
+    [[0, 0xfe, 0xdd], undefined]
   ]) {
     const identity = { ...ident(), reply: Uint8Array.of(...base, ...tail) };
     const { client, done } = peer([identity, slideshowList()], { sealed: false });
     const discovery = await client.discover();
-    assert.deepEqual(discovery, { protoMinor: 14, capabilities: 0, ids: [0, 7, 9] });
+    assert.deepEqual(discovery, { protoMinor: 10, capabilities: CAP.SLIDESHOW, ids: [0, 7, 9] });
     assert.equal(client.ident.board, name);
     done();
   }
 });
 
-test('slideshow discovery requires both a valid 2.15 identity and a qualified LIST capability', async () => {
+test('slideshow discovery requires both a valid 2.10 identity and a qualified LIST capability', async () => {
   for (const { name, ident: wireIdent, reply, supported } of slideshowVectors.peers) {
-    const { client, done } = peer([
-      { ...ident(), reply: compactBytes(wireIdent) },
-      { ...slideshowList(), reply: compactBytes(reply) }
-    ], { sealed: false });
+    const steps = [{ ...ident(), reply: compactBytes(wireIdent) }];
+    const old = steps[0].reply[2] < 10;
+    if (!old) steps.push({ ...slideshowList(), reply: compactBytes(reply) });
+    const { client, done } = peer(steps, { sealed: false });
     const discovery = await client.discover();
+    if (old) {
+      assert.equal(discovery, null, name);
+      await assert.rejects(client.slideshowInfo(), /Discover storage/);
+      done();
+      continue;
+    }
     assert.deepEqual([CAP.SLIDESHOW, CAP.BINDINGS, CAP.ACTION].map(bit => !!(discovery.capabilities & bit)),
       supported, name);
     if (!supported[0]) await assert.rejects(client.slideshowInfo(), /does not offer slideshow sources/);
@@ -377,7 +421,8 @@ test('invalid discovery and an invalid INFO never grant qualified availability',
     'unknown_subcommand_nack', 'wrong_list_cursor']) {
     const { client, ble, done } = peer([ident(), vector(problem, { limit: 32 })]);
     assert.equal(await client.discover(), null);
-    assert.equal(ble.isConnected, false);
+    assert.equal(ble.isConnected, true);
+    assert.equal(await client.discover(), null);
     done();
   }
   for (const problem of ['available_unadopted', 'operations_without_binding', 'unadopted_display_flag',

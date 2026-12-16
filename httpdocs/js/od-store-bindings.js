@@ -10,7 +10,7 @@
   const equal = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 
   function enabled(discovery) {
-    return !!(discovery && discovery.protoMinor >= 15 && (discovery.capabilities & 0x10));
+    return !!(discovery && discovery.protoMinor >= 10 && (discovery.capabilities & 0x10));
   }
 
   function inspect(bytes) {

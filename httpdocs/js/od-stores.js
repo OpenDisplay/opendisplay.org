@@ -9,7 +9,6 @@
     ERASE_ALL: 11, SLIDESHOW_INFO: 15,
     SLIDESHOW_CONFIG: 16 });
   const CAP = Object.freeze({ SLIDESHOW: 8, BINDINGS: 16, ACTION: 32 });
-  const SLIDESHOW_PROTO_MINOR = 15;
   const SLIDESHOW_MODE = Object.freeze({ LEGACY: 0, ORDERED: 1 });
   const SLIDESHOW_SOURCE_MAX = 8;
   const CURSOR = 1, GLASS = 2;
@@ -271,7 +270,7 @@
     }
 
     sameContext(c) {
-      if (!c || !this.ble.isConnected) return false;
+      if (!c || c.connection.storeBlocked || !this.ble.isConnected) return false;
       const now = this.sessionContext();
       return c.serial === now.serial && c.connection === now.connection && c.characteristic === now.characteristic &&
         c.link === now.link && c.record === now.record && c.legacyKey === now.legacyKey;
@@ -348,7 +347,14 @@
           }
           throw error;
         }
-        await this.disconnectOriginal(context);
+        if (sub === SUB.LIST) {
+          // Keep ordinary commands available, but a late LIST reply cannot be
+          // distinguished from a fresh one until the BLE connection changes.
+          context.connection.storeBlocked = true;
+          if (this.ble._storeConnection === context.connection) this.invalidate();
+        } else {
+          await this.disconnectOriginal(context);
+        }
         throw new StoreError('ambiguous',
           'The storage result is uncertain. Reconnect and inspect the same location before taking further action.');
       } finally {
@@ -367,18 +373,16 @@
     }
 
     async discoverCurrent() {
-      if (!this.ble.isConnected) return null;
+      if (!this.ble.isConnected || this.ble._storeConnection.storeBlocked) return null;
       this.invalidate();
       const context = this.sessionContext(), serial = this.serial;
       const raw = await this.ble.readIdent();
       if (!raw || raw.length < 5 || !this.sameContext(context) || this.serial !== serial ||
           raw.length < 5 + raw[4] * 7) return null;
       const ident = V3.parseReadIdent(raw);
-      if (!ident || ident.protoMinor < 14) return null;
-      if (ident.protoMinor >= SLIDESHOW_PROTO_MINOR) {
-        const boardLengthOffset = 5 + raw[4] * 7 + 6;
-        if (raw[boardLengthOffset] > 0 && !ident.board) return null;
-      }
+      if (!ident || ident.protoMinor < 10) return null;
+      const boardLengthOffset = 5 + raw[4] * 7 + 6;
+      if (raw[boardLengthOffset] > 0 && !ident.board) return null;
       try {
         const ids = [];
         let next = 0, capabilities;
@@ -394,7 +398,6 @@
           ids.push(...page.ids);
           next = page.next;
         } while (next !== 255);
-        if (ident.protoMinor < SLIDESHOW_PROTO_MINOR) capabilities &= ~(CAP.SLIDESHOW | CAP.BINDINGS | CAP.ACTION);
         this.context = context;
         this.ident = ident;
         this.cached = Object.freeze({ protoMinor: ident.protoMinor, capabilities, ids: Object.freeze(ids) });

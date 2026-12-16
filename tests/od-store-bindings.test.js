@@ -11,7 +11,7 @@ const flash = packet(0x2B, 14, 0, 1, 0, 0, 4, 5, 6, 0, 0, 0, 0, 0, 7, ...new Uin
 const opaque = packet(0xBF, 51, 1, 3, 5);
 const build = (...packets) => Policy.buildBlob(packets, { version: 1 });
 const ident = { target: 1, board: 'test-board' };
-const discover = (ids = [0], protoMinor = 15, capabilities = 0x10) => ({ ids, protoMinor, capabilities });
+const discover = (ids = [0], protoMinor = 10, capabilities = 0x10) => ({ ids, protoMinor, capabilities });
 const catalogue = {
   '1:test-board': [{ id: 17, label: 'Test NOR', backend: 'raw' }, { id: 18, label: 'Test SD', backend: 'sd' }],
   '3:test-board': [{ id: 18, label: 'Test SD', backend: 'sd' }],
@@ -56,8 +56,8 @@ test('editing a binding alone keeps baseline bytes, legacy selection, and an unr
 
 test('only confirmed capabilities and exact board-approved endpoint IDs permit a new binding', () => {
   const cfg = build(flash, opaque);
-  assert.throws(() => B.replace(cfg, [17], discover([0], 14), ident, catalogue), /confirmed support/);
-  assert.throws(() => B.replace(cfg, [17], discover([0], 15, 8), ident, catalogue), /confirmed support/);
+  assert.throws(() => B.replace(cfg, [17], discover([0], 9), ident, catalogue), /confirmed support/);
+  assert.throws(() => B.replace(cfg, [17], discover([0], 10, 8), ident, catalogue), /confirmed support/);
   assert.throws(() => B.replace(cfg, [17], discover(), ident), /board-approved/);
   assert.throws(() => B.replace(cfg, [17], discover(), { ...ident, board: 'wrong-board' }, catalogue), /board-approved/);
   assert.throws(() => B.replace(cfg, [17], discover([0, 17]), ident, catalogue), /existing stores/);
@@ -73,7 +73,7 @@ test('only confirmed capabilities and exact board-approved endpoint IDs permit a
 });
 
 test('READ_IDENT board name is taken only from a complete valid board tail', () => {
-  const fixed = [0, 0x46, 15, ident.target, 0, 1, 0, 16, 0, 0, 0];
+  const fixed = [0, 0x46, 10, ident.target, 0, 1, 0, 16, 0, 0, 0];
   const name = Array.from(Buffer.from(ident.board));
   assert.equal(V3.parseReadIdent([...fixed, name.length, ...name, 0xff]).board, ident.board);
   assert.equal(V3.parseReadIdent([...fixed, name.length, ...name.slice(1)]).board, undefined);
@@ -81,7 +81,7 @@ test('READ_IDENT board name is taken only from a complete valid board tail', () 
   assert.equal(V3.parseReadIdent(fixed).board, undefined);
 });
 
-function toolboxGuard({ current, discovery = discover([0, 17]), owner = true, minor = 15, firmware = '3.0.0' } = {}) {
+function toolboxGuard({ current, discovery = discover([0, 17]), owner = true, minor = 10, firmware = '3.0.0' } = {}) {
   const fs = require('node:fs');
   const vm = require('node:vm');
   const context = vm.createContext({
@@ -109,15 +109,15 @@ function toolboxGuard({ current, discovery = discover([0, 17]), owner = true, mi
 }
 
 test('the Toolbox write guard carries bindings forward through ordinary writes, including downgraded devices', async () => {
-  for (const minor of [13, 15]) {
+  for (const minor of [9, 10]) {
     const ctx = toolboxGuard({ current: build(flash, binding(17)), minor });
-    if (minor === 13) ctx.tbRememberStoreBindings(ctx.config);
+    if (minor === 9) ctx.tbRememberStoreBindings(ctx.config);
     const patched = await ctx.tbGuardStorageBindings(build(flash, opaque));
     assert.deepEqual(B.idsOf(B.inspect(patched).binding), [17]);
     await assert.rejects(ctx.tbGuardStorageBindings(build(flash, binding(18))), /connected device/);
   }
   const proposed = build(flash, opaque);
-  const old = toolboxGuard({ current: new Error('Unexpected CONFIG_READ'), minor: 14 });
+  const old = toolboxGuard({ current: new Error('Unexpected CONFIG_READ'), minor: 9 });
   assert.equal(await old.tbGuardStorageBindings(proposed), proposed);
   assert.equal(old.reads, 0);
   const oldOpaque = toolboxGuard({ current: new Error('Unexpected CONFIG_READ'), minor: 0, firmware: '2.27.1' });
