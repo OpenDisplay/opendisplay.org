@@ -2572,7 +2572,9 @@ class OpenDisplayBLE {
     const transfer = this.pipeWriteState || this.directWriteState;
     if (transfer?.qualifiedStore && bytes[1] >= 0x70 && bytes[1] <= 0x85) {
       if (!this._stores?.sameContext(storeContext) || !this._stores.sameContext(transfer.storeContext)) return;
-      if (!sealed && bytes[0] !== 0xFF) return;
+      // Only a transfer in a secure session has sealed replies; an unclaimed display answers in plaintext.
+      const { record, legacyKey } = transfer.storeContext;
+      if ((record || legacyKey) && !sealed && bytes[0] !== 0xFF) return;
     }
 
     // Built-in pipe write (sliding-window) handler. Pipe and legacy direct-write

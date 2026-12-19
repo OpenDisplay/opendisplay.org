@@ -783,13 +783,13 @@ function tbRenderSlideshowSources() {
   const { SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX } = OpenDisplayStores;
   const view = tbSourcesView;
   const current = !!view && view.client.discovery === view.discovery;
-  const editable = current && view.client.owner && !tbSourcesOperation;
+  const editable = current && view.client.canChange && !tbSourcesOperation;
   const info = current ? view.info : null;
   const sourceName = id => tbSlideshowSourceName(id, view.inventory.get(id));
   const position = image => image ? sourceName(image.id) + ', slot ' + image.slot : 'Unknown';
 
   el('tbReadSlideshowSources').disabled = !!tbSourcesOperation;
-  el('tbSlideshowSourcesStatus').textContent = tbSourcesOperation?.message || tbSourcesMessage || (current && !view.client.owner
+  el('tbSlideshowSourcesStatus').textContent = tbSourcesOperation?.message || tbSourcesMessage || (current && !view.client.canChange
     ? 'A secure owner session is required to change slideshow sources.' : '');
   el('tbSlideshowSourcesSnapshot').hidden = !info;
   const legacy = info?.mode === SLIDESHOW_MODE.LEGACY;
@@ -893,7 +893,7 @@ async function tbReadSlideshowSources() {
 
 async function tbSaveSlideshowSources(reset = false) {
   const view = tbSourcesView;
-  if (!view || tbSourcesOperation || view.client.discovery !== view.discovery || !view.client.owner ||
+  if (!view || tbSourcesOperation || view.client.discovery !== view.discovery || !view.client.canChange ||
       tbSlideshowSourceClientBusy(view.client)) return;
   const { SLIDESHOW_MODE } = OpenDisplayStores;
   const mode = reset ? SLIDESHOW_MODE.LEGACY : SLIDESHOW_MODE.ORDERED;

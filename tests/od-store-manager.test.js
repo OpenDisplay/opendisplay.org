@@ -57,6 +57,7 @@ function fixture(clientOverrides = {}, consent = () => true, waitForRead) {
     });
     const client = {
         owner: true,
+        canChange: true,
         invalidate() { calls.push(['invalidate']); },
         async discover() { return { ids: [...media.keys()], capabilities: 0 }; },
         async info(id) { calls.push(['info', id]); return media.get(id); },
@@ -148,15 +149,33 @@ test('store and slot are both explicit, even when two stores have the same slot'
     assert.throws(() => f.manager.uploadTarget(), /Choose/);
 });
 
-test('storage reads remain visible without an owner and no owner commands are emitted', async () => {
-    const f = fixture({ owner: false });
+test('storage reads remain visible without permission to change stores and no changes are emitted', async () => {
+    const f = fixture({ owner: false, canChange: false });
     await f.manager.connect(f.client, 'OD123');
     await f.manager.selectStore('4');
     f.manager.selectSlot('0');
     await f.manager.perform('eraseAll');
     assert.equal(f.controls.actions.hidden, true);
     assert.equal(f.controls.slotField.hidden, false);
+    assert.equal(f.controls.risk.hidden, true);
     assert.equal(f.calls.some(([kind]) => kind === 'eraseAll'), false);
+});
+
+test('an unclaimed display offers store changes with a warning that anyone nearby can make them', async () => {
+    const f = fixture({ owner: false });
+    await f.manager.connect(f.client, 'OD123');
+    assert.equal(f.controls.risk.hidden, false);
+    assert.match(card, /data-storage="risk" hidden>This display is unclaimed\. Anyone in Bluetooth range or on its network/);
+    await f.manager.selectStore('4');
+    f.manager.selectSlot('0');
+    assert.equal(f.controls.actions.hidden, false);
+    assert.equal(f.manager.uploadTarget().slot, 0);
+    await f.manager.perform('eraseAll');
+    assert.equal(f.calls.some(([kind]) => kind === 'eraseAll'), true);
+
+    const owned = fixture();
+    await owned.manager.connect(owned.client, 'OD123');
+    assert.equal(owned.controls.risk.hidden, true);
 });
 
 test('adoption and destructive initialization each need owner consent', async () => {

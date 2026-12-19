@@ -26,6 +26,7 @@
     RECOVERY: 11, CONFIRMATION: 12, MTU: 13 });
   const GATE_REPLAY = 0xf2;
   const GATE_INTEGRITY = 0xf3;
+  const GATE_QUARANTINED = 0xfb;
   const writeFlags = FLAG.WRITE_DIRECT | FLAG.WRITE_PIPE | FLAG.WRITE_NAMED | FLAG.ERASE | FLAG.ERASE_ALL;
   const reasons = {
     1: 'The device rejected the request format.',
@@ -166,11 +167,13 @@
     if (bytes.length === 3) {
       if (bytes[0] === 0 && bytes[2] === 0xfe) throw new StoreError('auth', 'Storage requires authentication.');
       const code = bytes[2];
-      if (bytes[0] === 0xff && [0, 0xf1, GATE_REPLAY, GATE_INTEGRITY, 0xfd, 0xfe].includes(code)) {
+      if (bytes[0] === 0xff && [0, 0xf1, GATE_REPLAY, GATE_INTEGRITY, GATE_QUARANTINED, 0xfd, 0xfe].includes(code)) {
         valid(code === 0xfe || sealed === expectSealed);
         const message = code === GATE_INTEGRITY ?
           'The storage request failed the security check. Reconnect before taking further action.' :
-          'The security session refused the storage request.';
+          code === GATE_QUARANTINED ?
+            'The display refuses storage requests for 10 minutes after setup mode. Wait or switch it off and on once.' :
+            'The security session refused the storage request.';
         throw new StoreError('gate', message, code);
       }
     }
@@ -248,6 +251,7 @@
       this.cached = null;
       this.ident = null;
       this.context = null;
+      this.openAccess = false;
       this.infos = new Map();
       this.slots = new WeakMap();
       this.initializeOffer = null;
@@ -281,6 +285,9 @@
       return !!(this.discovery && this.ident?.sec2 && this.ident.claimed && !this.ident.claimMode &&
         this.context.record && !this.context.link.session.status?.claimMode);
     }
+
+    /** Whether this connection may change stores: as the owner, or on an unclaimed display that accepts anyone. */
+    get canChange() { return this.owner || !!(this.discovery && this.openAccess); }
 
     abort(error) { this.pending?.finish(error); }
 
@@ -347,8 +354,8 @@
           }
           throw error;
         }
-        if (sub === SUB.LIST) {
-          // Keep ordinary commands available, but a late LIST reply cannot be
+        if (sub === SUB.LIST || (sub === SUB.ADOPT && !body.length)) {
+          // Keep ordinary commands available, but a late discovery reply cannot be
           // distinguished from a fresh one until the BLE connection changes.
           context.connection.storeBlocked = true;
           if (this.ble._storeConnection === context.connection) this.invalidate();
@@ -398,8 +405,12 @@
           ids.push(...page.ids);
           next = page.next;
         } while (next !== 255);
+        const openAccess = ident.sec2 && !ident.claimed && !ident.claimMode && !context.record &&
+          await this.probeOpenAccess(context);
+        if (this.serial !== serial || !this.sameContext(context)) return null;
         this.context = context;
         this.ident = ident;
+        this.openAccess = openAccess;
         this.cached = Object.freeze({ protoMinor: ident.protoMinor, capabilities, ids: Object.freeze(ids) });
         return this.cached;
       } catch (error) {
@@ -408,17 +419,30 @@
       }
     }
 
+    /**
+     * Whether an unclaimed display accepts store changes (protocol 4.1). Authorization is checked
+     * before the body, so an empty ADOPT changes nothing and tells. No version or INFO flag does.
+     */
+    async probeOpenAccess(context) {
+      try {
+        await this.exchange(SUB.ADOPT, [], () => valid(false), context);
+      } catch (error) {
+        if (error.kind !== 'refused') throw error;
+        return error.code === ERROR.MALFORMED || error.code === ERROR.UNSUPPORTED;
+      }
+    }
+
     requireDiscovery() {
       if (!this.discovery) throw local('Discover storage on this display first.');
     }
 
-    requireOwner() {
+    requireChange() {
       this.requireDiscovery();
-      if (!this.owner) throw local('A live secure owner session outside claim mode is required.');
+      if (!this.canChange) throw local('A live secure owner session outside claim mode is required.');
     }
 
-    requireInfo(info, flag, owner = false, adopted = false) {
-      if (owner) this.requireOwner();
+    requireInfo(info, flag, change = false, adopted = false) {
+      if (change) this.requireChange();
       else this.requireDiscovery();
       if (!info || this.infos.get(info.id) !== info || !nonzero(info.binding)) {
         throw new StoreError('local', reasons[ERROR.STALE], ERROR.STALE);
@@ -459,7 +483,7 @@
     }
 
     async configureSlideshow(status, mode, ids) {
-      this.requireOwner();
+      this.requireChange();
       if (!(this.discovery.capabilities & CAP.SLIDESHOW)) {
         throw local('The device does not offer slideshow sources.');
       }
