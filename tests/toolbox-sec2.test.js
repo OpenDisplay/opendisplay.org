@@ -499,7 +499,7 @@ test('a source save excludes config preflight and a later config write clears th
   const info = { mode: 0, ids: [] };
   Object.defineProperties(client, {
     discovery: { value: discovery },
-    owner: { value: true },
+    canChange: { value: true },
   });
   let complete;
   client.configureSlideshow = () => new Promise(resolve => { complete = resolve; });

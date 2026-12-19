@@ -236,7 +236,7 @@
 
         uploadTarget() {
             const session = this.session;
-            if (!session?.info || !session.slot || !session.client.owner || !uploadable(session.info)) {
+            if (!session?.info || !session.slot || !session.client.canChange || !uploadable(session.info)) {
                 throw new Error('Choose a writable image store and a slot.');
             }
             if (this.isBusy()) throw new Error('Wait for the current device operation to finish.');
@@ -267,7 +267,7 @@
         perform(action) {
             return this.run(async session => {
                 const { client, info, slot } = session;
-                if (!info || !client.owner) return;
+                if (!info || !client.canChange) return;
                 const flag = {
                     adopt: FLAG.ADOPT, initialize: FLAG.INITIALIZE, scrub: FLAG.INITIALIZE, display: FLAG.DISPLAY,
                     erase: FLAG.ERASE, eraseAll: FLAG.ERASE_ALL
@@ -283,7 +283,7 @@
                 } else if (action === 'initialize' || action === 'scrub') {
                     if (!session.deviceName || info.backend !== BACKEND.RAW) return;
                     const current = await client.info(info.id);
-                    if (this.session !== session || !client.owner) return;
+                    if (this.session !== session || !client.canChange) return;
                     if (!sameMedium(info, current) || current.state !== info.state || !(current.flags & FLAG.INITIALIZE)) {
                         this.mediaChanged(session);
                         return;
@@ -348,7 +348,7 @@
             const ui = this.elements;
             const { inventory, info, slots, slot } = session;
             const busy = this.isBusy();
-            const owner = session.client.owner;
+            const canChange = session.client.canChange;
             if (inventory !== this.renderedInventory) {
                 this.replaceOptions(ui.store, 'Choose a store', inventory,
                     entry => storeName(entry) + ' · ' + stateName(entry));
@@ -370,6 +370,7 @@
                 info.slots ? info.slots + ' slots' : '',
                 (info.flags & FLAG.LEGACY) ? 'Default store for older clients' : ''
             ].filter(Boolean).join(' · ') : '';
+            ui.risk.hidden = !canChange || session.client.owner || !inventory.length;
             ui.message.textContent = session.message || (!busy && !inventory.length ? 'No image stores found.' : '');
 
             const initialize = session.deviceName && info?.backend === BACKEND.RAW && (info.flags & FLAG.INITIALIZE);
@@ -383,9 +384,9 @@
             };
             const actions = slotActions(slot);
             const available = { display: actions.display, erase: actions.erase, upload: !!slot };
-            ui.actions.hidden = !owner || !Object.values(visible).some(Boolean);
+            ui.actions.hidden = !canChange || !Object.values(visible).some(Boolean);
             for (const action of Object.keys(visible)) {
-                ui[action].hidden = !owner || !visible[action];
+                ui[action].hidden = !canChange || !visible[action];
                 ui[action].disabled = busy || available[action] === false;
             }
         }

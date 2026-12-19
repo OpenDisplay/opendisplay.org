@@ -334,6 +334,78 @@ test('non-owner or claim-mode connections cannot send qualified metadata mutatio
   }
 });
 
+const probe = reply => ({ request: bytes('00 58 05'), reply: reply && bytes(reply) });
+
+test('an unclaimed display that accepts the empty ADOPT takes store changes in plaintext', async () => {
+  for (const answer of ['FF 58 01 05', 'FF 58 02 05']) {
+    const { client, done } = peer([ident(0x08), ...inventory, probe(answer), vector('unadopted_info'), vector('adopt'),
+      vector('blank_info'), vector('initialize'), available, vector('erase_all')], { sealed: false });
+    await client.discover();
+    await client.discover(); // The answer holds for this connection.
+    assert.equal(client.owner, false);
+    assert.equal(client.canChange, true);
+    await client.adopt(await client.info(7));
+    await client.initialize(await client.info(7), { confirmed: true });
+    await client.eraseAll(await client.info(7));
+    done();
+  }
+
+  const slideshow = peer([ident(0x08), slideshowList(), probe('FF 58 01 05'), slideshowInfo(),
+    { request: bytes('00 58 10 01 01 07'), reply: bytes('00 58 10 01 01 07') }], { sealed: false });
+  await slideshow.client.discover();
+  await slideshow.client.configureSlideshow(await slideshow.client.slideshowInfo(), SLIDESHOW_MODE.ORDERED, [7]);
+  slideshow.done();
+});
+
+test('an unclaimed display that refuses the empty ADOPT stays readable and is sent no change', async () => {
+  for (const answer of ['FF 58 06 05', 'FF 58 07 05']) {
+    const { client, ble, done } = peer([ident(0x08), ...inventory, probe(answer), available], { sealed: false });
+    assert.deepEqual((await client.discover()).ids, [2, 7, 254]);
+    assert.equal(client.canChange, false);
+    await assert.rejects(client.eraseAll(await client.info(7)), /owner session/);
+    assert.equal(ble.isConnected, true);
+    done();
+  }
+});
+
+test('an uncertain answer to the empty ADOPT blocks storage but keeps the connection', async () => {
+  for (const answer of [null, '00 58 05', 'FF 58 01 06']) {
+    const { client, ble, done } = peer([ident(0x08), ...inventory, probe(answer)], { sealed: false });
+    assert.equal(await client.discover(), null);
+    assert.equal(client.canChange, false);
+    assert.equal(ble.isConnected, true);
+    assert.equal(await client.discover(), null);
+    done();
+  }
+});
+
+test('permission to change an unclaimed display ends with its connection or a claim', async () => {
+  const { client, ble, done } = peer([ident(0x08), ...inventory, probe('FF 58 01 05'), available,
+    ident(0x08), ...inventory, probe('FF 58 06 05')], { sealed: false });
+  await client.discover();
+  const info = await client.info(7);
+  ble.sec2Link = { sealed: true, session: { rl: {} } };
+  assert.equal(client.canChange, false);
+  await assert.rejects(client.eraseAll(info), /Discover storage/);
+  ble.sec2Link = null;
+  const characteristic = ble.characteristic;
+  await ble.disconnect();
+  Object.assign(ble, { characteristic, isConnected: true });
+  assert.equal(client.canChange, false);
+  await client.discover();
+  assert.equal(client.canChange, false);
+  done();
+});
+
+test('a quarantine refusal allows discovery again later on the same connection', async () => {
+  const { client, done } = peer([ident(0x08), { ...inventory[0], reply: bytes('FF 58 FB') },
+    ident(0x08), ...inventory, probe('FF 58 01 05')], { sealed: false });
+  assert.equal(await client.discover(), null);
+  assert.deepEqual((await client.discover()).ids, [2, 7, 254]);
+  assert.equal(client.canChange, true);
+  done();
+});
+
 test('adoption and initialization replace the binding instead of allowing reuse', async () => {
   const { client, done } = peer([ident(), ...inventory, vector('unadopted_info'), vector('adopt'),
     vector('blank_info'), vector('initialize'), vector('initialized_info')]);

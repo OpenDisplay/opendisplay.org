@@ -160,13 +160,14 @@ test('the qualified transfer ignores plaintext success and replies opened under 
     const {ble, options, results} = setup(FLAG.WRITE_DIRECT, () => frame());
     await ble.sendCanvasToDisplay(canvas, 0, options);
     const original = ble.directWriteState.storeContext;
+    original.record = {};
     let session = original;
     ble._stores = {sessionContext: () => session, sameContext: context => context === session};
     ble.sec2Link = {incoming: async bytes => bytes[0] === 0xe5 ? bytes.subarray(1) : bytes};
     const notify = (...bytes) => ble.handleNotification({target: {value: new DataView(frame(...bytes).buffer)}});
     await notify(0, 0x71);
     assert.equal(ble.directWriteState.pendingAcks, 1);
-    session = {};
+    session = {record: {}};
     await notify(0xe5, 0, 0x71);
     assert.equal(ble.directWriteState.pendingAcks, 1);
     session = original;
@@ -174,6 +175,24 @@ test('the qualified transfer ignores plaintext success and replies opened under 
     await notify(0xe5, 0, 0x72);
     await notify(0xe5, 0, 0x73);
     assert.deepEqual(results, [[true, null]]);
+});
+
+test('an unclaimed display completes Direct and PIPE uploads with plaintext replies', async () => {
+    for (const [flag, modes, start, data] of [[FLAG.WRITE_DIRECT, 0, frame(), 0x71],
+        [FLAG.WRITE_PIPE, 0x10, frame(1, 1, 1, 40, 0, 1), 0x81]]) {
+        const {ble, sent, options, results} = setup(flag, () => start);
+        const context = ble.stores.sessionContext();
+        ble._stores = {sessionContext: () => context, sameContext: other => other === context};
+        const notify = (...bytes) => ble.handleNotification({target: {value: new DataView(frame(...bytes).buffer)}});
+        await ble.sendCanvasToDisplay(canvas, 0, {...options, transmissionModes: modes});
+        ble.sec2Link = {incoming: async bytes => bytes};
+        await tick();
+        assert.equal(sent[0][1], data);
+        if (data === 0x71) await notify(0, 0x71);
+        await notify(0, data + 1);
+        await notify(0, 0x73);
+        assert.deepEqual(results, [[true, null]]);
+    }
 });
 
 test('the storage button verifies the destination before asking for upload consent', async () => {

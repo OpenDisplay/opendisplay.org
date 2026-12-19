@@ -36,7 +36,7 @@ class Element {
   }
 }
 
-function makeEditor({ mode = LEGACY, ids = [], owner = true, minor = 10,
+function makeEditor({ mode = LEGACY, ids = [], canChange = true, minor = 10,
   capabilities = CAP.SLIDESHOW, loseSave = false } = {}) {
   const elements = new Map(Array.from(page.matchAll(/<([a-z]+)[^>]+id="([^"]+)"/g),
     ([, tag, id]) => [id, new Element(tag, id)]));
@@ -50,7 +50,7 @@ function makeEditor({ mode = LEGACY, ids = [], owner = true, minor = 10,
   let preference = { mode, ids };
   let lastRead, init;
   const client = {
-    owner, discovery: null,
+    canChange, discovery: null,
     async discoverCurrent() {
       return this.discovery = { protoMinor: minor, capabilities, ids: [...known.keys()] };
     },
@@ -169,7 +169,7 @@ test('Legacy firmware, missing capabilities, read-only sessions, and stale draft
   await unsupported.click('tbReadSlideshowSources');
   assert.equal(unsupported.el('tbSlideshowSourcesSnapshot').hidden, true);
 
-  const reader = makeEditor({ owner: false });
+  const reader = makeEditor({ canChange: false });
   await reader.click('tbReadSlideshowSources');
   assert.equal(reader.el('tbSlideshowSourceEdit').hidden, true);
   reader.setOrder([42]);
