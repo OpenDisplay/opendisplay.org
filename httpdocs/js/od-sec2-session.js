@@ -472,6 +472,7 @@
         if (r.length === 3 && r[0] === 0x00 && r[2] === 0xfe) { this.feSeen++; fail('needs_session', 'not_authorised', 'the display needs a session (FE)'); }
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfe) fail('frame_too_long', 'frame_too_long', 'oversize refusal');
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfd) fail('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode');
+        if (r.length === 3 && r[0] === 0xff && r[2] === 0xfb) fail('quarantined', 'quarantined', 'refused: a claim failed less than 10 minutes ago');
         return r;
       }
       if (f.length - 2 + S.H2D_OVERHEAD > this.maxFrame) fail('frame_too_long', 'frame_too_long', 'sealed frame of ' + (f.length - 2 + S.H2D_OVERHEAD) + ' B');

@@ -432,3 +432,39 @@ test('a single-pass drive mode other than 0 goes out on 0x0085 with its mode, ne
   await b.sendCanvasToDisplay(canvas, 6, { driveModeIndex: 0 });
   assert.match(prepared.startCommandHex, /^0070/);
 });
+
+function lostLink(connect) {
+  const b = ble();
+  b.reconnectDelay = 1;
+  b.maxReconnectAttempts = 3;
+  b.device = { id: 'synthetic' };
+  let calls = 0;
+  b.connectToGATT = async () => { await connect(b, ++calls); };
+  b.handleDisconnect();
+  return { b, calls: () => calls, settle: () => new Promise(r => setTimeout(r, 60)) };
+}
+
+test('a failed reconnect schedules the next one, up to the cap', async () => {
+  const late = lostLink(async (b, n) => { if (n < 3) throw new Error('still restarting'); b.isConnected = true; });
+  const device = late.b.device;
+  await late.settle();
+  assert.equal(late.calls(), 3);
+  assert.equal(late.b.device, device);
+
+  const gone = lostLink(async () => { throw new Error('gone'); });
+  await gone.settle();
+  assert.equal(gone.calls(), 3);
+  assert.equal(gone.b.device, null);
+});
+
+test('a reconnect leaves the device alone once a claim selection owns the link', async () => {
+  // connectToGATT(selection) switches auto-reconnect off; before the timer fires, or while it runs.
+  const pending = lostLink(async () => {});
+  const running = lostLink(async b => { b.autoReconnectEnabled = false; throw new Error('shared failure'); });
+  pending.b.autoReconnectEnabled = false;
+  await pending.settle();
+  await running.settle();
+  assert.equal(pending.calls(), 0);
+  assert.equal(running.calls(), 1);
+  for (const r of [pending, running]) assert.deepEqual(r.b.device, { id: 'synthetic' });
+});

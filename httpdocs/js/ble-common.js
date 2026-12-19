@@ -1124,25 +1124,30 @@ class OpenDisplayBLE {
 
     // Attempt reconnection unless explicitly disabled by user disconnect
     if (this.autoReconnectEnabled && this.device && this.reconnectAttempts < this.maxReconnectAttempts) {
-      this.reconnectAttempts++;
-      const delay = this.reconnectDelay * this.reconnectAttempts;
-      this.log(`Connection lost. Retrying (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${delay}ms...`, 'info');
-      this.setStatus(`Reconnecting ${this.reconnectAttempts}/${this.maxReconnectAttempts}...`, false);
-
-      if (this.reconnectTimer) {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-      }
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        this.connectToGATT().catch(error => {
-          if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      // A failed attempt (the display still restarting) schedules the next one, up to the cap.
+      const attempt = () => {
+        this.reconnectAttempts++;
+        const delay = this.reconnectDelay * this.reconnectAttempts;
+        this.log(`Connection lost. Retrying (${this.reconnectAttempts}/${this.maxReconnectAttempts}) in ${delay}ms...`, 'info');
+        this.setStatus(`Reconnecting ${this.reconnectAttempts}/${this.maxReconnectAttempts}...`, false);
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          // A claim selection took over the link; it owns its own retries and the device.
+          if (!this.autoReconnectEnabled) return;
+          this.connectToGATT().catch(error => {
+            if (this.isConnected || !this.autoReconnectEnabled) return;
+            if (this.device && this.reconnectAttempts < this.maxReconnectAttempts) { attempt(); return; }
             this.log('Reconnection failed after max attempts', 'error');
             this.setStatus('Connection failed', false);
             this.device = null;
-          }
-        });
-      }, delay);
+          });
+        }, delay);
+      };
+      attempt();
     } else {
       if (this.reconnectAttempts >= this.maxReconnectAttempts) {
         this.log('Max reconnection attempts reached', 'error');
@@ -1422,6 +1427,8 @@ class OpenDisplayBLE {
    * 0x08 = NEEDS_MIGRATION and 0x09 = PANEL_BUSY; for 0x0085, 0x08 = DRIVE_PANEL_BUSY.
    */
   static uploadNackReason(opcode, err) {
+    // QUARANTINED (firmware 3.5, SECURITY_V2 § 7.12): an unclaimed display after a failed claim.
+    if (err === 0xFB) return 'This display left claim mode without being claimed less than 10 minutes ago, so it refuses images until then. Wait, or switch it off and on.';
     if (opcode === 0x70 || opcode === 0x76 || opcode === 0x80) {
       if (err === 0x08) return 'The display has no drive data for its panel. Open it in the Toolbox to add it, then send the image again.';
       if (err === 0x09) return 'The panel stayed busy. Wait a moment and send the image again.';
@@ -2800,6 +2807,7 @@ class OpenDisplayBLE {
       // 0x02 OD_ERR_CONFIG_READ_ONLY (OpenDisplay § 11.2 MUST 12): the configuration is read-only.
       const why = { 0x01: ' (display busy drawing; retry)', 0x02: ' (the configuration is read-only)',
         0x10: ' (claim the device first)', 0x11: ' (the config carries a different key)',
+        0xFB: ' (the display left claim mode unclaimed less than 10 minutes ago; wait, or switch it off and on)',
         0xFE: ' (frame too long for the display)' }[code] || '';
       this.log('Config write failed on device' + why, 'error');
       const err = new Error('Config write failed' + why);

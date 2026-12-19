@@ -469,3 +469,10 @@ test('rotation preserves a concurrent tab’s frozen active ID and cursor', asyn
     assert.equal((await r.s.authenticate()).key, rotated.key);
   }
 });
+
+test('QUARANTINED: an unclaimed display after a failed claim refuses with FB; the text says why', async () => {
+  const r = rig();
+  await r.s.select();
+  r.dev.handlers[0x0070] = () => Uint8Array.of(0xff, 0x70, 0xfb);
+  await assert.rejects(r.s.request(Uint8Array.of(0x00, 0x70, 0x00)), e => e.code === 'quarantined' && e.textKey === 'quarantined');
+});

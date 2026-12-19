@@ -127,6 +127,7 @@ test('SHOW_KEY_ON_SCREEN: only a newly set bit asks for the confirmation', () =>
 test('CONFIG_WRITE NACK explanations', () => {
   assert.equal(P.explainConfigNack(h('ff411000')).textKey, 'claim_first');
   assert.equal(P.explainConfigNack(h('ff421000')).textKey, 'claim_first');
+  assert.equal(P.explainConfigNack(h('ff41fb')).textKey, 'quarantined');
   assert.equal(P.explainConfigNack(h('ff411100')).textKey, 'key_mismatch');
   assert.equal(P.explainConfigNack(h('ff410100')).busy, true);
   assert.equal(P.explainConfigNack(h('ff410000')).textKey, 'config_write_failed');
