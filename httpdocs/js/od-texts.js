@@ -53,6 +53,7 @@
     not_authorised: "Not authorised: this display is claimed and no stored key works for it. Add its key, or factory-reset it if the key is lost.",
     not_in_claim_mode: "The display is not in claim mode. Put the display into claim mode: switch it off and on, leave it on for about 4 to 10 seconds, switch it off and on again (twice in total, not more). It now shows SETUP MODE. Then claim it within 10 minutes.",
     panel_busy: "The display panel is busy. Wait a few seconds and try again.",
+    quarantined: "This display left claim mode without being claimed less than 10 minutes ago, so it refuses images and configuration until then. Wait, or switch it off and on.",
     rotation_kept: "This display keeps the key from its 2.x firmware, because \"Do not replace keys carried over from firmware 2.x\" is on.",
     rotation_needs_storage: "This browser cannot keep keys safely (private window, or it may delete stored data), so the key was not replaced. Use a normal browser window, or replace it from the Security dialog after downloading the key.",
     rotation_done_show_key: "The key was replaced. This display shows its key on the boot screen, which now shows the new key.",
