@@ -246,6 +246,50 @@ test('a browser that may lose the key (not persisted, persistence refused): rota
   assert.notEqual(S.bytesToHex(dev2.kDev), S.bytesToHex(kDev));
 });
 
+test('firmware 3.4 first setup mode ends with EXIT; nothing else gets it', async () => {
+  const make = (opts, capable = false) => {
+    const dev = new RefDevice(Object.assign({ uid: S.hexToBytes('0102030405060708') }, opts));
+    if (capable) {
+      const status = dev.status.bind(dev);
+      dev.status = () => { const b = status(); b[4] |= S.STATUS_FLAG.CLAIM_V2; b[5] = 0; b[6] = 0; b[18] = 0; return b; };
+    }
+    return world({ dev });
+  };
+  // The page and toolbox-v3.js call it through the page-wide name after their config writes.
+  const fresh = make({ claimMode: 'fresh' });
+  await fresh.connect();
+  await fresh.ble.writeConfig(P.buildBlob([sysPkt()]));
+  assert.equal(fresh.dev.log.includes(0x0055), false, 'the write itself sends no EXIT');
+  assert.equal(await fresh.ctx.tbLeaveSetupModeWithoutKey(), true);
+  assert.deepEqual([fresh.dev.exited, fresh.dev.claimMode, fresh.dev.claimed], [true, null, false]);
+  assert.equal(fresh.dev.log.filter(c => c === 0x0055).length, 1);
+  assert.ok(fresh.logs.some(([, m]) => /Setup mode ended without a key/.test(m)));
+  assert.equal(await fresh.TbSec2.leaveSetupModeWithoutKey(), false, 'out of setup mode: nothing to leave');
+  assert.equal(fresh.dev.log.filter(c => c === 0x0055).length, 1);
+
+  // Not for claim mode the user asked for, a display out of setup mode, or firmware that can be claimed here.
+  for (const [label, w] of [['gesture', make({ claimMode: 'gesture' })], ['open', make({})], ['capable', make({ claimMode: 'fresh' }, true)]]) {
+    await w.connect();
+    assert.equal(await w.TbSec2.leaveSetupModeWithoutKey(), false, label);
+    assert.equal(w.dev.log.includes(0x0055), false, label);
+  }
+
+  // A refused EXIT is false, so the caller restarts the display the plain way.
+  const refused = make({ claimMode: 'fresh' });
+  await refused.connect();
+  const plaintext = refused.dev._plaintext.bind(refused.dev);
+  refused.dev._plaintext = async (cmd, f) => (cmd === 0x0055 ? [Uint8Array.of(0xff, 0x55, 0x05, 0x04)] : plaintext(cmd, f));
+  assert.equal(await refused.TbSec2.leaveSetupModeWithoutKey(), false);
+  assert.ok(refused.logs.some(([t, m]) => t === 'warning' && /Could not end setup mode: EXIT refused/.test(m)));
+});
+
+test('the page sends EXIT at both config writes, before any plain restart', () => {
+  const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
+  assert.match(html, /if \(!\(typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey\(\)\)\) await reboot\(\);/);
+  const editor = html.split('const ok = await writeConfig();')[1].split('updateEditorChanges();')[0];
+  assert.match(editor, /await tbLeaveSetupModeWithoutKey\(\)\) \{\s+document\.getElementById\('editorRestart'\)\.hidden = true;/);
+});
+
 test('secrets on an unclaimed device: refused, or written without them; then after the claim', async () => {
   const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
   dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x00, 0x29, 0, 0, 0, 0, 0);
@@ -842,7 +886,7 @@ test('setup disconnect event preserves the selected device for one pre-START ret
     assert.ok(drops >= 1);
     assert.equal(starts, 1);
     assert.equal(w.shown.length, 1);
-    assert.match(w.flashes.at(-1), /Unsupported Bluetooth operation/);
+    assert.match(w.flashes.at(-1), /too old to be claimed here\. Update its firmware/);
   }
 });
 

@@ -482,6 +482,29 @@
     }
   }
 
+  /**
+   * Firmware 3.4.x puts a new display into setup mode for up to 10 minutes and refuses images in
+   * it; a plain restart does not end it. This page cannot claim 3.4.x, so it ends that setup mode
+   * with EXIT of the retired SEC_CLAIM 0x0055: the display restarts unclaimed, in normal mode.
+   * True when the display took the EXIT.
+   */
+  async function leaveSetupModeWithoutKey() {
+    if (!link || link.mode !== 'sec2' || !bleLib || bleLib.sec2Link !== link) return false;
+    let st = null;
+    try { st = await link.own(ss => ss.readStatus()); } catch (e) { return false; }
+    if (!st || st.capable || st.claimed || !st.claimMode || !st.claimModeFresh) return false;
+    try {
+      await link.own(ss => ss.exitClaimMode());
+      addLog('Setup mode ended without a key; the display restarts in normal mode.', 'info');
+      return true;
+    } catch (e) {
+      addLog('Could not end setup mode: ' + e.message + '. It ends by itself within 10 minutes.', 'warning');
+      return false;
+    }
+  }
+  // The page and toolbox-v3.js ask through this name after their config writes.
+  root.tbLeaveSetupModeWithoutKey = leaveSetupModeWithoutKey;
+
   async function writeSecretsAfterClaim() {
     const blob = pendingSecrets;
     const a = await ask({ title: 'Secrets', lines: ['Write the WiFi password and FindMy keys now, encrypted?'],
@@ -698,5 +721,5 @@
   try { addSecurityButton(); addClaimButton(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
   root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, claim,
-    securityMenu, showKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+    securityMenu, showKey, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);

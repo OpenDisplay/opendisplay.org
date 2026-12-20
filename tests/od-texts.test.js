@@ -24,7 +24,13 @@ test('the two-cycle claim text and the five-cycle reset text are worded distinct
   assert.match(T.text('gesture'), /twice in total, not more/);
   assert.match(T.text('factory_reset'), /five times/);
   assert.doesNotMatch(T.text('gesture'), /five/);
-  assert.match(T.text('not_in_claim_mode'), new RegExp(T.text('gesture').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('no website text still sends a firmware 3.4 display to a claim this page cannot do', () => {
+  for (const k of ['claim_mode_refused', 'not_in_claim_mode']) {
+    assert.doesNotMatch(T.text(k), /Claim it first|claim it within/, k);
+  }
+  for (const k of ['claim_needs_update', 'not_in_claim_mode']) assert.match(T.text(k), /Update its firmware/, k);
 });
 
 test('the show-key warning carries the required sentence', () => {
