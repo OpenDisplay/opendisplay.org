@@ -420,13 +420,8 @@
       if (!root.navigator.locks || !root.navigator.bluetooth) throw new Error(txt('secure_browser_unsupported'));
       if (!await keyStore().keepsKeys() || keyStore().unreadable()) throw new Error(txt('storage_not_durable'));
       if (ble._gattConnecting) throw new Error('Connection in progress');
-      if (!device) {
-        let timer;
-        try {
-          device = await Promise.race([root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]),
-            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Discovery timed out')), 30000); })]);
-        } finally { clearTimeout(timer); }
-      }
+      // No time limit here: the browser chooser stays open until the user picks or cancels.
+      if (!device) device = await root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]);
       if (!device.id) throw new Error('Missing Bluetooth device identity');
       selection = new root.OpenDisplaySec2Session.Selection();
       ui = entry(selection);

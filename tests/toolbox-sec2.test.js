@@ -846,6 +846,27 @@ test('setup disconnect event preserves the selected device for one pre-START ret
   }
 });
 
+test('Start Claim puts no time limit on the browser chooser', async () => {
+  const w = world({ dev: new RefDevice({ kDev: S.u8('42'.repeat(16)) }), answers: [() => ({ manual: true })] });
+  const { ctx, ble } = w;
+  const device = gattDevice(ble);
+  ble.isConnected = false;
+  const armed = [];
+  ctx.navigator.bluetooth = { requestDevice: async () => {
+    // Any timer armed while the chooser is open fires at once, as if the user took minutes to pick.
+    const real = ctx.setTimeout;
+    ctx.setTimeout = (fn, ms) => { armed.push(ms); fn(); return 0; };
+    await new Promise(setImmediate);
+    ctx.setTimeout = real;
+    return device;
+  } };
+  w.TbSec2.keyStore().addCandidate(NAME, 'ab'.repeat(16));
+  assert.equal(await ctx.document.getElementById('tbStartClaim').onclick(), false);
+  assert.deepEqual(armed, []);
+  assert.doesNotMatch(w.flashes.join(' '), /Discovery timed out/);
+  assert.match(w.flashes.at(-1), /Ownership unconfirmed/);
+});
+
 test('Start Claim sends an exhausted owner to the accessible Bluetooth recovery path', async () => {
   const w = world({ dev: new RefDevice({ kDev: S.u8('42'.repeat(16)) }), answers: [() => ({ manual: true })] });
   const { ctx, ble } = w;
