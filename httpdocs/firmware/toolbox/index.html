@@ -4240,7 +4240,8 @@ async function startSimpleAutoInstall() {
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
-    await reboot();
+    // A new firmware 3.4 display leaves its setup mode here (EXIT restarts it); else a plain restart.
+    if (!(typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey())) await reboot();
     await bleLib.delay(3500);
     updateProgressBar(100);
     toolboxDeviceConfigured = true;
@@ -6036,6 +6037,14 @@ function initToolboxUi() {
       const newKey = tbSyncKeyAfterWrite();
       editorMarkClean();
       renderEditor();
+      // A new firmware 3.4 display would stay in setup mode and refuse images for up to 10 minutes;
+      // end it as simple setup does (EXIT restarts the display with the new settings).
+      if (typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey()) {
+        document.getElementById('editorRestart').hidden = true;
+        tbFlash('Written. The display left setup mode and restarts with the new settings.', 'info');
+        updateEditorChanges();
+        return;
+      }
       document.getElementById('editorRestart').hidden = false;
       document.getElementById('editorRestartText').textContent = newKey && newKey !== oldKey
         ? 'Written. After the restart it uses the new encryption key; this browser remembers it.'

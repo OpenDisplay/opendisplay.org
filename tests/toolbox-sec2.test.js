@@ -246,35 +246,26 @@ test('a browser that may lose the key (not persisted, persistence refused): rota
   assert.notEqual(S.bytesToHex(dev2.kDev), S.bytesToHex(kDev));
 });
 
-test('firmware 3.4 first setup mode: the restart after a config write is EXIT; nothing else gets it', async () => {
+test('firmware 3.4 first setup mode ends with EXIT; nothing else gets it', async () => {
   const make = (opts, capable = false) => {
     const dev = new RefDevice(Object.assign({ uid: S.hexToBytes('0102030405060708') }, opts));
     if (capable) {
       const status = dev.status.bind(dev);
       dev.status = () => { const b = status(); b[4] |= S.STATUS_FLAG.CLAIM_V2; b[5] = 0; b[6] = 0; b[18] = 0; return b; };
     }
-    const w = world({ dev });
-    w.reboots = 0;
-    w.ble.reboot = async () => { w.reboots++; };
-    return w;
+    return world({ dev });
   };
+  // The page and toolbox-v3.js call it through the page-wide name after their config writes.
   const fresh = make({ claimMode: 'fresh' });
   await fresh.connect();
-  await fresh.ble.reboot();
-  assert.deepEqual([fresh.reboots, !!fresh.dev.exited], [1, false], 'no config written yet: a plain restart');
   await fresh.ble.writeConfig(P.buildBlob([sysPkt()]));
-  await fresh.ble.reboot();
-  assert.deepEqual([fresh.reboots, fresh.dev.exited, fresh.dev.claimMode, fresh.dev.claimed], [1, true, null, false]);
+  assert.equal(fresh.dev.log.includes(0x0055), false, 'the write itself sends no EXIT');
+  assert.equal(await fresh.ctx.tbLeaveSetupModeWithoutKey(), true);
+  assert.deepEqual([fresh.dev.exited, fresh.dev.claimMode, fresh.dev.claimed], [true, null, false]);
   assert.equal(fresh.dev.log.filter(c => c === 0x0055).length, 1);
   assert.ok(fresh.logs.some(([, m]) => /Setup mode ended without a key/.test(m)));
-  await fresh.ble.reboot();
-  assert.equal(fresh.reboots, 2, 'out of setup mode: a plain restart again');
-
-  // toolbox-v3.js ends setup mode through the page-wide name after its verified writes.
-  const named = make({ claimMode: 'fresh' });
-  await named.connect();
-  assert.equal(await named.ctx.tbLeaveSetupModeWithoutKey(), true);
-  assert.equal(named.dev.exited, true);
+  assert.equal(await fresh.TbSec2.leaveSetupModeWithoutKey(), false, 'out of setup mode: nothing to leave');
+  assert.equal(fresh.dev.log.filter(c => c === 0x0055).length, 1);
 
   // Not for claim mode the user asked for, a display out of setup mode, or firmware that can be claimed here.
   for (const [label, w] of [['gesture', make({ claimMode: 'gesture' })], ['open', make({})], ['capable', make({ claimMode: 'fresh' }, true)]]) {
@@ -283,15 +274,20 @@ test('firmware 3.4 first setup mode: the restart after a config write is EXIT; n
     assert.equal(w.dev.log.includes(0x0055), false, label);
   }
 
-  // A refused EXIT falls back to the plain restart.
+  // A refused EXIT is false, so the caller restarts the display the plain way.
   const refused = make({ claimMode: 'fresh' });
   await refused.connect();
-  await refused.ble.writeConfig(P.buildBlob([sysPkt()]));
   const plaintext = refused.dev._plaintext.bind(refused.dev);
   refused.dev._plaintext = async (cmd, f) => (cmd === 0x0055 ? [Uint8Array.of(0xff, 0x55, 0x05, 0x04)] : plaintext(cmd, f));
-  await refused.ble.reboot();
-  assert.equal(refused.reboots, 1);
+  assert.equal(await refused.TbSec2.leaveSetupModeWithoutKey(), false);
   assert.ok(refused.logs.some(([t, m]) => t === 'warning' && /Could not end setup mode: EXIT refused/.test(m)));
+});
+
+test('the page sends EXIT at both config writes, before any plain restart', () => {
+  const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
+  assert.match(html, /if \(!\(typeof tbLeaveSetupModeWithoutKey === 'function' && await tbLeaveSetupModeWithoutKey\(\)\)\) await reboot\(\);/);
+  const editor = html.split('const ok = await writeConfig();')[1].split('updateEditorChanges();')[0];
+  assert.match(editor, /await tbLeaveSetupModeWithoutKey\(\)\) \{\s+document\.getElementById\('editorRestart'\)\.hidden = true;/);
 });
 
 test('secrets on an unclaimed device: refused, or written without them; then after the claim', async () => {

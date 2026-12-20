@@ -502,7 +502,7 @@
       return false;
     }
   }
-  // toolbox-v3.js asks through this name after its verified writes.
+  // The page and toolbox-v3.js ask through this name after their config writes.
   root.tbLeaveSetupModeWithoutKey = leaveSetupModeWithoutKey;
 
   async function writeSecretsAfterClaim() {
@@ -568,13 +568,6 @@
   function wrapWrites() {
     if (!bleLib || bleLib._sec2Wrapped) return;
     const orig = bleLib.writeConfig.bind(bleLib);
-    // The restart after a config write: a 3.4.x display in its first setup mode gets EXIT, which restarts it too.
-    const reboot = bleLib.reboot.bind(bleLib);
-    let wroteTo = null;
-    bleLib.reboot = async function () {
-      if (wroteTo && wroteTo === deviceName() && await leaveSetupModeWithoutKey()) return;
-      return reboot();
-    };
     const assertSourceIdle = () => {
       if (typeof tbSourcesOperation !== 'undefined' && tbSourcesOperation) {
         throw new Error('Wait for the slideshow source request to finish.');
@@ -596,7 +589,6 @@
       // The bytes actually sent (checkWrite may zero or strip 0x27 fields): what a read-back is compared with.
       bleLib.lastWrittenConfig = blob;
       lastStored = blob;
-      wroteTo = deviceName();
       if (typeof tbResetSlideshowSources === 'function') tbResetSlideshowSources();
       if (!bindingEdit && typeof tbResetStoreBindings === 'function') tbResetStoreBindings();
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
