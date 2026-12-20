@@ -320,6 +320,18 @@
       }
     }
 
+    /**
+     * Leave the first setup mode of firmware 3.4.x without claiming: EXIT (sub 0x05, one empty
+     * last fragment) of the retired SEC_CLAIM 0x0055. The display answers the same four bytes,
+     * then restarts unclaimed. Nothing else of 0x0055 is sent by this page.
+     */
+    async exitClaimMode() {
+      const exit = Uint8Array.of(0x00, 0x55, 0x05, 0x80);
+      const r = await this._plainRequest(exit, HANDSHAKE_TIMEOUT_MS);
+      if (!r) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'No response');
+      if (r.length !== 4 || r.some((b, i) => b !== exit[i])) fail('exit_refused', null, 'EXIT refused');
+    }
+
     async _claim(ui, op) {
       const store = this.store;
       if (!store || store.unreadable() || !(await store.keepsKeys())) fail('storage_not_durable', 'storage_not_durable');
@@ -336,8 +348,9 @@
       if (st?.checking) fail('checking', null, reasons[1]);
       if (st?.locked) fail('locked', null, reasons[2]);
       if (st?.claimed) return this.authenticate({ selection: op.selection });
-      if (st && (!st.capable || st.eligibility))
-        fail('refused', null, reasons[st.eligibility ?? 9] + (st.wait ? ' (' + st.wait + ' s)' : ''));
+      // Firmware before the Bluetooth claim (3.4.x): its own claim, SEC_CLAIM 0x0055, is retired here.
+      if (st && !st.capable) fail('unsupported', 'claim_needs_update', reasons[9]);
+      if (st?.eligibility) fail('refused', null, reasons[st.eligibility] + (st.wait ? ' (' + st.wait + ' s)' : ''));
       this.checkWrite();
       const cc = new S.ClaimClient(st?.uidHex || expectedUid || (!this.t.deviceId && known?.uid), ui.random);
       this.started = true;
@@ -468,7 +481,7 @@
         if (!r) fail(this.t.connected === false ? 'not_authorised' : 'timeout', this.t.connected === false ? 'not_authorised' : null, 'no reply');
         if (r.length === 3 && r[0] === 0x00 && r[2] === 0xfe) { this.feSeen++; fail('needs_session', 'not_authorised', 'the display needs a session (FE)'); }
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfe) fail('frame_too_long', 'frame_too_long', 'oversize refusal');
-        if (r.length === 3 && r[0] === 0xff && r[2] === 0xfd) fail('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode');
+        if (r.length === 3 && r[0] === 0xff && r[2] === 0xfd) fail('claim_mode_refused', 'claim_mode_refused', 'refused in claim mode');
         if (r.length === 3 && r[0] === 0xff && r[2] === 0xfb) fail('quarantined', 'quarantined', 'refused: a claim failed less than 10 minutes ago');
         return r;
       }
@@ -500,7 +513,7 @@
         const ref = S.parseRefusal(pt);
         if (ref && ref.cmdLo === lo) {
           if (ref.code === S.REFUSAL.OVERSIZE) fail('frame_too_long', 'frame_too_long', 'oversize refusal (sealed)');
-          if (ref.code === S.REFUSAL.CLAIM_MODE) fail('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode');
+          if (ref.code === S.REFUSAL.CLAIM_MODE) fail('claim_mode_refused', 'claim_mode_refused', 'refused in claim mode');
           fail('refused_' + ref.name.toLowerCase(), null, 'the display refused the record (' + ref.name + ')');
         }
         if (pt.length >= 2 && pt[1] === lo) return pt;
@@ -565,7 +578,7 @@
         // STORE correlates dispatcher refusals separately from its application NACKs.
         if (ref.cmdLo === 0x58 && los.has(0x58)) return { deliver: o.plaintext };
         if (ref.code === S.REFUSAL.OVERSIZE) return { error: new Sec2SessionError('frame_too_long', 'frame_too_long', 'oversize refusal (sealed)'), fatal: true };
-        if (ref.code === S.REFUSAL.CLAIM_MODE) return { error: new Sec2SessionError('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode'), fatal: true };
+        if (ref.code === S.REFUSAL.CLAIM_MODE) return { error: new Sec2SessionError('claim_mode_refused', 'claim_mode_refused', 'refused in claim mode'), fatal: true };
         return { error: new Sec2SessionError('refused_' + ref.name.toLowerCase(), null, 'record refused (' + ref.name + ')'), fatal: true };
       }
       return { deliver: o.plaintext };
@@ -670,7 +683,7 @@
       op.check();
       if (!fr) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'No response');
       if (cmd === S.OP.CLAIM && sub === S.CLAIM_SUB.START && fr[0] === 0xff && fr.length === 2)
-        fail('unsupported', null, 'Unsupported Bluetooth operation');
+        fail('unsupported', 'claim_needs_update', 'Unsupported Bluetooth operation');
       if (fr[0] === 0xff && fr.length === 4 && fr[2] === sub) {
         // A verdict on the link or firmware, not on the key: never a Sec2Error, so no caller advances.
         if (fr[3] === S.SEC_ERR.UNSUPPORTED) fail('unsupported', 'secure_link_refused', 'Secure session refused');

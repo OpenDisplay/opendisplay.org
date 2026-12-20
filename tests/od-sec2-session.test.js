@@ -55,6 +55,22 @@ test('selection: firmware 2.x -> v1; 3.x with SEC_STATUS -> SEC2 and pinned; pin
   await assert.rejects(mute.select(), e => e.code === 'downgrade_refused' && e.fw === null);
 });
 
+test('firmware 3.4: EXIT is the one 0x0055 frame sent, and a claim asks for a firmware update', async () => {
+  const r = rig({ claimMode: 'fresh' });
+  const st = await r.s.readStatus();
+  assert.deepEqual([st.capable, st.claimMode, st.claimModeFresh], [false, true, true]);
+  const { Selection } = require('../httpdocs/js/od-sec2-session.js');
+  await assert.rejects(r.s.claim({}, new Selection()), e => e.code === 'unsupported' && e.textKey === 'claim_needs_update');
+  assert.equal(r.tr.sent.some(f => f[1] === 0x5a || f[1] === 0x55), false, 'refused before anything is sent');
+  await r.s.exitClaimMode();
+  assert.equal(S.bytesToHex(r.tr.sent.at(-1)), '00550580');
+  assert.deepEqual([r.dev.exited, r.dev.claimMode, r.dev.claimed], [true, null, false]);
+  // Out of claim mode the display refuses EXIT (FF 55 05 NOT_IN_CLAIM_MODE); silence is a timeout.
+  await assert.rejects(r.s.exitClaimMode(), e => e.code === 'exit_refused');
+  r.dev._plaintext = async () => [];
+  await assert.rejects(r.s.exitClaimMode(), e => e.code === 'timeout');
+});
+
 test('auth: up to three keys, wrong keys are never deleted before a success, the right one is promoted', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const r = rig({ kDev });

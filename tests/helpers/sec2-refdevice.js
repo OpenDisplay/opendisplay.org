@@ -178,6 +178,12 @@ class RefDevice {
       case 0x0043: return [Uint8Array.of(0x00, 0x43, this.fw[0], this.fw[1], 7, ...Buffer.from('abc1234'), this.fw[2])];
       case 0x0044: return [S.concat(Uint8Array.of(0x00, 0x44), new Uint8Array(16))];
       case 0x0050: return [Uint8Array.of(0x00, 0x50, this.claimed ? 0x05 : 0x03)];
+      // Firmware 3.4.x: only EXIT of the retired SEC_CLAIM is modelled (ends claim mode, then restarts).
+      case 0x0055:
+        if (f.length !== 4 || f[2] !== 0x05 || f[3] !== 0x80) return this._err(0x55, f[2], E.MALFORMED);
+        if (!this.claimMode) return this._err(0x55, 0x05, this.claimed ? E.ALREADY_CLAIMED : E.NOT_IN_CLAIM_MODE);
+        this.claimMode = null; this.exited = true;
+        return [Uint8Array.of(0x00, 0x55, 0x05, 0x80)];
       case 0x0056:
         if (f[3] !== 0x80 || f.length !== S.BODY_LEN.h2d[cmd][f[2]] + 4) return this._err(0x56, f[2], E.MALFORMED);
         return this._auth(f[2], f.slice(4));

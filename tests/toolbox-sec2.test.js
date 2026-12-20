@@ -246,6 +246,54 @@ test('a browser that may lose the key (not persisted, persistence refused): rota
   assert.notEqual(S.bytesToHex(dev2.kDev), S.bytesToHex(kDev));
 });
 
+test('firmware 3.4 first setup mode: the restart after a config write is EXIT; nothing else gets it', async () => {
+  const make = (opts, capable = false) => {
+    const dev = new RefDevice(Object.assign({ uid: S.hexToBytes('0102030405060708') }, opts));
+    if (capable) {
+      const status = dev.status.bind(dev);
+      dev.status = () => { const b = status(); b[4] |= S.STATUS_FLAG.CLAIM_V2; b[5] = 0; b[6] = 0; b[18] = 0; return b; };
+    }
+    const w = world({ dev });
+    w.reboots = 0;
+    w.ble.reboot = async () => { w.reboots++; };
+    return w;
+  };
+  const fresh = make({ claimMode: 'fresh' });
+  await fresh.connect();
+  await fresh.ble.reboot();
+  assert.deepEqual([fresh.reboots, !!fresh.dev.exited], [1, false], 'no config written yet: a plain restart');
+  await fresh.ble.writeConfig(P.buildBlob([sysPkt()]));
+  await fresh.ble.reboot();
+  assert.deepEqual([fresh.reboots, fresh.dev.exited, fresh.dev.claimMode, fresh.dev.claimed], [1, true, null, false]);
+  assert.equal(fresh.dev.log.filter(c => c === 0x0055).length, 1);
+  assert.ok(fresh.logs.some(([, m]) => /Setup mode ended without a key/.test(m)));
+  await fresh.ble.reboot();
+  assert.equal(fresh.reboots, 2, 'out of setup mode: a plain restart again');
+
+  // toolbox-v3.js ends setup mode through the page-wide name after its verified writes.
+  const named = make({ claimMode: 'fresh' });
+  await named.connect();
+  assert.equal(await named.ctx.tbLeaveSetupModeWithoutKey(), true);
+  assert.equal(named.dev.exited, true);
+
+  // Not for claim mode the user asked for, a display out of setup mode, or firmware that can be claimed here.
+  for (const [label, w] of [['gesture', make({ claimMode: 'gesture' })], ['open', make({})], ['capable', make({ claimMode: 'fresh' }, true)]]) {
+    await w.connect();
+    assert.equal(await w.TbSec2.leaveSetupModeWithoutKey(), false, label);
+    assert.equal(w.dev.log.includes(0x0055), false, label);
+  }
+
+  // A refused EXIT falls back to the plain restart.
+  const refused = make({ claimMode: 'fresh' });
+  await refused.connect();
+  await refused.ble.writeConfig(P.buildBlob([sysPkt()]));
+  const plaintext = refused.dev._plaintext.bind(refused.dev);
+  refused.dev._plaintext = async (cmd, f) => (cmd === 0x0055 ? [Uint8Array.of(0xff, 0x55, 0x05, 0x04)] : plaintext(cmd, f));
+  await refused.ble.reboot();
+  assert.equal(refused.reboots, 1);
+  assert.ok(refused.logs.some(([t, m]) => t === 'warning' && /Could not end setup mode: EXIT refused/.test(m)));
+});
+
 test('secrets on an unclaimed device: refused, or written without them; then after the claim', async () => {
   const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), claimMode: 'fresh' });
   dev.ident = () => Uint8Array.of(0x00, 0x46, 0x04, 0x03, 0x00, 0x29, 0, 0, 0, 0, 0);
@@ -842,7 +890,7 @@ test('setup disconnect event preserves the selected device for one pre-START ret
     assert.ok(drops >= 1);
     assert.equal(starts, 1);
     assert.equal(w.shown.length, 1);
-    assert.match(w.flashes.at(-1), /Unsupported Bluetooth operation/);
+    assert.match(w.flashes.at(-1), /too old to be claimed here\. Update its firmware/);
   }
 });
 
