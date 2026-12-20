@@ -18,7 +18,7 @@
 // Texts come from od-texts.js only.
 /* global bleLib, addLog, tbFlash, toolboxDeviceName, ensureAuthenticatedOnConnect:writable,
    ensureAuthenticatedOnDemand:writable, getEncryptionKeyFromUrl:writable, tbSavedKey, tbAskForKey,
-   ensureToolboxBleLib, tbOnClaimed */
+   ensureToolboxBleLib, tbOnClaimed, tbAfterClaim, tbScreen */
 'use strict';
 
 (function (root) {
@@ -425,6 +425,8 @@
       if (!device.id) throw new Error('Missing Bluetooth device identity');
       selection = new root.OpenDisplaySec2Session.Selection();
       ui = entry(selection);
+      // The disconnect below sends the page from the device's page to the start screen.
+      const screen = typeof tbScreen === 'undefined' ? null : tbScreen;
       if (ble.isConnected) await selection.wait(ble.disconnect());
       selection.check();
       ble.device = device;
@@ -459,11 +461,15 @@
       if (startStatus) startStatus.textContent = '';
       if (!res.installed) {
         addLog('Secure session open', 'success'); tbFlash('Secure session open', 'info');
-        return true;
+      } else {
+        addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
+        if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
+        if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
       }
-      addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
-      if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
-      if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
+      // connectToGATT(selection) skipped the page's onConnect; run what follows its login.
+      if (typeof tbAfterClaim === 'function') {
+        try { await tbAfterClaim(screen); } catch (e) { addLog('After the claim: ' + e.message, 'warning'); }
+      }
       return true;
     } catch (e) {
       selection?.cancel();

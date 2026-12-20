@@ -738,6 +738,79 @@ test('done and home actions keep ordinary recovery distinct from installation', 
   }
 });
 
+test('a claim from the device page hands the page its screen once the session is open', async () => {
+  for (const fails of [false, true]) {
+    const key = '42'.repeat(16);
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    device.gatt.connected = true;
+    ble.device = device;
+    // The claim needs Web Bluetooth even when it reuses the connected device.
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
+    ctx.tbScreen = 'home';
+    ble.onDisconnect = () => { ctx.tbScreen = 'start'; };
+    w.TbSec2.keyStore().addCandidate(NAME, key);
+    const calls = [];
+    ctx.tbAfterClaim = async screen => {
+      calls.push([screen, ctx.tbScreen, ble.isConnected, ble.sec2Link.sealed]);
+      if (fails) throw new Error('no firmware version');
+    };
+    assert.equal(await ctx.document.getElementById('tbHomeClaim').onclick(), true, w.flashes.join(' '));
+    assert.deepEqual(calls, [['home', 'start', true, true]]);
+    assert.equal(w.flashes.at(-1), 'Secure session open');
+    assert.equal(w.logs.some(([, m]) => /After the claim: no firmware version/.test(m)), fails);
+  }
+});
+
+test('a failed claim leaves the page alone', async () => {
+  const w = world({ dev: new RefDevice({ kDev: S.u8('42'.repeat(16)) }), answers: [() => ({ manual: true })] });
+  const { ctx, ble } = w;
+  const device = gattDevice(ble);
+  ble.isConnected = false;
+  ctx.navigator.bluetooth = { requestDevice: async () => device };
+  let calls = 0;
+  ctx.tbAfterClaim = async () => { calls++; };
+  w.TbSec2.keyStore().addCandidate(NAME, 'ab'.repeat(16));
+  assert.equal(await ctx.document.getElementById('tbStartClaim').onclick(), false);
+  assert.equal(calls, 0);
+});
+
+test('the page finishes a claim like a connection, without a second login, and returns to the device page', async () => {
+  const { cut } = require('./helpers/toolbox-compose.js');
+  const run = async ({ screen, mode = 'setup', drop = false, claim = true }) => {
+    const seen = [];
+    const ctx = {
+      bleLib: null, tbScreen: 'start', tbMode: mode, tbFirmwareVersion: '', bleConnectResolve: null, bleConnectReject: null,
+      OpenDisplayBLE: function (handlers) { Object.assign(this, handlers, { isConnected: true }); },
+      OpenDisplayV3: { firmwareGeneration: () => 'v3' },
+      document: { querySelector: () => null, getElementById: () => ({}) },
+      addLog() {}, setStatus() {}, handleNotification() {}, tbAskForKey() {},
+      editorChangeSummary: () => ({ count: 1 }), editorReadConfig() {},
+      ensureAuthenticatedOnConnect: async () => seen.push('login'),
+      tbReadFirmwareVersion: async () => { if (drop) ctx.bleLib.isConnected = false; return '3.5.0'; },
+      tbRefreshInstallFlow: () => seen.push('install'), tbRefreshIdent: async () => seen.push('ident'),
+      tbReadSlideshowInfo: async () => seen.push('slideshow'), tbAnnotateDisplayOptions: () => seen.push('options'),
+      updateEditorDeviceBar: () => seen.push('bar'),
+      showScreen: (name, opts) => { seen.push('screen ' + name + ' ' + JSON.stringify(opts)); ctx.tbScreen = name; }
+    };
+    vm.runInNewContext(cut('ensureToolboxBleLib') + '\n' + cut('tbAfterClaim'), ctx);
+    const ble = ctx.ensureToolboxBleLib('OD');
+    if (claim) await ctx.tbAfterClaim(screen); else await ble.onConnect();
+    return { seen, version: ctx.tbFirmwareVersion };
+  };
+  const steps = ['install', 'ident', 'slideshow', 'options', 'bar'];
+  assert.deepEqual(await run({ screen: 'home' }), { seen: [...steps, 'screen home {"replace":true}'], version: '3.5.0' });
+  // An ordinary connection still logs in first.
+  assert.deepEqual((await run({ claim: false })).seen, ['login', ...steps]);
+  // Claims from the start and done screens stay where they are; so does the editor.
+  assert.deepEqual((await run({ screen: 'start' })).seen, steps);
+  assert.deepEqual((await run({ screen: 'done' })).seen, steps);
+  assert.deepEqual((await run({ screen: 'home', mode: 'edit' })).seen, steps);
+  // A display that dropped meanwhile is not sent back to its page.
+  assert.equal((await run({ screen: 'home', drop: true })).seen.some(x => x.startsWith('screen')), false);
+});
+
 test('cancel during connect or service lookup drains only the late selected GATT link', async () => {
   for (const phase of ['connect', 'service', 'reject']) {
     const w = world({ dev: new RefDevice({}), answers: [() => ({ manual: true })] });

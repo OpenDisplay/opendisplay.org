@@ -834,11 +834,12 @@ function ensureToolboxBleLib(namePrefix) {
     deviceNamePrefix: namePrefix,
     maxReconnectAttempts: 3,
     reconnectDelay: 2500,
-    onConnect: async () => {
+    // claimed: a claim already opened the secure session on this link (tbAfterClaim).
+    onConnect: async (claimed) => {
       addLog("BLE Connection established successfully!", 'success');
       setStatus("Connected", true);
       const current = ++connection;
-      await ensureAuthenticatedOnConnect();
+      if (!claimed) await ensureAuthenticatedOnConnect();
       if (current !== connection) return;
       // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
       const version = await tbReadFirmwareVersion();
@@ -910,6 +911,14 @@ function ensureToolboxBleLib(namePrefix) {
   });
   bleLib.requestKey = tbAskForKey;
   return bleLib;
+}
+/**
+ * A claim reconnects on its own (toolbox-sec2.js), without onConnect: finish the connection here
+ * and go back to the device's page its disconnect left. screen: the screen the claim started on.
+ */
+async function tbAfterClaim(screen) {
+  await bleLib.onConnect(true);
+  if (bleLib.isConnected && screen === 'home' && tbScreen === 'start' && tbMode !== 'edit') showScreen('home', { replace: true });
 }
 function preConnect() {
   if (bleLib && bleLib.isConnected) {
