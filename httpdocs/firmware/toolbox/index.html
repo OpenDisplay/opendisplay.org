@@ -824,12 +824,47 @@ function updateEditorDeviceBar() {
   }
   updateEditorChanges();
 }
+let tbConnection = 0;
+/** What every connection does once the login is through: firmware version, ident, slideshow, device bar. */
+async function tbAfterAuth(current) {
+  // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
+  const version = await tbReadFirmwareVersion();
+  if (current !== tbConnection) return;
+  tbFirmwareVersion = version;
+  if (tbFirmwareVersion) addLog('Firmware ' + tbFirmwareVersion + ' (' + OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) + ')', 'info');
+  if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
+  // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
+  if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
+  await tbReadSlideshowInfo();
+  if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
+  updateEditorDeviceBar();
+  if (tbMode === 'edit' && !bleConnectResolve) {
+    // Don't overwrite a configuration the user prepared before connecting.
+    if (editorChangeSummary().count === 0) editorReadConfig();
+    else document.getElementById('statusText').textContent = 'Connected. Write your configuration, or read the device\u2019s own.';
+  }
+  if (bleConnectResolve) {
+    const resolve = bleConnectResolve;
+    bleConnectResolve = null;
+    bleConnectReject = null;
+    resolve();
+  }
+}
+/**
+ * A claim reconnects on its own (toolbox-sec2.js), without onConnect: finish the connection here
+ * and go back to the device's page its disconnect left. screen: the screen the claim started on.
+ */
+async function tbAfterClaim(screen) {
+  const current = tbConnection;
+  await tbAfterAuth(current);
+  if (current !== tbConnection) return;
+  if (screen === 'home' && tbScreen === 'start' && tbMode !== 'edit') showScreen('home', { replace: true });
+}
 function ensureToolboxBleLib(namePrefix) {
   if (bleLib) {
     bleLib.deviceNamePrefix = namePrefix;
     return bleLib;
   }
-  let connection = 0;
   bleLib = new OpenDisplayBLE({
     deviceNamePrefix: namePrefix,
     maxReconnectAttempts: 3,
@@ -837,34 +872,13 @@ function ensureToolboxBleLib(namePrefix) {
     onConnect: async () => {
       addLog("BLE Connection established successfully!", 'success');
       setStatus("Connected", true);
-      const current = ++connection;
+      const current = ++tbConnection;
       await ensureAuthenticatedOnConnect();
-      if (current !== connection) return;
-      // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
-      const version = await tbReadFirmwareVersion();
-      if (current !== connection) return;
-      tbFirmwareVersion = version;
-      if (tbFirmwareVersion) addLog('Firmware ' + tbFirmwareVersion + ' (' + OpenDisplayV3.firmwareGeneration(tbFirmwareVersion) + ')', 'info');
-      if (!document.querySelector('ewt-install-dialog')) tbRefreshInstallFlow();
-      // READ_IDENT's fw_target picks the drive class (BG22 vs ESP32/nRF) before any panel is offered.
-      if (typeof tbRefreshIdent === 'function') await tbRefreshIdent();
-      await tbReadSlideshowInfo();
-      if (typeof tbAnnotateDisplayOptions === 'function') tbAnnotateDisplayOptions();
-      updateEditorDeviceBar();
-      if (tbMode === 'edit' && !bleConnectResolve) {
-        // Don't overwrite a configuration the user prepared before connecting.
-        if (editorChangeSummary().count === 0) editorReadConfig();
-        else document.getElementById('statusText').textContent = 'Connected. Write your configuration, or read the device\u2019s own.';
-      }
-      if (bleConnectResolve) {
-        const resolve = bleConnectResolve;
-        bleConnectResolve = null;
-        bleConnectReject = null;
-        resolve();
-      }
+      if (current !== tbConnection) return;
+      await tbAfterAuth(current);
     },
     onDisconnect: () => {
-      ++connection;
+      ++tbConnection;
       if (bleConnectResolve) {
         bleConnectReject(new Error('The display disconnected while connecting.'));
         bleConnectResolve = null;
