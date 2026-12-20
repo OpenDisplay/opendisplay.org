@@ -94,7 +94,7 @@ test('update: the image is picked again when the display connects or disconnects
   ctx.simpleConfigSelections.driverBoard = { installConfig: { type: 'nrf54' } };
   ctx.tbRefreshInstallFlow();
   assert.equal(applied.length, 1);
-  assert.match(page, /tbAnnotateDisplayOptions\(\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
+  assert.match(page, /tbFirmwareVersion = version;\n[^\n]*\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
   assert.match(page, /tbContinueSetup\(\);\n[^\n]*\n\s+tbRefreshInstallFlow\(\);/, 'and after the installer closes');
   assert.match(page, /setStatus\("Disconnected"\);\n\s+if \(!document\.querySelector\('ewt-install-dialog'\)\) tbRefreshInstallFlow\(\);/);
 });
@@ -146,17 +146,24 @@ test('factory config: burned in only for what an unclaimed display may store', (
     simpleConfigSelections: { driverBoard: {}, display: {}, power: {} },
     document: { getElementById: () => ({ value: '' }) },
     tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'glass' } }),
-    newSetupKey() {}, mergeSimpleConfigToFull() {}, collectPacketBytes: () => [5, 0, 1, 0, 0],
-    tbCheckConfigSize: () => ({ ok: true }), Uint8Array,
-    instances: { packets: [] }, V3, addLog() {}
+    tbAssertStorageConfig() {}, newSetupKey() {}, mergeSimpleConfigToFull() {}, collectPacketBytes: () => [5, 0, 1, 0, 0],
+    tbCheckConfigSize: () => ({ ok: true }), tbCheckConfigIndex: () => ({ ok: true }), Uint8Array,
+    instances: { packets: [] }, V3, addLog() {}, tbFlash() {}
   });
   const run = over => { const ctx = Object.assign(base(), over); vm.createContext(ctx); vm.runInContext(m[0], ctx); return ctx.tbFactoryConfigBytes(); };
   assert.deepEqual(Array.from(run({})), [5, 0, 1, 0, 0]);
+  assert.equal(run({ tbCheckConfigIndex: () => ({ ok: false, message: 'Too many records.' }) }), null);
   assert.equal(run({ tbWantsKey: () => true }), null, 'a key (or Wi-Fi) needs the claim');
   assert.equal(run({ document: { getElementById: () => ({ value: 'token' }) } }), null, 'Find My keys need the claim');
   assert.equal(run({ tbDisplayAvailability: () => ({ selectable: true, needsDrive: true, entry: { verified: 'converted' } }) }), null, 'untested drive data asks first');
   assert.equal(run({ tbCheckConfigSize: () => ({ ok: false }) }), null);
   assert.equal(run({ instances: { packets: [{ pid: '38', fields: { password: 'x' } }] } }), null, 'a secret left in the editor model');
+  let bindingNotice;
+  assert.equal(run({
+    instances: { packets: [{ pid: '182', raw: '000111', fields: {} }] },
+    tbFlash(message) { bindingNotice = message; }
+  }), null);
+  assert.match(bindingNotice, /additional storage after connecting/);
   assert.equal(run({ tbMode: 'update' }), null);
   assert.equal(run({ tbSharedConfig: Uint8Array.of(1) }), null);
   assert.equal(run({ tbFwFactory: null }), null, 'a release without the region');

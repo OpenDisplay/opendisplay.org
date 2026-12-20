@@ -129,6 +129,17 @@ test('nothing changed: nothing is sent and the kept frame stays', async () => {
   assert.equal(b.driveFrameState, kept);
 });
 
+test('reconnecting on the same link object preserves the frame used for hold codes', async () => {
+  const { b, send } = rig();
+  const first = await send([0x01, 0x23, 0x01, 0x11], FULL);
+  b.resetState();
+  b.isConnected = true;
+  const changed = await send([0x01, 0x26, 0x01, 0x11], HOLD);
+  assert.match(changed[0], /^008505/);
+  assert.equal(claimOf(changed[0]), endEtag(first));
+  assert.equal(data(changed), '44464444');
+});
+
 test('the first write in a hold mode or a conflict is a stock full refresh in mode 0 that names its frame', async () => {
   let r = rig();
   let cmds = await r.send([0x01, 0x23, 0x01, 0x11], HOLD);

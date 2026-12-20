@@ -21,25 +21,42 @@
   class Sec2Link {
     /**
      * @param {object} ble  OpenDisplayBLE (needs writeCommandValue, isConnected, log)
-     * @param {{keyStore, name, maxFrame?, mtu?, fragMax?, onError?}} o
+     * @param {{keyStore, name, maxFrame?, mtu?, onError?}} o
      *   maxFrame / mtu: the frame limit is min(mtu - 3, 244) (244 when the MTU is unknown)
      *   onError(err, {fatal}) is told about refusals that abort what is in flight
      */
-    constructor(ble, { keyStore, name, maxFrame = SS.DEFAULT_MAX_FRAME, mtu = null, fragMax = S.FRAG_MAX_MIN, onError = null, sleep } = {}) {
+    constructor(ble, { keyStore, name, maxFrame = SS.DEFAULT_MAX_FRAME, mtu = null, onError = null, sleep } = {}) {
       this.ble = ble;
       this.onError = onError;
       this.waiters = [];
       this.queue = [];
       const self = this;
+      const characteristic = ble.characteristic;
+      const connection = ble._storeConnection;
+      const current = () => ble.isConnected && ble.characteristic === characteristic && connection === ble._storeConnection;
       this.transport = {
-        get connected() { return !!ble.isConnected; },
+        deviceId: ble.device?.id,
+        canWrite: typeof characteristic?.writeValueWithResponse === 'function',
+        async drain() {
+          await ble._rxChain;
+          self.queue = [];
+        },
+        close() { if (current()) return ble.disconnect(); },
+        get connected() { return current(); },
         async send(frame) {
-          if (!ble.isConnected) throw new Error('Not connected');
+          if (!current()) throw new Error('Not connected');
+          if (frame[1] === S.OP.CLAIM || frame[1] === S.OP.AUTH) {
+            if (frame[1] === S.OP.AUTH) {
+              self.authSub = frame[2];
+              self.queue = self.queue.filter(f => f[1] !== S.OP.AUTH);
+            } else if (self.queue.some(f => f[1] === frame[1])) throw new Error('Unexpected handshake reply');
+            return characteristic.writeValueWithResponse(S.u8(frame));
+          }
           await ble.writeCommandValue(S.u8(frame));
         },
         receive(match, timeoutMs) { return self._wait(match, timeoutMs); }
       };
-      this.session = new SS.Sec2Session({ transport: this.transport, keyStore, name, maxFrame, mtu, fragMax,
+      this.session = new SS.Sec2Session({ transport: this.transport, keyStore, name, maxFrame, mtu,
         log: (m, l) => ble.log && ble.log(m, l || 'info'), ...(sleep ? { sleep } : {}) });
       this.tapActive = 0;   // > 0 while a handshake or a session-driver request owns the replies
     }
@@ -66,15 +83,20 @@
 
     /** Run fn while the driver reads replies itself (select/auth/claim/rotate/unclaim). */
     async own(fn) {
+      if (this.tapActive) throw new Error('Secure operation already in progress');
       this.tapActive++;
-      try { return await fn(this.session); } finally { this.tapActive--; this.queue = []; }
+      try { return await fn(this.session); } finally { this.tapActive--; this.authSub = null; this.queue = []; }
     }
 
-    async outgoing(cmd) { return this.session.sealOutgoing(cmd); }
+    async outgoing(cmd) {
+      if (this.tapActive) throw new Error('Secure operation already in progress');
+      return this.session.sealOutgoing(cmd);
+    }
 
     async incoming(bytes) {
       const b = S.u8(bytes);
       if (this.tapActive > 0) {
+        if ((b[0] === 0 || b[0] === 0xff) && b[1] === S.OP.AUTH && b[2] !== this.authSub) return null;
         if (this._feedWaiters(b)) return null;
         // Not for a waiter yet: keep raw frames briefly for the next receive() call.
         this.queue.push(Uint8Array.from(b));

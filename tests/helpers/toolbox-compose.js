@@ -15,9 +15,20 @@ const FUNCTIONS = [
   'simpleConfigPresetIndex', 'buildSimpleConfigDataExtendedFields', 'schemaFieldDef', 'schemaPacketDef',
   'parseSchemaFieldInt', 'schemaEnumEntry', 'schemaConditionalEnumEntry', 'enumEntryLabel', 'withFlagBit',
   'isEsp32DriverBoard', 'collectPacketBytes', 'parseSizeToken', 'comparePacketInstancesById',
-  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte'
+  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte', 'tbSlideshowPackets'
 ];
 const CONSTANTS = ['OD_COMM_MODE_WIFI', 'OD_LED_FLAG_BUTTON_PRESS', 'OD_BUZZER_FLAG_BUTTON_PRESS'];
+
+function compositionSource() {
+  return CONSTANTS.map(constant).concat(FUNCTIONS.map(cut)).join('\n');
+}
+
+function storageSource() {
+  return [constant('TB_ONE_SD_CARD'), ...[
+    'editorFlashByte', 'editorIsSdCard', 'tbStorageConfigError', 'tbAssertStorageConfig',
+    'tbPresetFlashPackets'
+  ].map(cut)].join('\n');
+}
 
 /** The source of `function name(...) {...}` in the page (brace-matched, strings skipped). */
 function cut(name) {
@@ -76,7 +87,7 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
   const ctx = {
     console, Date: class extends Date { static now() { return 1764000000000; } },
     Math, TextEncoder, Uint8Array, Number, String, Object, Array, parseInt, JSON,
-    OpenDisplayV3: V3, bleLib: null,
+    OpenDisplayV3: V3, OpenDisplaySlideshow: require(path.join(ROOT, 'js', 'od-slideshow.js')), bleLib: null,
     schema: schemaOf(),
     simpleConfigPresets: presets,
     simpleConfigSelections: { driverBoard: null, display: null, power: null },
@@ -90,22 +101,22 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
       if (!d) return;
       const t = V3.displayPanelIcType(d, gen, cls);
       const entry = driveDb ? V3.driveEntryFor(driveDb, t, cls) : null;
-      ctx.instances.packets = V3.syncDrivePackets(ctx.instances.packets, entry, gen, () => 'u', cls);
+      ctx.instances.packets = V3.syncDrivePackets(ctx.instances.packets, entry, gen, () => 'u', cls, ctx.simpleConfigSelections.driverBoard, d);
       const disp = ctx.instances.packets.find(p => String(p.pid) === '32' && p.fields);
       const change = disp && V3.v3DisplayFields(disp.fields, entry, gen);
       if (change) disp.fields = Object.assign({}, disp.fields, change.fields);
     }
   };
   vm.createContext(ctx);
-  const src = CONSTANTS.map(constant).join('\n') + '\n' + FUNCTIONS.map(cut).join('\n')
+  const src = storageSource() + '\n' + compositionSource()
     + '\nthis.__api = { mergeSimpleConfigToFull, collectPacketBytes };';
   vm.runInContext(src, ctx);
   // collectPacketBytes reads the version from the builder container.
   ctx.document.getElementById = () => ({});
   return {
     /** The packets and bytes for one choice (hardware only: no Wi-Fi, key or Find My). */
-    compose(board, display, power) {
-      ctx.instances = { packets: [] };
+    compose(board, display, power, existing = []) {
+      ctx.instances = { packets: existing };
       ctx.simpleConfigSelections = { driverBoard: board, display, power };
       ctx.__api.mergeSimpleConfigToFull({ hardwareOnly: true });
       const packets = ctx.instances.packets;
@@ -121,4 +132,4 @@ function makeToolbox({ presets, gen = 'v3', cls = 'default', driveDb = null }) {
   };
 }
 
-module.exports = { makeToolbox, schemaOf, cut };
+module.exports = { makeToolbox, schemaOf, cut, storageSource, compositionSource };

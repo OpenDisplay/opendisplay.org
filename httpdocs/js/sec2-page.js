@@ -64,7 +64,7 @@
    * (session open), 'open' (SEC2, not claimed: no session needed) or 'failed' (SEC2, but no
    * session: the link stays attached so nothing falls back to v1).
    * @param {object} ble OpenDisplayBLE
-   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
+   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, recover?:()=>Promise<boolean>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
    */
   async function secure(ble, o = {}) {
     if (!ble || !ble.isConnected) return 'v1';
@@ -72,7 +72,7 @@
     if (!name) return 'v1';
     const ks = o.keyStore || defaultStore();
     let link = ble.sec2Link;
-    if (!link || link.session.name !== name) {
+    if (!link || !link.transport.connected || link.session.name !== name) {
       link = o.link || new L.Sec2Link(ble, { keyStore: ks, name, onError: (e, x) => ble._onSec2Error(e, x) });
       ble.attachSec2(link);
     }
@@ -100,7 +100,7 @@
         if (D && D.applies(e)) {
           const confirm = o.confirmDowngrade || (x => D.ask(Object.assign({ doc: g.document }, x)));
           if (await confirm({ name, fw: e.fw })) {
-            ks.unpin(name);
+            await ks.locked(() => ks.unpin(name));
             ble.log(name + ' runs firmware ' + e.fw.text + ' now: no longer treated as a secure-session display in this browser', 'warning');
             ble.attachSec2(null);
             return 'v1';
@@ -110,34 +110,38 @@
         return 'failed';
       }
       ble.log('SEC2 probe failed: ' + e.message, 'warning');
-      ble.attachSec2(null);
-      return 'v1';
+      link.session.mode = 'refused';
+      return 'failed';
     }
     if (sel.mode !== 'sec2') { ble.attachSec2(null); return 'v1'; }
     const st = sel.status;
     ble.log('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
+    if (st.checking) { ble.log('Checking ownership', 'warning'); return 'failed'; }
     if (st.locked) { ble.log(txt('locked') + ' ' + OPEN_IN_TOOLBOX, 'error'); return 'failed'; }
     if (!st.claimed) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
     // A claimed display in claim mode still needs its key for anything but a new claim (Toolbox).
     const k = urlKey();
-    if (k) ks.addCandidate(name, k, 'link');
+    if (k) await ks.locked(() => ks.addCandidate(name, k, 'link'));
     if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
     const ask = o.ask || (again => defaultAsk(ble, again));
     let again = false;
-    for (let tries = 0; tries < 4; tries++) {
+    for (let tries = 0; tries < 2; tries++) {
       if (again || !ks.hasAnyKey(name)) {
         const typed = await ask(again);
-        if (!typed || !KS.normKey(typed)) { ble.log(txt('not_authorised'), 'error'); return 'failed'; }
-        ks.addCandidate(name, typed, 'user');
+        if (typed == null || (!KS.normKey(typed) && !(again && typed === ''))) return 'failed';
+        if (typed) await ks.locked(() => ks.addCandidate(name, typed, 'user'));
       }
       try {
-        await link.own(s => s.authenticate());
+        await link.own(s => s.authenticate({ restart: again }));
         ble.log('Secure session open', 'success');
         return 'sec2';
       } catch (e) {
-        if (e.code === 'busy') { ble.log(txt('busy_retry'), 'warning'); continue; }
-        if (e.code !== 'not_authorised') { ble.log('Secure session failed: ' + e.message, 'error'); return 'failed'; }
-        link.session.status = null;   // the device keeps the link after AUTH_FAILED
+        if (e.code === 'busy') { ble.log(txt('busy_retry'), 'warning'); return 'failed'; }
+        if (e.code !== 'exhausted') { ble.log('Secure session failed: ' + (e.code === 'unsupported' ? txt(e.textKey) : e.message), 'error'); return 'failed'; }
+        ble.log('Ownership unconfirmed', 'warning');
+        const recover = o.recover || (() => g.confirm?.('Ownership unconfirmed. Recover ownership? Enter a replacement key or leave it blank to retry saved credentials.'));
+        if (again || !(await recover())) return 'failed';
+        link.session.status = null;
         again = true;
       }
     }

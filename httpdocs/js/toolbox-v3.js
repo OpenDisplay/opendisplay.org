@@ -11,7 +11,7 @@
 /* global OpenDisplayV3, instances:writable, schema, bleLib, simpleConfigPresets, simpleConfigSelections,
    tbFirmwareVersion, tbMode, addLog, tbFlash, collectPacketBytes, parseRawBytes, renderEditor,
    editorMarkClean, toolboxDeviceName, connectToBleDevice, ensureAuthenticatedOnDemand, isAuthError,
-   updateTotalBytesDisplay, renderDeviceHome, tbScreen */
+   tbStorageConfigError, tbAssertStorageConfig, setMode, renderDeviceHome, tbScreen */
 'use strict';
 
 const V3 = OpenDisplayV3;
@@ -60,6 +60,7 @@ async function tbRefreshIdent() {
   try { tbDeviceIdent = V3.parseReadIdent(await bleLib.readIdent()); } catch (e) { tbDeviceIdent = null; }
   if (tbDeviceIdent) bleLib.deviceNeedsMigration = tbDeviceIdent.needsMigration;
   tbApplyStandardUi();
+  tbRenderStoreBindings();
   return tbDeviceIdent;
 }
 
@@ -75,11 +76,13 @@ function tbModelFirmwareFlags() {
   return p && p.fields ? (V3.num(p.fields.firmware_flags) || 0) : 0;
 }
 /** Called after a config was read from the device into the editor model. */
-function tbNoteDeviceConfigRead() {
+function tbNoteDeviceConfigRead(bytes) {
+  if (bytes) tbRememberStoreBindings(bytes);
   tbReadFirmwareFlags = tbModelFirmwareFlags();
   tbClearStaleThirdParty = false;
   tbThirdPartyWriteConfirmed = false;
   tbApplyStandardUi();
+  tbRenderStoreBindings();
 }
 function tbStandardKind() {
   if (!tbConnected() || tbReadFirmwareFlags == null && !tbDeviceIdent) return null;
@@ -223,6 +226,7 @@ function tbApplyStandardUi() {
   const write = document.getElementById('editorWriteBtn');
   if (write && !perm.configWrite) { write.disabled = true; write.title = 'The configuration is read-only'; }
   tbLockEditor(!perm.configWrite);
+  tbRenderSlideshowSources();
 }
 /** Every field disabled and labelled read-only (the config stays readable and exportable). */
 function tbLockEditor(locked) {
@@ -356,13 +360,24 @@ function tbAnnotateDisplayOptions() {
   }
 }
 /** Hook for mergeSimpleConfigToFull: make the drive packets match the selected display. */
-function tbSyncDrivePackets() {
+function tbSyncDrivePackets(candidateSource) {
   const d = simpleConfigSelections && simpleConfigSelections.display;
   if (!d) return;
   const gen = tbTargetGeneration();
+  const cls = tbTargetClass();
   const entry = tbDriveEntryFor(d) || tbNativeEntryFor(d);
+  const board = simpleConfigSelections.driverBoard;
+  let candidateBoard = board;
+  if (candidateSource && board?.panelCandidates?.[d.id] && entry) {
+    const { match } = V3.findPanelCandidatePreset(candidateSource, simpleConfigPresets, entry.panelIcType, cls);
+    if (match?.board !== board || match.display !== d) candidateBoard = null;
+  }
   instances.packets = V3.syncDrivePackets(instances.packets, entry, gen,
-    () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tbTargetClass());
+    () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cls, candidateBoard, d);
+  if (board?.panelCandidates?.[d.id] && V3.isConfigDriven(gen)
+      && !instances.packets.some(p => V3.isPanelCandidatePid(p.pid) && p.raw?.startsWith('00'))) {
+    addLog('Alternate panel data was left out because it does not match the panel settings.', 'info');
+  }
   // Firmware 3.2: the 0x20 the preset writes carries the panel's frame layout, and colour scheme
   // 4 + frame split "halves" in place of the retired scheme 8. 2.x keeps the preset as it is.
   const disp = instances.packets.find(p => String(p.pid) === '32' && p.fields);
@@ -451,14 +466,18 @@ function tbAssertConfigurable() {
 function tbAssertConfigFits(bytes) {
   tbAssertConfigurable();
   const c = tbCheckConfigSize(bytes.length);
-  const d = c.ok ? tbCheckDriveFit() : { ok: true };
-  const sx = c.ok && d.ok ? tbCheckSecrets() : { ok: true };
-  if (!c.ok || !d.ok || !sx.ok) {
-    const err = new Error(!c.ok ? c.message : !d.ok ? d.message : sx.message);
-    err.tbFriendly = true;
-    throw err;
+  for (const check of [() => c, () => tbCheckConfigIndex(bytes), tbCheckDriveFit, tbCheckSecrets]) {
+    const result = check();
+    if (!result.ok) {
+      const err = new Error(result.message);
+      err.tbFriendly = true;
+      throw err;
+    }
   }
   return c;
+}
+function tbCheckConfigIndex(bytes) {
+  return V3.checkConfigIndex(bytes, tbLegacySize, tbMigrationFacts().chip);
 }
 
 // ---- schema-derived legacy sizes for the byte-level walker ----------------------
@@ -481,11 +500,15 @@ function tbReadRawConfigOnce() {
   });
 }
 async function tbReadRawConfig() {
-  try { return await tbReadRawConfigOnce(); } catch (e) {
+  const generation = tbBindingsGeneration;
+  let bytes;
+  try { bytes = await tbReadRawConfigOnce(); } catch (e) {
     if (!isAuthError(e)) throw e;
     await ensureAuthenticatedOnDemand();
-    return tbReadRawConfigOnce();
+    bytes = await tbReadRawConfigOnce();
   }
+  if (generation === tbBindingsGeneration) tbRememberStoreBindings(bytes);
+  return bytes;
 }
 async function tbWriteRawConfig(bytes) {
   tbAssertConfigurable();
@@ -513,7 +536,11 @@ async function tbReadBackAfterWrite() {
 /** Write the editor model, read it back, and check the device kept exactly that. */
 async function tbWriteAndVerify({ expectDrive }) {
   tbDropUnsupportedDriveModes();
-  const bytes = new Uint8Array(collectPacketBytes());
+  const bytes = collectPacketBytes();
+  if (!bytes) throw new Error('No packet built');
+  return tbWriteBytesAndVerify(Uint8Array.from(bytes), expectDrive);
+}
+async function tbWriteBytesAndVerify(bytes, expectDrive) {
   tbAssertConfigFits(bytes);
   bleLib.lastWrittenConfig = null;
   await tbWriteRawConfig(bytes);
@@ -533,6 +560,384 @@ async function tbWriteAndVerify({ expectDrive }) {
     if (!v.ok) throw new Error('Read-back check failed: ' + v.reason + '.');
   }
   return back;
+}
+
+// Storage binding changes use a fresh device configuration as their baseline.
+let tbBindingsView = null;
+let tbBindingsBusy = false;
+let tbBindingsGeneration = 0;
+let tbKnownStoreBinding = false;
+
+function tbRememberStoreBindings(bytes) {
+  if (typeof OpenDisplaySec2Policy === 'undefined') return;
+  const cfg = OpenDisplaySec2Policy.walk(bytes);
+  if (cfg.packets.some(packet => packet.type === 0xB6)) tbKnownStoreBinding = true;
+  else if (cfg.ok) tbKnownStoreBinding = false;
+}
+
+function tbResetStoreBindings(disconnected = false) {
+  tbBindingsGeneration++;
+  if (disconnected) tbKnownStoreBinding = false;
+  tbBindingsView = null;
+  tbRenderStoreBindings('');
+}
+
+function tbRenderStoreBindings(message) {
+  const panel = document.getElementById('tbStoreBindings');
+  if (!panel) return;
+  panel.hidden = tbDeviceGeneration() !== 'v3' || !(tbDeviceIdent?.protoMinor >= 10) || !tbStandardPermissions().configWrite;
+  if (panel.hidden) return;
+  const controls = document.getElementById('tbStoreBindingChoices');
+  controls.replaceChildren();
+  controls.hidden = !tbBindingsView?.entries.length;
+  controls.disabled = tbBindingsBusy || !tbBindingsView?.editable;
+  document.getElementById('tbReadStoreBindings').disabled = tbBindingsBusy;
+  const save = document.getElementById('tbSaveStoreBindings');
+  save.hidden = !tbBindingsView?.editable || !tbBindingsView.entries.length;
+  save.disabled = true;
+  const status = document.getElementById('tbStoreBindingStatus');
+  if (message !== undefined) status.textContent = message;
+  if (!tbBindingsView) return;
+  for (const entry of tbBindingsView.entries) {
+    const label = document.createElement('label');
+    label.className = 'tb-field';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = entry.id;
+    input.checked = tbBindingsView.ids.includes(entry.id);
+    input.onchange = () => {
+      const changed = Array.from(controls.querySelectorAll('input')).some(
+        checkbox => checkbox.checked !== tbBindingsView.ids.includes(Number(checkbox.value)));
+      save.disabled = !changed;
+    };
+    label.append(input, document.createTextNode(' ' + entry.label));
+    controls.append(label);
+  }
+}
+
+async function tbLoadStoreBindings() {
+  if (tbBindingsBusy || tbSourcesOperation) return;
+  const generation = tbBindingsGeneration;
+  tbBindingsBusy = true;
+  tbBindingsView = null;
+  tbRenderStoreBindings('Reading storage bindings…');
+  let message = '';
+  try {
+    const B = OpenDisplayStoreBindings;
+    const bytes = await tbReadRawConfig();
+    if (generation !== tbBindingsGeneration || !tbConnected()) return;
+    const discovery = await bleLib.stores.discover();
+    if (!B.enabled(discovery)) {
+      message = 'This device has not confirmed support for additional storage.';
+      return;
+    }
+    const ids = B.idsOf(B.inspect(bytes).binding);
+    if (generation !== tbBindingsGeneration || !tbConnected()) return;
+    const approved = B.catalogFor(bleLib.stores.ident);
+    const entries = ids.map(id => approved.find(entry => entry.id === id) || { id, label: 'Storage endpoint ' + id });
+    entries.push(...approved.filter(entry => !ids.includes(entry.id) && !discovery.ids.includes(entry.id)));
+    const confirmed = ids.every(id => discovery.ids.includes(id));
+    const editable = confirmed && bleLib.stores.owner;
+    tbBindingsView = { bytes, ids, entries, editable };
+    if (!confirmed) message = 'The device could not confirm its configured endpoints.';
+    else if (!editable) message = 'An owner session is required to change storage bindings.';
+    else if (!entries.length) message = 'There are no approved additional endpoints for this board in Toolbox.';
+  } catch (error) {
+    message = error.noConfig ? 'Set up the device before changing storage bindings.' : error.message;
+  } finally {
+    tbBindingsBusy = false;
+    tbRenderStoreBindings(generation === tbBindingsGeneration ? message : undefined);
+  }
+}
+
+// Routine writes carry forward the connected device's binding packet. New
+// binding values must come from the Additional storage editor.
+async function tbGuardStorageBindings(bytes, edit) {
+  const B = OpenDisplayStoreBindings;
+  const candidate = OpenDisplaySec2Policy.walk(bytes);
+  const hasBinding = candidate.packets.some(packet => packet.type === B.TYPE);
+  if (!edit && !hasBinding && !tbKnownStoreBinding && !(tbDeviceIdent?.protoMinor >= 10)) return bytes;
+  const generation = tbBindingsGeneration;
+  let current;
+  try { current = await tbReadRawConfig(); } catch (error) {
+    if (!error.noConfig || edit) throw error;
+  }
+  if (generation !== tbBindingsGeneration || !tbConnected()) throw new Error('The device connection changed.');
+  if (!edit) {
+    if (!candidate.ok) throw new Error('The proposed configuration could not be checked for storage bindings.');
+    const stored = current && OpenDisplaySec2Policy.walk(current);
+    if (stored && !stored.ok) {
+      if (hasBinding) {
+        throw new Error('The complete storage bindings could not be verified in the stored configuration.');
+      }
+      const name = toolboxDeviceName();
+      const answer = await tbAskMigration({
+        title: 'Replace the unreadable configuration?',
+        text: 'The stored configuration on ' + (name || 'the display') + ' could not be read completely.',
+        lines: ['Storage bindings in the unreadable configuration cannot be carried over. Their endpoints may become unavailable.'],
+        okLabel: 'Replace configuration'
+      });
+      if (!answer.ok) throw new Error('Write cancelled.');
+      if (generation !== tbBindingsGeneration || !tbConnected()) throw new Error('The device connection changed.');
+      return bytes;
+    }
+    const guarded = B.preserve(current, bytes);
+    const fit = tbCheckConfigSize(guarded.length);
+    if (!fit.ok) throw new Error(fit.message);
+    return guarded;
+  }
+
+  tbAssertConfigurable();
+  if (edit.generation !== generation || !bleLib.stores.owner || !B.equal(edit.bytes, current)) {
+    throw new Error('The connection or configuration changed. Read the storage bindings again.');
+  }
+  const discovery = bleLib.stores.discovery;
+  const next = B.replace(current, edit.ids, discovery, bleLib.stores.ident);
+  if (!B.equal(bytes, next)) throw new Error('The storage binding changes could not be verified.');
+  const fit = V3.checkConfigSize(next.length, tbConfigTarget(), tbDeviceGeneration(), { deviceMax: tbDeviceIdent.maxConfig });
+  if (!fit.ok) throw new Error(fit.message);
+  return next;
+}
+
+async function tbSaveStoreBindings() {
+  const edit = tbBindingsView;
+  if (!edit?.editable || tbBindingsBusy || tbSourcesOperation) return;
+  const controls = document.getElementById('tbStoreBindingChoices');
+  const ids = Array.from(controls.querySelectorAll('input:checked'), checkbox => Number(checkbox.value));
+  const B = OpenDisplayStoreBindings;
+  if (B.equal(edit.ids, ids)) return;
+  const name = toolboxDeviceName() || 'the connected display';
+  if (!window.confirm('Save these additional storage endpoints on ' + name + '? Removed endpoints become unavailable. Stored images are kept.')) return;
+  tbBindingsBusy = true;
+  tbRenderStoreBindings('Saving storage bindings…');
+  let message;
+  const generation = tbBindingsGeneration;
+  try {
+    const next = B.replace(edit.bytes, ids, bleLib.stores.discovery, bleLib.stores.ident);
+    await bleLib.writeConfig(next, undefined, { bytes: edit.bytes, ids, generation });
+    if (generation !== tbBindingsGeneration) return;
+    const back = await tbReadBackAfterWrite();
+    if (generation !== tbBindingsGeneration) return;
+    const written = bleLib.lastWrittenConfig || next;
+    if (!back || !V3.compareConfigs(written, back, tbLegacySize).equal) {
+      throw new Error('The device accepted the write, but the settings could not be verified. Read them again to check.');
+    }
+    const { binding, packets } = B.inspect(back);
+    if (binding && packets.at(-1) !== binding) throw new Error('The device did not keep the storage bindings at the end of the configuration.');
+    instances.packets = instances.packets.filter(packet => Number(packet.pid) !== B.TYPE);
+    if (binding) instances.packets.push({ pid: String(B.TYPE), raw: V3.bytesToHex(binding.body), number: binding.number, fields: {} });
+    renderEditor();
+    message = 'Storage bindings saved.';
+  } catch (error) {
+    message = error.message;
+  } finally {
+    tbBindingsBusy = false;
+    tbBindingsView = null;
+    tbRenderStoreBindings(generation === tbBindingsGeneration ? message : undefined);
+  }
+}
+
+// Source preferences are written to device-owned metadata, independently of the config blob.
+let tbSourcesView = null;
+let tbSourcesOperation = null;
+let tbSourcesMessage = '';
+
+function tbResetSlideshowSources() {
+  if (tbSourcesOperation && !tbConnected()) tbSourcesOperation.disconnected = bleLib?._storeConnection;
+  tbSourcesView = null;
+  tbSourcesOperation = null;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+}
+
+function tbSlideshowSourceName(id, info) {
+  if (info?.backend === OpenDisplayStores.BACKEND.SD) return 'SD card (store ' + id + ')';
+  const { LOCATION } = OpenDisplayStores;
+  const location = { [LOCATION.INTERNAL]: 'Internal flash', [LOCATION.MODULE]: 'Module flash',
+    [LOCATION.CARRIER]: 'Carrier flash' }[info?.location];
+  return location ? location + ' (store ' + id + ')' : 'Store ' + id;
+}
+
+function tbSlideshowSourceState(info, ordered = true) {
+  const { STATE, FLAG } = OpenDisplayStores;
+  if (!info) return 'Removed from this device';
+  if (ordered && (info.state === STATE.READ_ONLY || info.state === STATE.AVAILABLE) && !(info.flags & FLAG.ADOPTED)) {
+    return 'Media not adopted';
+  }
+  return { [STATE.ABSENT]: 'Media absent', [STATE.BLANK]: 'Format sector erased, image data may remain', [STATE.FOREIGN]: 'Unrecognized format',
+    [STATE.INCOMPATIBLE]: 'Incompatible layout', [STATE.AVAILABLE]: 'Available', [STATE.READ_ONLY]: 'Read-only' }[info.state] || 'Media state unknown';
+}
+
+function tbSlideshowSourceClientBusy(client) {
+  return client.pending || client.probe || tbBindingsBusy || configureRunning || bleLib.configWriteState?.active ||
+    bleLib.configReadState?.active;
+}
+
+function tbRenderSlideshowSources() {
+  const el = id => document.getElementById(id);
+  const panel = el('tbSlideshowSources');
+  if (!panel) return;
+  panel.hidden = !tbConnected() || !(tbDeviceIdent?.protoMinor >= 10);
+  if (panel.hidden) return;
+
+  const { SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX } = OpenDisplayStores;
+  const view = tbSourcesView;
+  const current = !!view && view.client.discovery === view.discovery;
+  const editable = current && view.client.canChange && !tbSourcesOperation;
+  const info = current ? view.info : null;
+  const sourceName = id => tbSlideshowSourceName(id, view.inventory.get(id));
+  const position = image => image ? sourceName(image.id) + ', slot ' + image.slot : 'Unknown';
+
+  el('tbReadSlideshowSources').disabled = !!tbSourcesOperation;
+  el('tbSlideshowSourcesStatus').textContent = tbSourcesOperation?.message || tbSourcesMessage || (current && !view.client.canChange
+    ? 'A secure owner session is required to change slideshow sources.' : '');
+  el('tbSlideshowSourcesSnapshot').hidden = !info;
+  const legacy = info?.mode === SLIDESHOW_MODE.LEGACY;
+  const defaultId = current ? [...view.inventory.values()].find(item => item.flags & OpenDisplayStores.FLAG.LEGACY)?.id : null;
+  el('tbSlideshowSavedMode').textContent = !info ? '' : legacy
+    ? 'Saved selection uses the default store' + (defaultId == null ? '.' :
+      ' · ' + sourceName(defaultId) + ' · ' + tbSlideshowSourceState(view.inventory.get(defaultId), false))
+    : 'Saved selection uses an ordered list.';
+  el('tbSlideshowCursor').textContent = info ? position(info.cursor) : '';
+  el('tbSlideshowGlass').textContent = info ? position(info.glass) : '';
+
+  const list = el('tbSlideshowSourceOrder');
+  list.replaceChildren();
+  if (info) view.ids.forEach((id, index) => {
+    const li = document.createElement('li');
+    const label = sourceName(id);
+    li.textContent = label + ' · ' + tbSlideshowSourceState(view.inventory.get(id));
+    if (editable) {
+      const actions = document.createElement('div');
+      actions.className = 'tb-actions';
+      const button = (title, disabled, action) => {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'bt-btn bt-btn--quiet';
+        control.textContent = title;
+        control.setAttribute('aria-label', title + ' ' + label);
+        control.disabled = disabled;
+        control.onclick = () => {
+          action();
+          tbRenderSlideshowSources();
+          const replacement = el('tbSlideshowSourceOrder').querySelectorAll('button');
+          const next = Array.from(replacement).find(item => !item.disabled && item.getAttribute('aria-label') === title + ' ' + label);
+          (next || el('tbReadSlideshowSources')).focus();
+        };
+        actions.appendChild(control);
+      };
+      const move = offset => { view.ids.splice(index, 1); view.ids.splice(index + offset, 0, id); };
+      button('Move up', index === 0, () => move(-1));
+      button('Move down', index === view.ids.length - 1, () => move(1));
+      button('Remove', false, () => view.ids.splice(index, 1));
+      li.appendChild(actions);
+    }
+    list.appendChild(li);
+  });
+
+  const choice = el('tbSlideshowSourceChoice');
+  choice.replaceChildren();
+  if (editable) {
+    for (const id of view.discovery.ids.filter(id => !view.ids.includes(id))) {
+      choice.appendChild(new Option(sourceName(id) + ' · ' + tbSlideshowSourceState(view.inventory.get(id)), id));
+    }
+  }
+  const add = el('tbAddSlideshowSource');
+  add.disabled = !editable || !choice.options.length || view.ids.length >= SLIDESHOW_SOURCE_MAX;
+  choice.disabled = add.disabled;
+  el('tbSlideshowSourceEdit').hidden = !editable;
+  const changed = current && (info.ids.length !== view.ids.length || info.ids.some((id, i) => id !== view.ids[i]));
+  const removed = current && view.ids.some(id => !view.discovery.ids.includes(id));
+  el('tbSlideshowSourceWarning').textContent = editable && removed
+    ? 'Remove each deconfigured store explicitly before saving an ordered list.'
+    : editable && changed && !view.ids.length ? 'Add at least one source or choose Use default store.' : '';
+  el('tbSaveSlideshowSources').disabled = !editable || !changed || !view.ids.length || removed;
+  el('tbResetSlideshowSources').hidden = legacy;
+  el('tbDiscardSlideshowSources').disabled = !editable || !changed;
+}
+
+async function tbReadSlideshowSources() {
+  if (tbSourcesOperation || !tbConnected() || !(tbDeviceIdent?.protoMinor >= 10)) return;
+  const client = bleLib.stores;
+  if (tbSlideshowSourceClientBusy(client)) return;
+  const operation = tbSourcesOperation = { message: 'Reading slideshow sources…' };
+  tbSourcesView = null;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+  try {
+    const discovery = await client.discoverCurrent();
+    if (tbSourcesOperation !== operation) return;
+    if (!(discovery?.capabilities & OpenDisplayStores.CAP.SLIDESHOW)) {
+      tbSourcesMessage = 'This display has not confirmed support for ordered slideshow sources.';
+      return;
+    }
+    const info = await client.slideshowInfo();
+    const inventory = new Map();
+    for (const id of discovery.ids) {
+      if (tbSourcesOperation !== operation || client.discovery !== discovery) break;
+      inventory.set(id, await client.info(id));
+    }
+    if (tbSourcesOperation !== operation) return;
+    if (client.discovery !== discovery) throw new Error('Storage changed while reading slideshow sources. Read them again.');
+    tbSourcesView = { client, discovery, info, inventory, ids: [...info.ids] };
+    tbSourcesMessage = '';
+  } catch (error) {
+    if (tbSourcesOperation === operation) tbSourcesMessage = error.message;
+  } finally {
+    if (tbSourcesOperation === operation) {
+      tbSourcesOperation = null;
+      tbRenderSlideshowSources();
+    }
+  }
+}
+
+async function tbSaveSlideshowSources(reset = false) {
+  const view = tbSourcesView;
+  if (!view || tbSourcesOperation || view.client.discovery !== view.discovery || !view.client.canChange ||
+      tbSlideshowSourceClientBusy(view.client)) return;
+  const { SLIDESHOW_MODE } = OpenDisplayStores;
+  const mode = reset ? SLIDESHOW_MODE.LEGACY : SLIDESHOW_MODE.ORDERED;
+  const ids = reset ? [] : [...view.ids];
+  if (mode === view.info.mode && ids.length === view.info.ids.length &&
+      ids.every((id, i) => id === view.info.ids[i])) return;
+  if (reset) {
+    if (!window.confirm('Use the default slideshow store on ' + (toolboxDeviceName() || 'this display') +
+      ' and clear the saved source order?')) return;
+  } else if (!ids.length || ids.some(id => !view.discovery.ids.includes(id))) return;
+
+  const operation = tbSourcesOperation = { message: 'Saving slideshow sources…' };
+  const ble = bleLib, connection = ble._storeConnection;
+  const sameConnection = () => bleLib === ble && ble._storeConnection === connection;
+  tbSourcesMessage = '';
+  tbRenderSlideshowSources();
+  let saved = false, message = '';
+  try {
+    const preference = await view.client.configureSlideshow(view.info, mode, ids);
+    saved = true;
+    message = 'Slideshow sources were saved. Read them again to update slideshow status.';
+    if (tbSourcesOperation !== operation || !sameConnection()) return;
+    tbSourcesView = null;
+    const info = await view.client.slideshowInfo();
+    if (tbSourcesOperation !== operation || !sameConnection() || view.client.discovery !== view.discovery) return;
+    tbSourcesView = { ...view, info, ids: [...info.ids] };
+    message = info.mode === preference.mode && info.ids.length === preference.ids.length &&
+      info.ids.every((id, i) => id === preference.ids[i])
+      ? 'Slideshow sources saved.' : 'Slideshow sources changed after saving. The current selection is shown.';
+  } catch (error) {
+    if (!saved) {
+      message = error.kind === 'ambiguous' ? 'The save result is uncertain. Reconnect and read slideshow sources before trying again.'
+        : error.message + ' Read slideshow sources again before retrying.';
+    }
+  } finally {
+    if (tbSourcesOperation === operation) {
+      tbSourcesOperation = null;
+      if (tbSourcesView === view) tbSourcesView = null;
+      if (sameConnection()) tbSourcesMessage = message;
+      tbRenderSlideshowSources();
+    } else if (sameConnection() || (bleLib === ble && !tbConnected() && ble._storeConnection === operation.disconnected)) {
+      tbFlash(message);
+    }
+  }
 }
 
 // ---- migration dialog --------------------------------------------------------------
@@ -677,7 +1082,7 @@ function tbApplyCurrentPreset(ident) {
   const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
   applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
   instances.packets = old.filter(p => !owned.has(String(p.pid)));
-  mergeSimpleConfigToFull({ hardwareOnly: true });
+  mergeSimpleConfigToFull({ hardwareOnly: true, candidateSource: old });
   const ext = instances.packets.find(p => String(p.pid) === '44');
   if (ext && oldExt && oldExt.fields) {
     for (const k of TB_USER_EXTENDED_FIELDS) {
@@ -706,7 +1111,6 @@ function tbApplyCurrentPreset(ident) {
   if (led && oldLed && typeof OD_LED_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(led.fields, oldLed.fields, 'led_flags', OD_LED_FLAG_BUTTON_PRESS);
   const buzzer = first(pk, '41');
   if (buzzer && oldBuzzer && typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(buzzer.fields, oldBuzzer.fields, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS);
-  return old;
 }
 /**
  * Offer the current presets first, and recommend them: a config made for 2.x misses what the
@@ -734,10 +1138,10 @@ async function tbOfferCurrentPreset(ident, opts) {
   if (!ans.ok) return 'declined';
   const avail = tbDisplayAvailability(ident.display, tbDeviceGeneration(), ident.driverBoard);
   if (avail.needsDrive && !(await tbConfirmUntested(avail.entry, ident.display.name))) return 'declined';
-  let before = null;
+  const before = instances.packets;
   tbMigrationInFlight = true;
   try {
-    before = tbApplyCurrentPreset(ident);
+    tbApplyCurrentPreset(ident);
     addLog('Writing the configuration rebuilt from the current preset (' + label + ')…', 'info');
     const back = await tbWriteAndVerify({ expectDrive: true });
     parseRawBytes(back);
@@ -750,7 +1154,7 @@ async function tbOfferCurrentPreset(ident, opts) {
     return 'done';
   } catch (err) {
     if (err && err.tbUnverified) { renderEditor(); tbFlash(err.message, 'info'); return 'unverified'; }
-    if (before) instances.packets = before;
+    instances.packets = before;
     renderEditor();
     addLog('Writing the current preset failed: ' + (err && err.message ? err.message : err), 'error');
     tbFlash('Writing the current preset failed: ' + (err && err.message ? err.message : err));
@@ -766,12 +1170,15 @@ async function tbMigrateIfNeeded(opts = {}) {
   if (!tbStandardPermissions().presets) return 'none';
   const gen = tbDeviceGeneration();
   if (!V3.isConfigDriven(gen) || !instances || !instances.packets) return 'none';
+  const storageError = tbStorageConfigError();
+  if (storageError) { tbFlash(storageError); return 'blocked'; }
   if (!tbDriveDb) await tbLoadDriveDb();
   // The firmware's own verdict and target, when it has them (READ_IDENT; 3.x only, so 2.x devices
   // never wait on a silent opcode). Without it the config check and the chip family decide.
   await tbRefreshIdent();
   const targetClass = tbTargetClass();
-  let plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, deviceSaysNeedsMigration: tbDeviceSaysNeedsMigration(), targetClass, ...tbMigrationFacts() });
+  let plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, presets: simpleConfigPresets,
+    deviceSaysNeedsMigration: tbDeviceSaysNeedsMigration(), targetClass, ...tbMigrationFacts() });
   if (!plan.needed) return 'none';
   const ident = V3.identifyPreset(instances.packets, simpleConfigPresets);
   const name = toolboxDeviceName() || 'This display';
@@ -786,7 +1193,8 @@ async function tbMigrateIfNeeded(opts = {}) {
     });
     if (!ans.ok) return 'declined';
     const d = simpleConfigPresets.displays.find(x => x.id === ans.pick);
-    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, panelIcType: d && V3.displayPanelIcType(d, gen, targetClass), targetClass, ...tbMigrationFacts() });
+    plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, presets: simpleConfigPresets,
+      panelIcType: d && V3.displayPanelIcType(d, gen, targetClass), targetClass, ...tbMigrationFacts() });
   }
   if (plan.blocked) {
     await tbAskMigration({ title: 'This display can’t be driven by firmware 3.x yet', text: plan.reason, infoOnly: true });
@@ -862,6 +1270,21 @@ function tbDownload(name, text) {
 async function tbBackupConfig() {
   if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
   const bytes = await tbReadRawConfig();
+  // An update needs a recovery copy of the original bytes, even if the editor can't write them.
+  if (tbMode !== 'update') {
+    const flash = V3.walkConfig(bytes, tbLegacySize).packets.filter(p => p.id === 0x2B).map(p => {
+      const body = V3.hexToBytes(p.body);
+      return { pid: '43', fields: { flash_ic_type: body[1], flags: body[3] } };
+    });
+    const storageError = tbStorageConfigError(flash);
+    if (storageError) {
+      parseRawBytes(bytes);
+      editorMarkClean();
+      setMode('edit', { push: true });
+      tbFlash(storageError);
+      return null;
+    }
+  }
   const meta = { name: toolboxDeviceName() || '', firmware: tbFirmwareVersion || '', target: tbConfigTarget() };
   const text = V3.makeBackup(bytes, meta);
   tbLastBackup = { bytes, meta, savedAt: Date.now() };
@@ -879,8 +1302,8 @@ function tbPickFile() {
   });
 }
 /**
- * Write a saved config back. On a 3.x device a 2.x config is migrated on the way (confirmed in
- * the dialog); on a 2.x device it is written as it was saved.
+ * Write a saved config back to a device running firmware 3.x. A 2.x config gets panel drive
+ * data after confirmation, except when replaying the original backup for update recovery.
  * @param {{bytes:Uint8Array}|null} backup tbLastBackup, or null to ask for a file
  */
 async function tbRestoreConfig(backup) {
@@ -900,19 +1323,30 @@ async function tbRestoreConfig(backup) {
     return 'failed';
   }
   parseRawBytes(parsed.bytes);
+  const storageError = tbStorageConfigError();
+  // Only the in-memory backup read before this display's update can bypass editor validation.
+  // Replay the saved bytes so recovery can leave the display with its own settings after an erase.
+  const recoverOriginal = storageError && tbMode === 'update' && backup === tbLastBackup && from && from === to;
+  if (storageError && !recoverOriginal) {
+    editorBaseline = null;
+    setMode('edit', { push: true });
+    tbFlash(storageError);
+    return 'blocked';
+  }
   const gen = tbDeviceGeneration();
-  if (V3.isConfigDriven(gen)) {
+  if (!recoverOriginal && V3.isConfigDriven(gen)) {
     const plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, targetClass: tbTargetClass(), ...tbMigrationFacts() });
     if (plan.needed) return tbMigrateIfNeeded({ restoring: true });
   }
   const ans = await tbAskMigration({
     title: 'Restore the saved settings?',
     text: 'This replaces the configuration on ' + (toolboxDeviceName() || 'the display') + ' with the saved one.',
-    lines: [], okLabel: 'Restore'
+    lines: recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : [],
+    okLabel: 'Restore'
   });
   if (!ans.ok) return 'declined';
   try {
-    const back = await tbWriteAndVerify({ expectDrive: false });
+    const back = recoverOriginal ? await tbWriteBytesAndVerify(parsed.bytes, false) : await tbWriteAndVerify({ expectDrive: false });
     parseRawBytes(back);
     editorMarkClean();
     renderEditor();
@@ -942,14 +1376,16 @@ function tbUpdateLosesConfig() {
 function tbRenderUpdateBackupStep() {
   const box = document.getElementById('tbUpdateBackup');
   if (!box) return;
-  const show = tbMode === 'update';
+  const show = tbMode === 'update' && document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 !== 'keep';
   box.hidden = !show;
   if (!show) { tbGateInstallOnBackup(); return; }
+  const identify = document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 === 'identify';
+  document.getElementById('tbUpdateSkipBackup').disabled = identify;
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
   // Saving is required before every update (H1/M1): the settings-keeping ESP32 update has not run on
   // a device yet, and the other paths erase. "Install without saving" is the explicit way past it.
-  document.getElementById('tbUpdateBackupText').textContent = (down ? down + ' ' : '') + (loses
+  document.getElementById('tbUpdateBackupText').textContent = identify ? 'Save the settings before installing firmware.' : (down ? down + ' ' : '') + (loses
     ? (tbConfigTarget() === 'nrf54'
       ? 'Installing firmware on an nRF54 from this page erases the whole chip, settings and encryption key included, also from 3.x to 3.x. Save them first; after the install, restore them on the last screen.'
       : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install, restore them on the last screen (the Toolbox adds the panel drive data 3.x needs).')
@@ -972,7 +1408,7 @@ function tbGateInstallOnBackup() {
   ['installFirmwareBtn', 'installNrfBtn', 'installNrf54Btn'].forEach(id => {
     const b = document.getElementById(id);
     if (!b) return;
-    b.disabled = blocked;
+    b.disabled = blocked || (id === 'installFirmwareBtn' && !!document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3);
     b.title = blocked ? 'Save the settings first, or tick "Install without saving".' : '';
   });
 }
@@ -1068,6 +1504,7 @@ function tbFactoryConfigBytes() {
   if (findMy && findMy.value.trim()) return null;
   const avail = tbDisplayAvailability(b.display);
   if (!avail.selectable || (avail.needsDrive && !(avail.entry && avail.entry.verified === 'glass'))) return null;
+  tbAssertStorageConfig();
   newSetupKey();
   mergeSimpleConfigToFull();
   // The UI switches are off, but a packet left in the editor model could still carry a secret; the
@@ -1076,6 +1513,12 @@ function tbFactoryConfigBytes() {
   if (secrets.length) { addLog('Not installed with the firmware: the settings contain ' + secrets.join(', ') + '.', 'info'); return null; }
   const bytes = collectPacketBytes();
   if (!bytes || !tbCheckConfigSize(bytes.length).ok) return null;
+  if (instances.packets.some(packet => Number(packet.pid) === 0xB6)) {
+    tbFlash('Install the firmware first. Change additional storage after connecting to the display.', 'info');
+    return null;
+  }
+  const index = tbCheckConfigIndex(bytes);
+  if (!index.ok) { tbFlash(index.message); return null; }
   return Uint8Array.from(bytes);
 }
 /**
@@ -1098,7 +1541,8 @@ function tbPrepareFactoryInstall(kind) {
     record = bytes && V3.factoryConfigRecord(bytes, f.region.size);
     if (record && kind === 'nrf54') nrf54Installer.setHex(V3.hexWithRecord(f.hexText, f.region.offset, record));
   } catch (e) {
-    addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
+    if (e && e.tbFriendly) tbFlash(e.message);
+    else addLog('Factory config: ' + (e && e.message ? e.message : e) + '. The settings are written over Bluetooth instead.', 'warning');
     if (kind === 'nrf54' && nrf54Installer) nrf54Installer.setHex(f.plain);
     return;
   }
@@ -1153,6 +1597,22 @@ function tbInitV3() {
       tbFlash((e && e.tbFriendly ? '' : 'That didn’t work: ') + (e && e.message ? e.message : e));
     }
   };
+  on('tbReadStoreBindings', tbLoadStoreBindings);
+  on('tbSaveStoreBindings', tbSaveStoreBindings);
+  on('tbReadSlideshowSources', tbReadSlideshowSources);
+  on('tbSaveSlideshowSources', () => tbSaveSlideshowSources());
+  on('tbResetSlideshowSources', () => tbSaveSlideshowSources(true));
+  on('tbAddSlideshowSource', () => {
+    const choice = document.getElementById('tbSlideshowSourceChoice');
+    if (choice.disabled || !tbSourcesView || tbSourcesView.client.discovery !== tbSourcesView.discovery) return;
+    tbSourcesView.ids.push(Number(choice.value));
+    tbRenderSlideshowSources();
+  });
+  on('tbDiscardSlideshowSources', () => {
+    if (!tbSourcesView || tbSourcesOperation) return;
+    tbSourcesView.ids = [...tbSourcesView.info.ids];
+    tbRenderSlideshowSources();
+  });
   on('tbHomeBackupBtn', guard(tbBackupConfig));
   on('tbHomeRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('editorBackupBtn', guard(tbBackupConfig));

@@ -61,3 +61,22 @@ python3 .github/scripts/validate-simple-config-presets.py
 
 Check with `python3 .github/scripts/validate-simple-config-presets.py` (ids, indexes, install files of `simple_config_presets.json` against the registry) and `node --test tests/*.test.js`.
 
+
+### Direct BLE claim
+
+Claim a display in the Toolbox with updated firmware, a configured panel and persistent origin storage. Use only a freshly drawn code. If ownership is unconfirmed, reconnect for ordinary authentication with the saved credentials. Choose **Recover ownership** in Security to start another pass after exhaustion.
+
+The browser needs Web Bluetooth with `writeValueWithResponse` and Web Locks. Claim also needs persistent storage. Each handshake message is one write and each reply one notification. Claim needs write/notify/MTU limits of at least 101/97/104 bytes, ordinary login 86/85/89. Web Bluetooth does not report these limits, so the Toolbox does not check them. The display does. It refuses a connection that is too small before drawing a code or storing a key, and saved keys are kept. Reconnect and try again, or update the firmware. The tests use a simulated Bluetooth device and do not show which browser, OS and adapter combinations work. Verify saved-owner access before upgrading firmware.
+
+The offline Toolbox bundle `httpdocs/js/noble-p256.min.js` uses MIT-licensed `@noble/curves@1.9.7` and `@noble/hashes@1.8.0` (licenses alongside). Rebuild with esbuild 0.27.7 using the following entry and command.
+
+```js
+export { p256 } from '@noble/curves/p256';
+export { sha256 } from '@noble/hashes/sha2';
+export { hkdf } from '@noble/hashes/hkdf';
+export { hmac } from '@noble/hashes/hmac';
+```
+
+```sh
+esbuild p256.js --bundle --minify --global-name=ODNoble --footer:js="if(typeof module==='object'&&module.exports)module.exports=ODNoble;" --outfile=httpdocs/js/noble-p256.min.js
+```

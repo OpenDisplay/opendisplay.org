@@ -5,15 +5,10 @@
 //                                         true, or null on timeout; frames that do not match
 //                                         stay queued for other readers
 //   transport.connected                   false once the link is gone
+//   transport.canWrite                    false when the platform has no write with response
 //
-// What it does (SECURITY_V2 rev 5): the v1/SEC2 selection with pinning (§ 13.6), SEC_STATUS,
-// the auth handshake with up to three stored keys (§ 8.8), BUSY back-off (§ 17), the claim with
-// a TYPED code and the no-panel / blank-panel acknowledgements (§ 8.4-8.6), key rotation that
-// stores the new key before it becomes the only one (§ 11), UNCLAIM, claim-mode EXIT, and sealed
-// requests under the § 9.5 client receive rules with an immediate error for an oversize refusal.
-//
-// It never deletes a key on its own: only an authenticated success (promote) or an authenticated
-// UNCLAIM changes what the key store holds.
+// One whole-value login at a time. Claim installation shares ordinary SEC_AUTH,
+// with INSTALL authenticated in both directions and the staged key retained on uncertainty.
 // UMD: module.exports under node; window.OpenDisplaySec2Session in the browser (needs
 // OpenDisplaySec2, OpenDisplaySec2Policy and OpenDisplayKeyStore loaded first).
 (function (root, factory) {
@@ -25,10 +20,7 @@
 })(typeof self !== 'undefined' ? self : this, function (S, P, KS) {
   'use strict';
 
-  // The sealed BLE frame limit is 244 B on EVERY target (shared OD_DISPATCH_MAX_BLE). A client
-  // uses min(negotiated ATT MTU - 3, 244); sealed frames are never split, and the handshake
-  // declares frag_max (20..244). Web Bluetooth cannot read the MTU, so the browser assumes 244
-  // (every 3.x target negotiates ATT MTU 256) unless a caller passes `mtu`.
+  // The application frame limit is independent of handshake capacity.
   const DEFAULT_MAX_FRAME = 244;
   /** min(MTU - 3, 244); an unknown MTU (null / 0) gives 244. */
   function frameLimit(mtu) {
@@ -36,18 +28,12 @@
     if (!Number.isFinite(m) || m <= 0) return DEFAULT_MAX_FRAME;
     return Math.max(0, Math.min(DEFAULT_MAX_FRAME, Math.floor(m) - 3));
   }
-  const DEFAULT_FRAG_MAX = S.FRAG_MAX_MIN;
+
   const REPLY_TIMEOUT_MS = 5000;
   const IDENT_TIMEOUT_MS = 2000;
   const HANDSHAKE_TIMEOUT_MS = 8000;
-  // Kind HOLD (§ 7.11): CONFIRM is repeated this often while the display waits for the accept
-  // hold (the device asks for 1 to 2 s), for at most this long (its window is 60 s).
-  const ACCEPT_POLL_MS = 1500;
-  const ACCEPT_WAIT_MS = 70000;
-  const HOLD_POLL_MS = 250;
   // BUSY back-off, the same policy as py-opendisplay (sec2/client.py): the device counts
-  // every BEGIN / HELLO it answers (BUSY included), every AUTH_FAILED on FINISH and every failed
-  // CONFIRM tag in a ring of RATE_RING per RATE_WINDOW_MS (§ 8.7); RATE_LIMITED is not counted.
+  // ordinary HELLOs (including BUSY) and failed FINISH proofs in a rolling window.
   // Quick retries burned that ring on hardware and turned a brief BUSY into RATE_LIMITED, so
   // retries are spaced 2/4/8/16 s and stop while BUSY_RETRY_RESERVE starts must stay free.
   const BUSY_BACKOFF_MS = [2000, 4000, 8000, 16000];
@@ -71,7 +57,7 @@
       while (ring.length > RATE_RING) ring.shift();
       return ring;
     }
-    /** One counted event: a BEGIN / HELLO sent, or an AUTH_FAILED. */
+    /** One counted event: a HELLO sent, or an AUTH_FAILED. */
     note(uid) { const r = this._ring(uid); r.push(this.clock()); if (r.length > RATE_RING) r.shift(); }
     /** The device answered RATE_LIMITED: that start was not counted. */
     forgetLast(uid) { const r = this._ring(uid); if (r.length) r.pop(); }
@@ -96,6 +82,40 @@
 
   const isFrom = lo => f => f && f.length >= 2 && f[1] === lo && (f[0] === 0x00 || f[0] === 0xff);
 
+  class Selection {
+    constructor(now = () => performance.now()) {
+      this.now = now;
+      this.end = now() + 180000;
+      this.stopped = new Promise(resolve => { this.stop = resolve; });
+      this.timer = setTimeout(() => this.cancel('No response before selection expired'), 180000);
+      this.suspend = () => this.cancel('Selection interrupted');
+      for (const e of ['visibilitychange', 'freeze', 'resume', 'pagehide']) globalThis.addEventListener?.(e, this.suspend, true);
+    }
+    remaining() { return Math.max(0, this.end - this.now()); }
+    check() {
+      if (!this.remaining()) this.cancel('Selection expired');
+      if (globalThis.document?.hidden) this.cancel('Selection interrupted');
+      if (this.reason) fail('cancelled', null, this.reason);
+    }
+    cancel(reason = 'Cancelled') {
+      if (this.reason) return;
+      this.reason = reason;
+      this.stop();
+      this.close?.();
+    }
+    async wait(work) {
+      const value = await Promise.race([work, this.stopped]);
+      this.check();
+      return value;
+    }
+    dispose() {
+      clearTimeout(this.timer);
+      for (const e of ['visibilitychange', 'freeze', 'resume', 'pagehide']) globalThis.removeEventListener?.(e, this.suspend, true);
+    }
+  }
+  const reasons = ['Eligible', 'Checking ownership', 'Locked', 'Claimed', 'Generation exhausted',
+    'Busy', 'Configuration required', 'Panel unavailable', 'Rate limited', 'Unsupported'];
+
   class Sec2Session {
     /**
      * @param {object} o
@@ -105,16 +125,16 @@
      * @param {number} [o.maxFrame]    largest frame the device accepts (sealed frames count whole);
      *                                 capped at 244, and at mtu - 3 when `mtu` is given
      * @param {number} [o.mtu]         negotiated ATT MTU, when the platform exposes it
-     * @param {number} [o.fragMax]     handshake fragment size (20 when the MTU is unknown); 20..maxFrame
      * @param {function} [o.sleep]     async ms => void (tests pass a no-op)
      * @param {function} [o.log]
      */
-    constructor({ transport, keyStore, name, maxFrame = DEFAULT_MAX_FRAME, mtu = null, fragMax = DEFAULT_FRAG_MAX,
+    constructor({ transport, keyStore, name, maxFrame = DEFAULT_MAX_FRAME, mtu = null,
       sleep = ms => new Promise(r => setTimeout(r, ms)), log = () => {}, now = Date.now, budget = HANDSHAKE_BUDGET } = {}) {
       if (!transport) throw new TypeError('transport required');
       this.t = transport; this.store = keyStore; this.name = name;
       this.maxFrame = Math.min(maxFrame, frameLimit(mtu));
-      this.fragMax = Math.max(S.FRAG_MAX_MIN, Math.min(fragMax, this.maxFrame, 244));
+      this.generation = 0;
+      this.loginFailures = 0;
       this.sleep = sleep; this.log = log; this.now = now; this.budget = budget;
       this.mode = null;          // 'sec2' | 'v1' after select()
       this.status = null;        // last parsed SEC_STATUS (advisory, unauthenticated)
@@ -156,11 +176,13 @@
       }
       if (!st || st.secVer !== S.VERSION) {
         if (pinned) await refuse('did not answer SEC_STATUS now');
-        this.mode = 'v1';
-        return { mode: 'v1', status: null, fw };
+        this.mode = 'refused';
+        fail('no_status', null, 'No valid SEC_STATUS');
       }
       this.mode = 'sec2';
-      if (this.store && this.name) this.store.pin(this.name, st.uidHex);
+      const uid = this.store?.deviceUid(this.t.deviceId);
+      if (uid && uid !== st.uidHex) fail('wrong_uid', null, 'Display identity changed');
+      if (!st.checking && !st.locked && this.store && this.name) await this.store.locked(() => this.store.bind(this.name, st.uidHex));
       return { mode: 'sec2', status: st, fw };
     }
     async readFirmwareVersion() {
@@ -176,6 +198,7 @@
     async readStatus() {
       const r = await this._plainRequest(Uint8Array.of(0x00, 0x54), REPLY_TIMEOUT_MS);
       const st = r ? S.parseSecStatus(r) : null;
+      if (st && this.status && this.status.uidHex !== st.uidHex) fail('wrong_uid', null, 'Display identity changed');
       if (st) this.status = st;
       return st;
     }
@@ -188,50 +211,82 @@
     async readIdent(timeoutMs = IDENT_TIMEOUT_MS) { return this._plainRequest(Uint8Array.of(0x00, 0x46), timeoutMs); }
 
     // ---- auth ----------------------------------------------------------------------------
-    /**
-     * Open a session with a stored key: confirmed first, then candidates, at most three HELLOs.
-     * A wrong key is never deleted. Throws Sec2SessionError('not_authorised') when none works.
-     */
-    async authenticate({ keys = null } = {}) {
+    // Browsers do not report the MTU, so the display decides whether a link is large enough.
+    checkWrite() {
+      if (this.t.canWrite === false) fail('unsupported', 'secure_browser_unsupported', 'No Bluetooth write with response');
+    }
+
+    async authenticate({ restart = false, selection = null } = {}) {
+      const generation = this.generation;
+      const check = () => {
+        selection?.check();
+        if (this.retired || generation !== this.generation || this.t.connected === false) fail('disconnected');
+      };
+      check();
+      this.checkWrite();
       const st = this.status || await this.readStatus();
-      if (!st) fail('no_status', null, 'no SEC_STATUS');
-      if (st.locked) fail('locked', 'locked', 'the display is LOCKED');
-      if (!st.claimed) fail('not_claimed', null, 'the display is not claimed; no session is needed');
-      if (this.store && this.name) this.store.importV1(this.name);
-      const list = (keys || (this.store ? this.store.keysToTry(this.name) : [])).slice(0, KS.MAX_TRY);
-      if (!list.length) fail('no_key', 'not_authorised', 'no key stored for this display');
-      const uid = this._uidFor();
-      let lastErr = null;
-      for (const keyHex of list) {
+      if (!st) fail('no_status');
+      if (st.checking) fail('checking', null, reasons[1]);
+      if (st.locked) fail('locked', 'locked', reasons[2]);
+      if (!st.claimed) fail('not_claimed');
+      const store = this.store;
+      const expectedUid = store.deviceUid(this.t.deviceId);
+      if (expectedUid && st.uidHex !== expectedUid) fail('wrong_uid');
+      await store.locked(() => { check(); store.bind(this.name, st.uidHex); store.importV1(this.name); });
+      for (;;) {
+        const ticket = await store.locked(() => { check(); return store.recovery(this.name, st.uidHex, restart); });
+        restart = false;
+        if (!ticket) fail('no_key', 'not_authorised', 'No saved credential');
+        if (ticket.exhausted) fail('exhausted', null, 'Ownership unconfirmed');
+        // An explicit recovery can freeze a new pass here, but its first HELLO
+        // must wait for a new connection if the last refusal spent the limit.
+        if (this.loginFailures >= KS.MAX_TRY) fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
         try {
-          const r = await this._authOnce(uid, keyHex);
-          this._openRecordLayer(r.keys, r.timeoutS);
-          this.key = keyHex; this.keyLegacy = r.keyLegacy;
-          this.gatedWithoutSession = 0; this.feSeen = 0;
-          if (this.store) this.store.promote(this.name, keyHex, { uid: S.bytesToHex(uid) });
-          return { key: keyHex, keyLegacy: r.keyLegacy, timeoutS: r.timeoutS, rotationSuggested: !!st.rotationSuggested };
+          const r = await this._authOnce(st.uid, ticket.key, { check, selection });
+          await store.locked(() => { check(); store.settle(ticket, 'verified', this.t.deviceId); });
+          check();
+          return this._activate(r, ticket.key);
         } catch (e) {
-          lastErr = e;
-          // A wrong key answers AUTH_FAILED; try the next one. Anything else ends the attempt.
-          if (!(e instanceof S.Sec2Error && e.err === S.SEC_ERR.AUTH_FAILED) && !(e && e.code === 'tag_mismatch')) break;
+          const refusal = e instanceof S.Sec2Error;
+          if (!refusal || (e.sub === S.AUTH_SUB.FINISH && e.err !== S.SEC_ERR.AUTH_FAILED)) {
+            // Without a correlated refusal the next FINISH on this link is ambiguous.
+            this.retired = true;
+            this.onDisconnect();
+            this.t.close?.();
+            throw e;
+          }
+          check();
+          if (e.sub === S.AUTH_SUB.FINISH && e.err === S.SEC_ERR.AUTH_FAILED) {
+            this.loginFailures++;
+            await store.locked(() => { check(); store.settle(ticket, 'advance'); });
+            continue;
+          }
+          if (e.err === S.SEC_ERR.BUSY) fail('busy', 'busy_retry', 'Display busy');
+          if (e.err === S.SEC_ERR.RATE_LIMITED) fail('rate_limited', null, 'Wait and reconnect');
+          throw e;
         }
       }
-      if (lastErr instanceof Sec2SessionError && lastErr.code !== 'tag_mismatch') throw lastErr;
-      if (lastErr instanceof S.Sec2Error && lastErr.err === S.SEC_ERR.BUSY) fail('busy', 'busy_retry', 'the display stayed busy');
-      if (lastErr instanceof S.Sec2Error && lastErr.err === S.SEC_ERR.RATE_LIMITED) fail('rate_limited', 'not_authorised', 'too many attempts; wait and reconnect');
-      fail('not_authorised', 'not_authorised', 'no stored key opened a session', { cause: lastErr });
     }
-    async _authOnce(uid, keyHex) {
-      const ac = new S.AuthClient({ uid, kDev: S.hexToBytes(keyHex), fragMax: this.fragMax });
-      const helloBody = await ac.hello();
-      const reply = await this._handshakeWithBusy(0x56, S.AUTH_SUB.HELLO, helloBody, uid);
+    _activate(r, key) {
+      this.mode = 'sec2';
+      this.loginFailures = 0;
+      this._openRecordLayer(r.keys, r.timeoutS);
+      this.key = key; this.keyLegacy = r.keyLegacy;
+      this.gatedWithoutSession = this.feSeen = 0;
+      return { key, keyLegacy: r.keyLegacy, timeoutS: r.timeoutS, rotationSuggested: !!this.status.rotationSuggested };
+    }
+    async _authOnce(uid, keyHex, op) {
+      const ac = new S.AuthClient({ uid, kDev: S.hexToBytes(keyHex), install: !!op.ticket });
+      const hello = await ac.hello();
+      const reply = op.ticket ? await this._handshake(0x56, 1, hello, op) :
+        await this._handshakeWithBusy(0x56, 1, hello, uid, op);
       const finish = await ac.onHelloReply(reply);
       let fin;
-      try { fin = await this._handshake(0x56, S.AUTH_SUB.FINISH, finish); } catch (e) {
-        if (e instanceof S.Sec2Error && e.err === S.SEC_ERR.AUTH_FAILED) this.budget.note(uid);  // a counted event (§ 8.7)
+      try { fin = await this._handshake(0x56, 2, finish, op); } catch (e) {
+        if (e instanceof S.Sec2Error && e.err === S.SEC_ERR.AUTH_FAILED) this.budget.note(uid);
         throw e;
       }
-      try { return await ac.onFinishReply(fin); } catch (e) { throw new Sec2SessionError('tag_mismatch', 'not_authorised', e.message); }
+      try { return await ac.onFinishReply(fin); } catch (e) { throw new Sec2SessionError('tag_mismatch', null, e.message); }
     }
     _uidFor() {
       const rec = this.store && this.name ? this.store.get(this.name) : null;
@@ -245,136 +300,92 @@
     }
     get hasSession() { return !!(this.rl && !this.rl.closed); }
     /** The link went away: the session is gone (§ 9.7 rule 1). Keys are kept. */
-    onDisconnect() { if (this.rl) this.rl.destroy(); this.rl = null; }
+    onDisconnect() { this.generation++; this.selection?.cancel('Disconnected'); if (this.rl) this.rl.destroy(); this.rl = null; }
 
-    // ---- claim ---------------------------------------------------------------------------
-    /**
-     * Claim the device (it must be in claim mode).
-     * @param {object} ui
-     * @param {function} ui.askCode     async ({display, hasPanel}) => typed string, or
-     *                                  {blank:true} when the user says the screen shows nothing
-     * @param {function} ui.acknowledge async (textKey) => boolean ('no_panel' / 'blank_panel')
-     * @param {function} [ui.beforeOnlyKey] async ({kind, keyHex, persisted}) => boolean; called after
-     *                                  the key is stored and before CONFIRM; return false to abort.
-     *                                  Use it to offer a key download when persisted is false.
-     * @param {function} [ui.onAcceptPending] () => void; called once when a display with a button
-     *                                  accepted the code and waits for the second hold (kind HOLD).
-     */
-    async claim(ui) {
-      const st = await this.readStatus();
-      if (!st) fail('no_status', null, 'no SEC_STATUS');
-      if (st.claimed) fail('already_claimed', null, 'the display is already claimed');
-      if (!st.claimMode) fail('not_in_claim_mode', 'not_in_claim_mode', 'the display is not in claim mode');
-      if (!this.store || !this.store.durable()) fail('storage_not_durable', 'storage_not_durable', 'this browser cannot store the key');
-      const cc = new S.ClaimClient({ uid: st.uid, fragMax: this.fragMax });
-      let beginReply;
+    async claim(ui, selection) {
+      if (!selection || this.selection || this.started) fail('new_selection_required');
+      this.selection = selection;
+      const op = { selection, check: () => selection.check() };
+      selection.close = () => this.t.close?.();
       try {
-        beginReply = await this._handshakeWithBusy(0x55, S.CLAIM_SUB.BEGIN, await cc.begin(), st.uid);
-      } catch (e) { throw this._claimError(e); }
-      let info;
-      try {
-        const nonceBody = cc.onBeginReply(beginReply);
-        info = await cc.onNonceReply(await this._handshake(0x55, S.CLAIM_SUB.NONCE, nonceBody));
-      } catch (e) { await this._abortClaim(cc); throw this._claimError(e); }
-
-      // The code step: typed by the user, compared by us. No panel / blank panel need an acknowledgement.
-      let checked = false;
-      if (info.hasPanel) {
-        const typed = await ui.askCode({ display: info.display, hasPanel: true });
-        if (typed && typed.blank) {
-          if (!(await ui.acknowledge('blank_panel'))) { await this._abortClaim(cc); fail('cancelled', null, 'cancelled'); }
-        } else if (!cc.codeMatches(typed)) {
-          await this._abortClaim(cc); fail('code_mismatch', 'code_mismatch', 'the typed code does not match');
-        } else checked = true;
-      } else {
-        if (this.store.displaySeen(this.name)) { await this._abortClaim(cc); fail('display_seen', 'display_seen', 'refused: this display had a screen before'); }
-        if (!(await ui.acknowledge('no_panel'))) { await this._abortClaim(cc); fail('cancelled', null, 'cancelled'); }
-      }
-
-      // Store the key BEFORE it becomes the device's only key (§ 8.8).
-      const keyHex = S.bytesToHex(cc.kNew);
-      try { this.store.stage(this.name, keyHex, 'claim'); } catch (e) { await this._abortClaim(cc); throw this._storageError(e); }
-      if (ui.beforeOnlyKey && !(await ui.beforeOnlyKey({ kind: 'claim', keyHex, persisted: await this.store.persisted() }))) {
-        await this._abortClaim(cc); fail('cancelled', null, 'cancelled before CONFIRM');
-      }
-      let done;
-      try {
-        done = await cc.onConfirmReply(await this._confirmClaim(cc, ui));
+        return await selection.wait(this._claim(ui, op));
       } catch (e) {
-        if (e instanceof Sec2SessionError && e.code === 'claim_not_accepted') throw e;  // the key stays a candidate
-        if (e instanceof S.Sec2Error && e.err === S.SEC_ERR.AUTH_FAILED) this.budget.note(st.uid);  // failed CONFIRM tag (§ 8.7)
-        // CONFIRM was sent: the device may hold the key now. Keep it as a candidate.
-        throw new Sec2SessionError('claim_unconfirmed', null, 'the claim was not confirmed; the new key is kept and tried next time', { cause: e });
+        selection.cancel();
+        if (op.sent) fail('claim_unconfirmed', null, 'Ownership unconfirmed');
+        if (op.ticket) this.store.locked(() => this.store.settle(op.ticket, 'unsent')).catch(() => {});
+        throw e;
+      } finally {
+        this.selection = null;
+        selection.dispose();
       }
-      this._openRecordLayer(done.keys, done.timeoutS);
-      this.key = keyHex; this.keyLegacy = false;
-      this.store.promote(this.name, keyHex, { uid: st.uidHex });
-      if (checked) this.store.setDisplaySeen(this.name);
-      // The status read before the claim says unclaimed; everything after (the secrets write, the
-      // on-demand session) reads this.status. Record what CONFIRM proved: claimed, by us, with a
-      // session open. No plaintext SEC_STATUS here: everything after the claim goes sealed.
-      this.status = Object.assign({}, st, { state: S.STATE.CLAIMED, stateName: 'CLAIMED', claimed: true, unclaimed: false, sessionActive: true });
-      return { key: keyHex, codeChecked: checked, timeoutS: done.timeoutS };
     }
-    /**
-     * Send CONFIRM; a display with a button answers ACCEPT_PENDING until the user holds it again,
-     * so the same CONFIRM is repeated. BAD_STATE after that means the accept window closed.
-     */
-    async _confirmClaim(cc, ui) {
-      const body = await cc.confirm();
-      let waitingSince = null;
-      for (;;) {
-        try { return await this._handshake(0x55, S.CLAIM_SUB.CONFIRM, body); } catch (e) {
-          const err = e instanceof S.Sec2Error ? e.err : null;
-          if (err !== S.SEC_ERR.ACCEPT_PENDING) {
-            // The window closed: BAD_STATE, or ATTEMPTS_EXHAUSTED when it was the third code (§ 8.9).
-            if (waitingSince !== null && (err === S.SEC_ERR.BAD_STATE || err === S.SEC_ERR.ATTEMPTS_EXHAUSTED)) fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
-            throw e;
+
+    async _claim(ui, op) {
+      const store = this.store;
+      if (!store || store.unreadable() || !(await store.keepsKeys())) fail('storage_not_durable', 'storage_not_durable');
+      op.check();
+      const known = store.get(this.name);
+      const expectedUid = store.deviceUid(this.t.deviceId);
+      if (expectedUid && this.status && this.status.uidHex !== expectedUid) fail('wrong_uid');
+      if (!this.status && (expectedUid || known?.confirmed || known?.candidates.length)) {
+        if (!await this.readStatus()) fail('no_status');
+      }
+      op.check();
+      const st = this.status;
+      if (expectedUid && st?.uidHex !== expectedUid) fail('wrong_uid');
+      if (st?.checking) fail('checking', null, reasons[1]);
+      if (st?.locked) fail('locked', null, reasons[2]);
+      if (st?.claimed) return this.authenticate({ selection: op.selection });
+      if (st && (!st.capable || st.eligibility))
+        fail('refused', null, reasons[st.eligibility ?? 9] + (st.wait ? ' (' + st.wait + ' s)' : ''));
+      this.checkWrite();
+      const cc = new S.ClaimClient(st?.uidHex || expectedUid || (!this.t.deviceId && known?.uid), ui.random);
+      this.started = true;
+      try {
+        const ready = await this._exchange(0x5a, 0x10, cc.h, op);
+        if (ready[2] === 0x91 && ready.length === 7) {
+          const reason = ready[4], wait = S.readU16le(ready, 5);
+          if (!reason || reason > 9 || !!wait !== (reason === 8)) fail('malformed');
+          fail('refused', reason === 9 ? 'secure_link_refused' : null, reasons[reason] + (wait ? ' (' + wait + ' s)' : ''));
+        }
+        if (ready[2] !== 0x90) fail('malformed');
+        cc.ready(ready.slice(4));
+        let invalid = false;
+        for (;;) {
+          const text = await ui.askCode({ left: 4 - cc.ordinal, invalid });
+          op.check();
+          if (text == null) fail('cancelled');
+          invalid = !S.normalizeTypedCode(text);
+          if (invalid) continue;
+          const i = cc.ordinal;
+          const result = await this._exchange(0x5a, 0x10 + i, cc.submit(text), op);
+          if (result[2] === 0xb0 + i) {
+            if (!cc.mismatch(result.slice(4))) {
+              const wait = S.readU16le(result, 5);
+              fail('attempts_exhausted', null, 'No attempts left' + (wait ? '. Wait ' + wait + ' s' : ''));
+            }
+            continue;
           }
+          if (result[2] !== 0xa0 + i) fail('malformed');
+          const key = S.bytesToHex(cc.proof(result.slice(4)));
+          const uidHex = S.bytesToHex(cc.uid);
+          await store.locked(() => {
+            op.check();
+            op.ticket = store.pending(this.name, uidHex, cc.id, key, this.t.deviceId);
+          });
+          op.check();
+          const r = await this._authOnce(cc.uid, key, op);
+          await store.locked(() => { op.check(); store.settle(op.ticket, 'verified', this.t.deviceId); });
+          op.check();
+          this.status = { ...st, uid: cc.uid, uidHex, claimed: true, unclaimed: false,
+            state: S.STATE.CLAIMED, stateName: 'CLAIMED', sessionActive: true, eligibility: 3 };
+          return { ...this._activate(r, key), installed: true };
         }
-        if (waitingSince === null) {
-          waitingSince = this.now();
-          if (ui && ui.onAcceptPending) ui.onAcceptPending();
-        } else if (this.now() - waitingSince > ACCEPT_WAIT_MS) {
-          try { await this._handshake(0x55, S.CLAIM_SUB.ABORT, new Uint8Array(0), REPLY_TIMEOUT_MS); } catch (e) { /* best effort */ }
-          fail('claim_not_accepted', 'claim_not_accepted', 'the accept hold did not come');
-        }
-        await this.sleep(ACCEPT_POLL_MS);
-      }
-    }
-    /**
-     * A display with a button (status.buttonClaim): the user holds it for about 5 s while this
-     * link is open, and the display restarts into claim mode, which drops the link. Resolves
-     * true once it dropped, false when timeoutMs passed first. The caller reconnects.
-     */
-    async waitForButtonHold(timeoutMs = 60000) {
-      const deadline = this.now() + timeoutMs;
-      while (this.t.connected !== false) {
-        if (this.now() >= deadline) return false;
-        await this.sleep(HOLD_POLL_MS);
-      }
-      return true;
-    }
-    async _abortClaim(cc) {
-      cc.abort();
-      try { await this._handshake(0x55, S.CLAIM_SUB.ABORT, new Uint8Array(0), REPLY_TIMEOUT_MS); } catch (e) { /* best effort */ }
-    }
-    _claimError(e) {
-      if (e instanceof S.Sec2Error) {
-        if (e.err === S.SEC_ERR.NOT_IN_CLAIM_MODE) return new Sec2SessionError('not_in_claim_mode', 'not_in_claim_mode', e.message);
-        if (e.err === S.SEC_ERR.ATTEMPTS_EXHAUSTED) return new Sec2SessionError('attempts_exhausted', 'claim_mode_ended', e.message);
-        if (e.err === S.SEC_ERR.EXPIRED) return new Sec2SessionError('claim_mode_ended', 'claim_mode_ended', e.message);
-        if (e.err === S.SEC_ERR.ALREADY_CLAIMED) return new Sec2SessionError('already_claimed', null, e.message);
-        if (e.err === S.SEC_ERR.BUSY) return new Sec2SessionError('busy', 'busy_retry', e.message);
-      }
-      return e;
+      } finally { cc.clear(); }
     }
     _storageError(e) {
       return e instanceof Sec2SessionError ? e : new Sec2SessionError('storage_not_durable', 'storage_not_durable', e.message);
     }
-    /** Leave claim mode without claiming (CLAIM EXIT). */
-    async exitClaimMode() { await this._handshake(0x55, S.CLAIM_SUB.EXIT, new Uint8Array(0)); }
-
     // ---- rotation / unclaim ----------------------------------------------------------------
     /** Should this session rotate now? A migrated 2.x key rotates unless the owner opted out. */
     rotationWanted() {
@@ -392,7 +403,7 @@
       if (r[0] !== 0x00 || r.length !== 19 || r[2] !== S.KEY_SUB.ROTATE) fail('rotate_refused', null, 'ROTATE refused', { reply: r });
       const kNew = Uint8Array.from(r.subarray(3, 19));
       const keyHex = S.bytesToHex(kNew);
-      try { this.store.stage(this.name, keyHex, 'rotate'); } catch (e) { throw this._storageError(e); }
+      try { await this.store.locked(() => this.store.stage(this.name, keyHex, 'rotate')); } catch (e) { throw this._storageError(e); }
       if (ui.beforeOnlyKey && !(await ui.beforeOnlyKey({ kind: 'rotate', keyHex, persisted: await this.store.persisted() }))) {
         fail('cancelled', null, 'cancelled before ROTATE_CONFIRM (the old key still works)');
       }
@@ -404,7 +415,7 @@
       if (ack[0] !== 0x00) fail('rotate_refused', null, 'ROTATE_CONFIRM refused (0x' + (ack[3] || 0).toString(16) + '); the old key still works', { reply: ack });
       // Authenticated ACK: the device took the new key. It is preferred now, but the old key is
       // kept as a candidate until the new one has opened a session (authenticate() promotes it).
-      this.store.demote(this.name, keyHex);
+      await this.store.locked(() => this.store.demote(this.name, keyHex));
       this.onDisconnect();          // the device ends the session after the ACK
       this.status = null;
       return { key: keyHex };
@@ -414,7 +425,7 @@
       if (!this.hasSession) fail('no_session', 'not_authorised', 'unclaim needs a session');
       const r = await this.request(S.concat(Uint8Array.of(0x00, 0x57, S.KEY_SUB.UNCLAIM), S.UNCLAIM_GUARD));
       if (r[0] !== 0x00) fail('unclaim_refused', null, 'UNCLAIM refused', { reply: r });
-      if (this.store) this.store.unclaimed(this.name);
+      if (this.store) await this.store.locked(() => this.store.unclaimed(this.name));
       this.onDisconnect();
       this.status = null;
       return true;
@@ -446,7 +457,7 @@
         return r;
       }
       if (!this.hasSession) {
-        if (this.status && (this.status.claimed || this.status.locked)) {
+        if (this.status && (this.status.claimed || this.status.locked || this.status.checking)) {
           if (this.gatedWithoutSession >= MAX_GATED_WITHOUT_SESSION) fail('not_authorised', 'not_authorised', 'no session');
           this.gatedWithoutSession++;
         }
@@ -508,7 +519,7 @@
       const cmd = (f[0] << 8) | f[1];
       if (S.isPlaintextOpcode(cmd) || !this.hasSession) {
         if (f.length > this.maxFrame) fail('frame_too_long', 'frame_too_long', 'frame of ' + f.length + ' B');
-        if (!S.isPlaintextOpcode(cmd) && this.status && (this.status.claimed || this.status.locked)) {
+        if (!S.isPlaintextOpcode(cmd) && this.status && (this.status.claimed || this.status.locked || this.status.checking)) {
           if (this.gatedWithoutSession >= MAX_GATED_WITHOUT_SESSION) fail('not_authorised', 'not_authorised', 'no session');
           this.gatedWithoutSession++;
         }
@@ -551,6 +562,8 @@
       }
       const ref = S.parseRefusal(o.plaintext);
       if (ref) {
+        // STORE correlates dispatcher refusals separately from its application NACKs.
+        if (ref.cmdLo === 0x58 && los.has(0x58)) return { deliver: o.plaintext };
         if (ref.code === S.REFUSAL.OVERSIZE) return { error: new Sec2SessionError('frame_too_long', 'frame_too_long', 'oversize refusal (sealed)'), fatal: true };
         if (ref.code === S.REFUSAL.CLAIM_MODE) return { error: new Sec2SessionError('claim_mode_refused', 'not_in_claim_mode', 'refused in claim mode'), fatal: true };
         return { error: new Sec2SessionError('refused_' + ref.name.toLowerCase(), null, 'record refused (' + ref.name + ')'), fatal: true };
@@ -614,12 +627,12 @@
     }
 
     // ---- handshake plumbing ------------------------------------------------------------------
-    /** BEGIN / HELLO: retry on BUSY with the spaced, budget-aware back-off (see HandshakeBudget). */
-    async _handshakeWithBusy(cmdLo, sub, body, uid) {
+    /** HELLO: retry on BUSY with the spaced, budget-aware back-off (see HandshakeBudget). */
+    async _handshakeWithBusy(cmdLo, sub, body, uid, op) {
       const b = this.budget;
       for (let i = 0; ; i++) {
         b.note(uid);
-        try { return await this._handshake(cmdLo, sub, body); } catch (e) {
+        try { return await this._handshake(cmdLo, sub, body, op); } catch (e) {
           const se = e instanceof S.Sec2Error ? e.err : null;
           if (se === S.SEC_ERR.RATE_LIMITED) b.forgetLast(uid);
           if (se !== S.SEC_ERR.BUSY || i >= BUSY_RETRIES) throw e;
@@ -633,19 +646,44 @@
         }
       }
     }
-    async _handshake(cmdLo, sub, body, timeoutMs = HANDSHAKE_TIMEOUT_MS) {
-      for (const fr of S.fragment(cmdLo, sub, body, this.fragMax)) await this._send(fr);
-      const len = S.BODY_LEN.d2h[cmdLo][sub];
-      const ra = new S.Reassembler(cmdLo, sub, len, this.fragMax);
-      for (;;) {
-        const fr = await this._receive(isFrom(cmdLo), timeoutMs);
-        if (!fr) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'no handshake reply');
-        const r = ra.push(fr);
-        if (r.ignore) continue;
-        if (r.secError) throw new S.Sec2Error(r.secError.err, r.secError.sub);
-        if (r.error) fail('handshake_malformed', null, r.error);
-        if (r.done) return r.body;
+    async _exchange(cmd, sub, body, op) {
+      if (cmd === S.OP.AUTH && sub === S.AUTH_SUB.HELLO) await this.t.drain?.();
+      const send = () => {
+        op.check();
+        if (this.t.connected === false) fail('disconnected');
+        if (op.ticket && sub === 2) op.sent = true;
+        return this._send(S.concat(0, cmd, sub, 0x80, body));
+      };
+      if (op.ticket && sub === 2) {
+        // No await between the final eligibility check and the platform write.
+        const { write } = await this.store.locked(() => {
+          this.store.check(op.ticket);
+          return { write: send() };
+        });
+        await write;
+      } else await send();
+      op.check();
+      const remaining = op.selection?.remaining() ?? Infinity;
+      const from = isFrom(cmd);
+      const match = cmd === S.OP.AUTH ? f => from(f) && f[2] === sub : from;
+      const fr = await this._receive(match, cmd === 0x5a ? remaining : Math.min(remaining, HANDSHAKE_TIMEOUT_MS));
+      op.check();
+      if (!fr) fail(this.t.connected === false ? 'disconnected' : 'timeout', null, 'No response');
+      if (cmd === S.OP.CLAIM && sub === S.CLAIM_SUB.START && fr[0] === 0xff && fr.length === 2)
+        fail('unsupported', null, 'Unsupported Bluetooth operation');
+      if (fr[0] === 0xff && fr.length === 4 && fr[2] === sub) {
+        // A verdict on the link or firmware, not on the key: never a Sec2Error, so no caller advances.
+        if (fr[3] === S.SEC_ERR.UNSUPPORTED) fail('unsupported', 'secure_link_refused', 'Secure session refused');
+        throw new S.Sec2Error(fr[3], sub);
       }
+      if (fr[0] !== 0 || fr[3] !== 0x80) fail('handshake_malformed');
+      if (cmd === 0x5a && fr[2] === 0x9f && fr.length === 6 && fr[4] === sub) throw new S.Sec2Error(fr[5], sub);
+      return fr;
+    }
+    async _handshake(cmd, sub, body, op) {
+      const fr = await this._exchange(cmd, sub, body, op);
+      if (fr[2] !== sub || fr.length !== 4 + S.BODY_LEN.d2h[cmd][sub]) fail('handshake_malformed');
+      return fr.slice(4);
     }
     async _plainRequest(frame, timeoutMs) {
       await this._send(frame);
@@ -679,5 +717,5 @@
     return !c.ok && c.textKey === 'secrets_need_key';
   }
 
-  return { FE_REFUSALS_CLOSE_LINK, HandshakeBudget, HANDSHAKE_BUDGET, BUSY_BACKOFF_MS, RATE_RING, RATE_WINDOW_MS, BUSY_RETRY_RESERVE, Sec2Session, Sec2SessionError, secretsNeedKey, frameLimit, DEFAULT_MAX_FRAME, MAX_GATED_WITHOUT_SESSION, BUSY_RETRIES };
+  return { Selection, FE_REFUSALS_CLOSE_LINK, HandshakeBudget, HANDSHAKE_BUDGET, BUSY_BACKOFF_MS, RATE_RING, RATE_WINDOW_MS, BUSY_RETRY_RESERVE, Sec2Session, Sec2SessionError, secretsNeedKey, frameLimit, DEFAULT_MAX_FRAME, MAX_GATED_WITHOUT_SESSION, BUSY_RETRIES };
 });

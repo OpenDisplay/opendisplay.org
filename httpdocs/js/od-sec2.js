@@ -2,10 +2,7 @@
  * OpenDisplay Secure Session v2 ("SEC2"): primitives, key schedule, handshake messages and the
  * record layer, for the browser and for node (node --test uses node's WebCrypto).
  *
- * Normative source: Firmware_Unified docs/SECURITY_V2.md (revision 4). Written from the spec
- * text; it is the third implementation next to the firmware (od_sec2.c) and py-opendisplay
- * (src/opendisplay/sec2/). Acceptance test: tests/od-sec2.test.js reproduces every vector of
- * py-opendisplay's tests/fixtures/sec2_vectors.json (copied to tests/fixtures/).
+ * See SECURITY_V3 and opendisplay-protocol docs/BLE_CLAIM.md (profile 02).
  *
  * WebCrypto has neither AES-CMAC nor AES-CCM. Both are built here from AES itself:
  *   - one AES block      = AES-CBC encryption of that block under a zero IV (first 16 bytes);
@@ -17,9 +14,9 @@
  * Nothing in this file touches Bluetooth or the page. od-sec2-session.js drives it.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.OpenDisplaySec2 = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./noble-p256.min.js'));
+  else root.OpenDisplaySec2 = factory(root.ODNoble);
+})(typeof self !== 'undefined' ? self : this, function (noble) {
   'use strict';
 
   // ---- environment ----------------------------------------------------------------------
@@ -278,29 +275,8 @@
     return legacyUnrotated ? Uint8Array.from(u8(kDev)) : kdf(kDev, 'OD2/v1-compat', uid);
   }
 
-  // ---- commitment, code, transcripts (§ 2.3, § 8.4) ---------------------------------------
-  async function commitment(nd, uid, qd, qc) { return cmac(nd, concat(ascii('OD2/commit'), uid, qd, qc)); }
-  async function codeRaw(nc, uid, qc, qd, nd) { return cmac(nc, concat(ascii('OD2/code'), uid, qc, qd, nd)); }
-  /** code = (u32 big-endian of code_raw[12..15]) mod 1 000 000, six digits zero-padded. */
-  function codeFromRaw(raw) {
-    const r = u8(raw);
-    const v = ((r[12] << 24) | (r[13] << 16) | (r[14] << 8) | r[15]) >>> 0;
-    return String(v % 1000000).padStart(6, '0');
-  }
-  function formatCode(code) { const c = String(code); return c.slice(0, 3) + ' ' + c.slice(3); }
-  /**
-   * What the user typed -> six digits, or null. Spaces, dashes and dots between digits are
-   * allowed ("508 279", "508-279"); anything else (letters, a seventh digit) is refused, so a
-   * typo is never silently "corrected".
-   */
   function normalizeTypedCode(text) {
-    const s = String(text == null ? '' : text).trim().replace(/[\s \-.]/g, '');
-    return /^[0-9]{6}$/.test(s) ? s : null;
-  }
-  function claimTranscript(dflags, uid, qc, qd, nc, nd) {
-    const t = concat(ascii('OD2/claim'), 0x02, dflags & 0xff, uid, qc, qd, nc, nd);
-    if (t.length !== 179) throw new Error('Tc must be 179 bytes');
-    return t;
+    return typeof text === 'string' && /^[0-9]{3} ?[0-9]{3}$/.test(text) ? text.replace(' ', '') : null;
   }
   function authTranscript(dflags, uid, qc, qd, nc, nd) {
     const t = concat(ascii('OD2/auth'), 0x02, dflags & 0xff, uid, qc, qd, nc, nd);
@@ -312,50 +288,48 @@
   const WRAP_NONCE = new Uint8Array(13);
 
   // ---- wire constants (§ 3) ---------------------------------------------------------------
-  const OP = Object.freeze({ STATUS: 0x0054, CLAIM: 0x0055, AUTH: 0x0056, KEY: 0x0057, AUTHENTICATE_V1: 0x0050 });
-  const CLAIM_SUB = Object.freeze({ BEGIN: 0x01, NONCE: 0x02, CONFIRM: 0x03, ABORT: 0x04, EXIT: 0x05 });
+  const OP = Object.freeze({ STATUS: 0x0054, CLAIM: 0x005a, AUTH: 0x0056, KEY: 0x0057, AUTHENTICATE_V1: 0x0050 });
+  const CLAIM_SUB = Object.freeze({ START: 0x10, READY: 0x90, REFUSED: 0x91, ERROR: 0x9f });
   const AUTH_SUB = Object.freeze({ HELLO: 0x01, FINISH: 0x02 });
   const KEY_SUB = Object.freeze({ ROTATE: 0x01, ROTATE_CONFIRM: 0x02, UNCLAIM: 0x03 });
   const UNCLAIM_GUARD = Uint8Array.of(0xa5, 0x5a);
   const VERSION = 0x02;
   const BODY_LEN = Object.freeze({
-    h2d: { 0x55: { 1: 66, 2: 16, 3: 16, 4: 0, 5: 0 }, 0x56: { 1: 82, 2: 16 } },
-    d2h: { 0x55: { 1: 81, 2: 44, 3: 18, 4: 0, 5: 0 }, 0x56: { 1: 81, 2: 18 } }
+    h2d: { 0x56: { 1: 82, 2: 16 } },
+    d2h: { 0x56: { 1: 81, 2: 18 } }
   });
   const SEC_ERR = Object.freeze({
     MALFORMED: 0x01, BAD_STATE: 0x02, RATE_LIMITED: 0x03, NOT_IN_CLAIM_MODE: 0x04, ALREADY_CLAIMED: 0x05,
     NOT_CLAIMED: 0x06, AUTH_FAILED: 0x07, EXPIRED: 0x08, BAD_POINT: 0x09, CRYPTO_ERROR: 0x0a,
-    STORAGE_ERROR: 0x0b, BUSY: 0x0c, ATTEMPTS_EXHAUSTED: 0x0d, LOCKED: 0x0e, WRONG_TRANSPORT: 0x0f,
-    // Kind HOLD (§ 7.11): CONFIRM is right; the display waits for the accept hold. Repeat CONFIRM.
-    ACCEPT_PENDING: 0x10
+    STORAGE_ERROR: 0x0b, BUSY: 0x0c, ATTEMPTS_EXHAUSTED: 0x0d, LOCKED: 0x0e, WRONG_TRANSPORT: 0x0f, UNSUPPORTED: 0x11
   });
   const SEC_ERR_NAME = Object.freeze(Object.fromEntries(Object.entries(SEC_ERR).map(([k, v]) => [v, k])));
   // Sealed NACK codes inside a D->H record (§ 9.5) and the dispatcher refusals (§ 3.4).
-  // QUARANTINED (§ 7.12) and CLAIM_FIRST (ENTER_DFU on an unclaimed display) are plaintext gates.
-  const REFUSAL = Object.freeze({ ENGINE_FAULT: 0x00, RECORD: 0xf1, REPLAY: 0xf2, INTEGRITY: 0xf3, QUARANTINED: 0xfb, CLAIM_FIRST: 0xfc, CLAIM_MODE: 0xfd, OVERSIZE: 0xfe });
+  const REFUSAL = Object.freeze({ ENGINE_FAULT: 0x00, RECORD: 0xf1, REPLAY: 0xf2, INTEGRITY: 0xf3, CLAIM_MODE: 0xfd, OVERSIZE: 0xfe });
   // § 6 rule 1: always plaintext, never sealed, even inside a session.
-  const PLAINTEXT_SET = Object.freeze([0x0043, 0x0044, 0x0046, 0x0050, 0x0054, 0x0055, 0x0056]);
+  const PLAINTEXT_SET = Object.freeze([0x0043, 0x0044, 0x0046, 0x0050, 0x0054, 0x0055, 0x0056, 0x0059, 0x005a]);
   function isPlaintextOpcode(cmd) { return PLAINTEXT_SET.includes(cmd & 0xffff); }
-  const FRAG_MAX_MIN = 20;
-  const FRAG_MAX_MAX = 244;
-  const FRAG_LAST = 0x80;
-
   // ---- SEC_STATUS (§ 5.1) -----------------------------------------------------------------
   const STATE = Object.freeze({ UNCLAIMED: 0, CLAIM_PENDING: 1, CLAIMED: 2, LOCKED: 3 });
   const STATE_NAME = ['UNCLAIMED', 'CLAIM_PENDING', 'CLAIMED', 'LOCKED'];
   const STATUS_FLAG = Object.freeze({
     CLAIM_MODE: 0x01, SESSION_ACTIVE: 0x02, RESET_PENDING: 0x04, LEGACY_SECRETS_OPEN: 0x08,
-    ROTATION_SUGGESTED: 0x10, CLAIM_MODE_FRESH: 0x20, CONFIG_LOCKED: 0x40
+    ROTATION_SUGGESTED: 0x10, CLAIM_MODE_FRESH: 0x20, CONFIG_LOCKED: 0x40, CLAIM_V2: 0x80
   });
-  // HOLD: claim mode starts with a button hold, and a second hold accepts the claim (§ 7.11).
-  const DFLAG = Object.freeze({ HAS_PANEL: 0x01, HAS_RESET_PIN: 0x02, KEY_LEGACY: 0x04, CLAIM_MODE_FRESH: 0x08, HOLD: 0x10 });
+  const DFLAG = Object.freeze({ HAS_PANEL: 0x01, HAS_RESET_PIN: 0x02, KEY_LEGACY: 0x04, CLAIM_MODE_FRESH: 0x08, INSTALL: 0x10 });
   /** Parse [00][54][19 B body]; null when it is not a SEC_STATUS reply. Unauthenticated: advisory. */
   function parseSecStatus(frame) {
     const b = u8(frame);
-    if (b.length < 19 || b[0] !== 0x00 || b[1] !== 0x54) return null;
+    if (b.length !== 19 || b[2] !== VERSION || b[3] > 3 || (b[17] & DFLAG.INSTALL) || b[0] !== 0x00 || b[1] !== 0x54) return null;
     const flags = b[4];
     const dflags = b[17];
+    const capable = !!(flags & STATUS_FLAG.CLAIM_V2);
+    const eligibility = capable ? b[18] : null;
+    const wait = capable ? readU16le(b, 5) : 0;
+    if (capable && (eligibility > 8 || (eligibility === 8) !== !!wait ||
+        b[3] !== [0, 3, 3, 2, 0, 0, 0, 0, 0][eligibility])) return null;
     return {
+      capable, eligibility, wait, checking: eligibility === 1,
       secVer: b[2], state: b[3], stateName: STATE_NAME[b[3]] || ('state ' + b[3]), flags,
       windowS: readU16le(b, 5), uid: Uint8Array.from(b.subarray(7, 15)), uidHex: bytesToHex(b.subarray(7, 15)),
       timeoutS: readU16le(b, 15), dflags, rendersLeft: b[18],
@@ -363,10 +337,7 @@
       legacySecretsOpen: !!(flags & STATUS_FLAG.LEGACY_SECRETS_OPEN), rotationSuggested: !!(flags & STATUS_FLAG.ROTATION_SUGGESTED),
       claimModeFresh: !!(flags & STATUS_FLAG.CLAIM_MODE_FRESH), configLocked: !!(flags & STATUS_FLAG.CONFIG_LOCKED),
       hasPanel: !!(dflags & DFLAG.HAS_PANEL), hasResetPin: !!(dflags & DFLAG.HAS_RESET_PIN), keyLegacy: !!(dflags & DFLAG.KEY_LEGACY),
-      hold: !!(dflags & DFLAG.HOLD),
-      // Unclaimed, in normal mode, with the button hold armed: a hold on an open link starts claim mode.
-      buttonClaim: !!(dflags & DFLAG.HOLD) && b[3] === STATE.UNCLAIMED && !(flags & STATUS_FLAG.CLAIM_MODE),
-      claimed: b[3] === STATE.CLAIMED, locked: b[3] === STATE.LOCKED, unclaimed: b[3] === STATE.UNCLAIMED || b[3] === STATE.CLAIM_PENDING
+      claimed: b[3] === STATE.CLAIMED, locked: eligibility !== 1 && b[3] === STATE.LOCKED, unclaimed: b[3] === STATE.UNCLAIMED || b[3] === STATE.CLAIM_PENDING
     };
   }
   /** A 4-byte [FF][cmd_lo][sub][err] for opcodes 0x54..0x57, else null. */
@@ -385,140 +356,78 @@
     }
   }
 
-  // ---- handshake fragmentation (§ 3.3) ----------------------------------------------------
-  function checkFragMax(fragMax) {
-    if (!Number.isInteger(fragMax) || fragMax < FRAG_MAX_MIN || fragMax > FRAG_MAX_MAX) throw new Error('frag_max must be 20..244');
-  }
-  /**
-   * The deterministic split: every non-LAST fragment carries frag_max - 4 bytes, the LAST one
-   * 1..frag_max - 4; an empty body is one empty LAST fragment. Used for both directions.
-   */
-  function fragment(cmdLo, sub, body, fragMax) {
-    checkFragMax(fragMax);
-    const b = u8(body || []);
-    const chunk = fragMax - 4;
-    if (!b.length) return [Uint8Array.of(0x00, cmdLo, sub, FRAG_LAST)];
-    const n = Math.ceil(b.length / chunk);
-    if (n > 127) throw new Error('body too long to fragment');
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      out.push(concat(Uint8Array.of(0x00, cmdLo, sub, i | (i === n - 1 ? FRAG_LAST : 0)), b.subarray(i * chunk, Math.min(b.length, (i + 1) * chunk))));
-    }
-    return out;
-  }
-  /**
-   * Client-side reassembly of one D->H handshake message. Strict (§ 3.3: "a client MAY reject
-   * any other split"): fragments must follow the deterministic split for the frag_max this client
-   * declared, in order, with the expected sub, to exactly the fixed body length.
-   * push(frame) -> { done:false } | { done:true, body } | { error, secError? }.
-   */
-  class Reassembler {
-    constructor(cmdLo, sub, bodyLen, fragMax) {
-      checkFragMax(fragMax);
-      this.cmdLo = cmdLo; this.sub = sub; this.bodyLen = bodyLen; this.chunk = fragMax - 4;
-      this.parts = []; this.got = 0; this.next = 0; this.finished = false;
-    }
-    push(frame) {
-      const b = u8(frame);
-      if (this.finished) return { error: 'message already complete' };
-      const se = parseSecError(b);
-      if (se && se.cmdLo === this.cmdLo) { this.finished = true; return { error: 'device error ' + se.name, secError: se }; }
-      if (b.length < 4 || b[0] !== 0x00 || b[1] !== this.cmdLo) return { ignore: true };
-      if (b[2] !== this.sub) return { error: `fragment for sub ${b[2]}, expected ${this.sub}` };
-      const idx = b[3] & 0x7f, last = !!(b[3] & FRAG_LAST);
-      const data = b.subarray(4);
-      if (idx !== this.next) return this._fail('fragment index ' + idx + ', expected ' + this.next);
-      const remaining = this.bodyLen - this.got;
-      if (!last) {
-        if (data.length !== this.chunk || data.length >= remaining) return this._fail('non-deterministic split (non-LAST fragment of ' + data.length + ' bytes)');
-      } else if (this.bodyLen === 0 ? data.length !== 0 : (data.length !== remaining || data.length < 1 || data.length > this.chunk)) {
-        return this._fail('LAST fragment of ' + data.length + ' bytes, expected ' + remaining);
-      }
-      this.parts.push(Uint8Array.from(data));
-      this.got += data.length;
-      this.next++;
-      if (last) { this.finished = true; return { done: true, body: concat(...this.parts) }; }
-      return { done: false };
-    }
-    _fail(msg) { this.finished = true; return { error: msg }; }
-  }
-
-  // ---- claim and auth, client side (§ 8, § 9) ---------------------------------------------
-  /**
-   * Client half of SEC_CLAIM. Pure state; the caller moves the bytes. Order:
-   *   begin() -> body of BEGIN;  onBeginReply(body) -> body of NONCE;
-   *   onNonceReply(body) -> { code, display } (the client's code; ask the user to TYPE it)
-   *   confirm() -> body of CONFIRM (only after the key is durably stored, § 8.8)
-   *   onConfirmReply(body) -> { kNew, timeoutS, keys: {kH2d, kD2h, sid} }.
-   * Any check that fails throws; the caller sends ABORT and keeps nothing.
-   */
+  // Protocol 4.0 BLE_CLAIM profile 02. F prefixes every field with a LE uint64.
+  const fields = (...parts) => concat(...parts.map(b => concat(u32le(b.length), u32le(0), b)));
+  const label = name => ascii('OD/claim/2/' + name);
+  const expand = (seed, info, length) => noble.hkdf(noble.sha256, seed, new Uint8Array(32), info, length);
   class ClaimClient {
-    constructor({ uid, fragMax = FRAG_MAX_MIN, keyPair = null, nc = null } = {}) {
-      this.uid = u8(uid);
-      if (this.uid.length !== 8) throw new Error('uid must be 8 bytes');
-      checkFragMax(fragMax);
-      this.fragMax = fragMax;
-      this._kp = keyPair; this._nc = nc ? u8(nc) : null;
-      this.state = 'init';
+    constructor(expectedUid, random = randomBytes) {
+      if (!noble) throw new Error('P-256 unavailable');
+      this.expectedUid = expectedUid;
+      this.random = random;
+      do { this.h = random(12); } while (!readU32le(this.h, 0));
+      this.shares = new Set();
     }
-    async begin() {
-      if (this.state !== 'init') throw new Error('BEGIN already sent');
-      if (!this._kp) this._kp = await generateKeyPair();
-      this.qc = this._kp.Q;
-      this.state = 'begun';
-      return concat(VERSION, this.fragMax, this.qc);
+    ready(body) {
+      const sample = readU32le(body, 24);
+      if (body.length !== 93 || !sample || sample > 180000 || this.uid) throw new Error('Invalid READY');
+      this.uid = body.slice(0, 8);
+      if (this.expectedUid && this.expectedUid !== bytesToHex(this.uid)) throw new Error('Display identity changed');
+      this.d = body.slice(8, 24);
+      this.r = body.slice(24, 28);
+      this.id = bytesToHex(concat(this.h, this.d));
+      this.point(body.slice(28));
     }
-    onBeginReply(body) {
-      const b = u8(body);
-      if (this.state !== 'begun' || b.length !== 81) throw new Error('unexpected BEGIN reply');
-      this.dflags = b[0]; this.qd = Uint8Array.from(b.subarray(1, 65)); this.cd = Uint8Array.from(b.subarray(65, 81));
-      if (!isValidPoint(this.qd)) throw new Sec2PointError('the display sent an invalid public key');
-      this.nc = this._nc || randomBytes(16);
-      this.state = 'nonce';
-      return Uint8Array.from(this.nc);
+    point(b) {
+      if (b.length !== 65 || b[0] !== 4 || this.shares.has(bytesToHex(b))) throw new Error('Invalid display share');
+      this.peer = noble.p256.ProjectivePoint.fromHex(b);
+      this.shares.add(bytesToHex(b));
+      this.b = b;
+      this.ordinal = this.shares.size;
     }
-    async onNonceReply(body) {
-      const b = u8(body);
-      if (this.state !== 'nonce' || b.length !== 44) throw new Error('unexpected NONCE reply');
-      const nd = Uint8Array.from(b.subarray(0, 16));
-      const w = b.subarray(16, 44);
-      if (!ctEqual(this.cd, await commitment(nd, this.uid, this.qd, this.qc))) { this.state = 'failed'; throw new Error('commitment mismatch: someone may be interfering'); }
-      const z = await ecdh(this._kp.privateKey, this.qd);
-      this._kp = null;
-      this.nd = nd;
-      this.tc = claimTranscript(this.dflags, this.uid, this.qc, this.qd, this.nc, nd);
-      const prk = await extract(ZERO16, z);
-      wipe(z);
-      const kWrap = await kdf(prk, 'OD2/wrap', this.tc);
-      const kNew = await ccmDecrypt(kWrap, WRAP_NONCE, wrapAad(this.uid), w);
-      wipe(kWrap);
-      if (!kNew || kNew.length !== 16) { wipe(prk); this.state = 'failed'; throw new Error('could not unwrap the key: someone may be interfering'); }
-      this._prk = prk;
-      this.kNew = kNew;
-      this.code = codeFromRaw(await codeRaw(this.nc, this.uid, this.qc, this.qd, nd));
-      this.state = 'code';
-      return { code: this.code, display: formatCode(this.code), hasPanel: !!(this.dflags & DFLAG.HAS_PANEL),
-        acceptHold: !!(this.dflags & DFLAG.HOLD), dflags: this.dflags };
+    submit(text) {
+      const digits = normalizeTypedCode(text);
+      if (!digits || !this.peer) throw new Error('Invalid submission');
+      const peer = this.peer;
+      this.peer = null;
+      const { p256: { ProjectivePoint: P, CURVE: { n } }, sha256, hmac } = noble;
+      const m = P.fromHex('02886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd497333d8fa12f');
+      const mask = P.fromHex('03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292b49');
+      const wide = expand(ascii(digits), concat(label('password'), this.uid, this.d), 40);
+      const w = bigFrom(wide) % n;
+      wipe(wide);
+      let x;
+      do { x = bigFrom(this.random(32)); } while (!x || x >= n);
+      const a = P.BASE.multiply(x).add(m.multiply(w));
+      const k = peer.subtract(mask.multiply(w)).multiply(x);
+      if (a.equals(peer) || a.equals(P.ZERO) || k.equals(P.ZERO)) throw new Error('Invalid SPAKE2 point');
+      const A = a.toRawBytes(false), ia = label('host'), ib = concat(label('display'), this.uid);
+      const tt = fields(ia, ib, A, this.b, k.toRawBytes(false), hexToBytes(w.toString(16).padStart(64, '0')));
+      const seed = sha256(tt);
+      const aad = sha256(fields(label('create-owner'), ia, ib, ...[2, 2, 1].map(v => Uint8Array.of(v)),
+        this.uid, this.h, this.d, this.r, Uint8Array.of(this.ordinal), A, this.b));
+      const keys = expand(seed.subarray(16), concat(label('ConfirmationKeys'), aad), 32);
+      const ca = hmac(sha256, keys.subarray(0, 16), tt);
+      this.cb = hmac(sha256, keys.subarray(16), tt);
+      this.ownerInfo = concat(label('owner'), sha256(fields(aad, ca, this.cb)));
+      this.ke = seed.slice(0, 16);
+      wipe(seed); wipe(tt); wipe(keys);
+      return concat(A, ca);
     }
-    /** Compare what the user typed with the client's own code (constant time not needed, § 8.4). */
-    codeMatches(typed) { const c = normalizeTypedCode(typed); return c !== null && c === this.code; }
-    async confirm() {
-      if (this.state !== 'code') throw new Error('CONFIRM before the code step');
-      this.kConf = await kdf(this.kNew, 'OD2/k-conf', this.uid);
-      this.state = 'confirming';
-      return kdf(this.kConf, 'OD2/claim-c', this.tc);
+    mismatch(body) {
+      this.clear();
+      const left = 3 - this.ordinal;
+      if (body.length !== (left ? 68 : 3) || body[0] !== left || (left && readU16le(body, 1))) throw new Error('Invalid MISMATCH');
+      if (left) this.point(body.slice(3));
+      return left;
     }
-    async onConfirmReply(body) {
-      const b = u8(body);
-      if (this.state !== 'confirming' || b.length !== 18) throw new Error('unexpected CONFIRM reply');
-      const exp = await kdf(this.kConf, 'OD2/claim-d', this.tc);
-      if (!ctEqual(exp, b.subarray(0, 16))) { this.state = 'unconfirmed'; throw new Error('the display did not confirm the claim (tag_d mismatch); keeping the key as a candidate'); }
-      const keys = await sessionKeys(this._prk, this.tc);
-      wipe(this._prk); this._prk = null;
-      this.state = 'done';
-      return { kNew: this.kNew, timeoutS: readU16le(b, 16), keys };
+    proof(body) {
+      try {
+        if (!this.cb || !ctEqual(this.cb, body)) throw new Error('Invalid display proof');
+        return expand(this.ke, this.ownerInfo, 16);
+      } finally { this.clear(); }
     }
-    abort() { wipe(this._prk); this._prk = null; this._kp = null; this.state = 'aborted'; }
+    clear() { wipe(this.ke); wipe(this.cb); this.ke = this.cb = null; }
   }
   async function sessionKeys(prk, transcript) {
     return { kH2d: await kdf(prk, 'OD2/h2d', transcript), kD2h: await kdf(prk, 'OD2/d2h', transcript), sid: await kdf(prk, 'OD2/sid', transcript) };
@@ -528,11 +437,10 @@
    * onFinishReply(body) -> { timeoutS, keys }. uid is the STORED uid for this key (§ 9.3).
    */
   class AuthClient {
-    constructor({ uid, kDev, fragMax = FRAG_MAX_MIN, keyPair = null, nc = null } = {}) {
+    constructor({ uid, kDev, install = false, keyPair = null, nc = null } = {}) {
       this.uid = u8(uid); this.kDev = u8(kDev);
       if (this.uid.length !== 8 || this.kDev.length !== 16) throw new Error('uid 8 bytes, key 16 bytes');
-      checkFragMax(fragMax);
-      this.fragMax = fragMax; this._kp = keyPair; this._nc = nc ? u8(nc) : null; this.state = 'init';
+      this.install = install; this._kp = keyPair; this._nc = nc ? u8(nc) : null; this.state = 'init';
     }
     async hello() {
       if (this.state !== 'init') throw new Error('HELLO already sent');
@@ -540,11 +448,12 @@
       this.qc = this._kp.Q;
       this.nc = this._nc || randomBytes(16);
       this.state = 'hello';
-      return concat(VERSION, this.fragMax, this.qc, this.nc);
+      return concat(VERSION, 86, this.qc, this.nc);
     }
     async onHelloReply(body) {
       const b = u8(body);
       if (this.state !== 'hello' || b.length !== 81) throw new Error('unexpected HELLO reply');
+      if (!!(b[0] & DFLAG.INSTALL) !== this.install || (this.install && (b[0] & DFLAG.KEY_LEGACY))) throw new Error('Invalid INSTALL flags');
       this.dflags = b[0]; this.qd = Uint8Array.from(b.subarray(1, 65)); this.nd = Uint8Array.from(b.subarray(65, 81));
       const z = await ecdh(this._kp.privateKey, this.qd);
       this._kp = null;
@@ -683,7 +592,7 @@
   function parseRefusal(plain) {
     const b = u8(plain);
     if (b.length !== 3 || b[0] !== 0xff) return null;
-    const names = { 0x00: 'ENGINE_FAULT', 0xf1: 'RECORD', 0xf2: 'REPLAY', 0xf3: 'INTEGRITY', 0xfb: 'QUARANTINED', 0xfc: 'CLAIM_FIRST', 0xfd: 'CLAIM_MODE', 0xfe: 'OVERSIZE' };
+    const names = { 0x00: 'ENGINE_FAULT', 0xf1: 'RECORD', 0xf2: 'REPLAY', 0xf3: 'INTEGRITY', 0xfd: 'CLAIM_MODE', 0xfe: 'OVERSIZE' };
     return names[b[2]] ? { cmdLo: b[1], code: b[2], name: names[b[2]] } : null;
   }
 
@@ -693,12 +602,12 @@
     // primitives
     aesBlock, cmac, ccmEncrypt, ccmDecrypt, isValidPoint, generateKeyPair, keyPairFromScalar, ecdh, Sec2PointError,
     // key schedule
-    LABELS, kdfInput, kdf, extract, keyHierarchy, kV1AtRest, commitment, codeRaw, codeFromRaw, formatCode,
-    normalizeTypedCode, claimTranscript, authTranscript, wrapAad, WRAP_NONCE, sessionKeys, rotateTag,
+    LABELS, kdfInput, kdf, extract, keyHierarchy, kV1AtRest,
+    normalizeTypedCode, authTranscript, wrapAad, WRAP_NONCE, sessionKeys, rotateTag,
     // wire
     OP, CLAIM_SUB, AUTH_SUB, KEY_SUB, UNCLAIM_GUARD, VERSION, BODY_LEN, SEC_ERR, SEC_ERR_NAME, REFUSAL,
-    PLAINTEXT_SET, isPlaintextOpcode, FRAG_MAX_MIN, FRAG_MAX_MAX, STATE, STATE_NAME, STATUS_FLAG, DFLAG,
-    parseSecStatus, parseSecError, Sec2Error, fragment, Reassembler,
+    PLAINTEXT_SET, isPlaintextOpcode, STATE, STATE_NAME, STATUS_FLAG, DFLAG,
+    parseSecStatus, parseSecError, Sec2Error,
     ClaimClient, AuthClient,
     // records
     CTR_MAX, H2D_OVERHEAD, D2H_OVERHEAD, recordNonce, sealH2d, sealD2h, openH2d, sealedPayloadBudget,

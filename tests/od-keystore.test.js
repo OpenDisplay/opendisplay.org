@@ -7,7 +7,7 @@ const KS = require('../httpdocs/js/od-keystore.js');
 const A = '00112233445566778899aabbccddeeff', B = 'ffeeddccbbaa99887766554433221100', C = '0f'.repeat(16), D = 'a0'.repeat(16);
 const mk = (o = {}) => new KS.KeyStore(Object.assign({ storage: KS.memoryStorage(), now: () => 1 }, o));
 
-test('candidates never replace a confirmed key; promote drops the others only on success', () => {
+test('candidates never replace a confirmed key; promote retains unrelated candidates', () => {
   const s = mk();
   assert.equal(s.addCandidate('OD1', 'nonsense'), false);
   assert.equal(s.addCandidate('OD1', A.toUpperCase().replace(/(..)/g, '$1:').slice(0, -1)), true);
@@ -15,9 +15,9 @@ test('candidates never replace a confirmed key; promote drops the others only on
   assert.deepEqual(s.keysToTry('OD1'), [A, B]);
   s.promote('OD1', B, { uid: '0102030405060708' });
   const r = s.get('OD1');
-  assert.equal(r.confirmed, B); assert.deepEqual(r.candidates, []); assert.equal(r.sec2, true); assert.equal(r.uid, '0102030405060708');
+  assert.equal(r.confirmed, B); assert.deepEqual(r.candidates.map(c => c.key), [A]); assert.equal(r.sec2, true); assert.equal(r.uid, '0102030405060708');
   s.addCandidate('OD1', C); s.addCandidate('OD1', D); s.addCandidate('OD1', A);
-  assert.deepEqual(s.keysToTry('OD1'), [B, A, D], 'at most three, confirmed first, then the most recently typed');
+  assert.deepEqual(s.keysToTry('OD1'), [B, A, D, C], 'confirmed first, retaining every candidate');
 });
 
 test('stage() writes, reads back and puts the pending key first; refuses when storage fails', () => {
@@ -95,7 +95,7 @@ test('H1: a typed key is tried even when three older candidates exist', () => {
   // The confirmed key stays first.
   s.promote(n, '44'.repeat(16));
   s.addCandidate(n, '55'.repeat(16), 'link');
-  assert.deepEqual(s.keysToTry(n), ['44'.repeat(16), '55'.repeat(16)]);
+  assert.deepEqual(s.keysToTry(n).slice(0, 2), ['44'.repeat(16), '55'.repeat(16)]);
 });
 
 test('M1: a damaged or newer-format store is never overwritten', () => {
