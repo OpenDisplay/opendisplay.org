@@ -272,7 +272,6 @@ class RefTransport {
     this.device = device; this.queue = []; this.sent = []; this.waiters = []; this.connected = true;
     this.dropReplies = dropReplies; this.tamper = tamper;
   }
-  capacity() { return { direct: true, subscribed: true, singleRequest: true, write: 101, notify: 97, mtu: 104 }; }
   async send(frame) {
     if (!this.connected || this.device.closed) { this.connected = false; throw new Error('disconnected'); }
     this.sent.push(Uint8Array.from(frame));

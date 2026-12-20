@@ -36,12 +36,7 @@
       const current = () => ble.isConnected && ble.characteristic === characteristic && connection === ble._storeConnection;
       this.transport = {
         deviceId: ble.device?.id,
-        capacity() {
-          if (!current() || !characteristic?.writeValueWithResponse) return null;
-          // Web Bluetooth exposes no effective ATT limits. A qualified platform
-          // must supply both directions for this exact subscription and link.
-          return ble.wholeValueLimits?.(connection, characteristic);
-        },
+        canWrite: typeof characteristic?.writeValueWithResponse === 'function',
         async drain() {
           await ble._rxChain;
           self.queue = [];

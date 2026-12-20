@@ -57,6 +57,8 @@
     rotation_kept: "This display keeps the key from its 2.x firmware, because \"Do not replace keys carried over from firmware 2.x\" is on.",
     rotation_needs_storage: "This browser cannot keep keys safely (private window, or it may delete stored data), so the key was not replaced. Use a normal browser window, or replace it from the Security dialog after downloading the key.",
     rotation_done_show_key: "The key was replaced. This display shows its key on the boot screen, which now shows the new key.",
+    secure_browser_unsupported: "This browser cannot open a secure Bluetooth session. It needs Web Bluetooth with write responses, and Web Locks. Try another browser.",
+    secure_link_refused: "The display refused a secure session. The Bluetooth connection may be too small for one, or the firmware does not support it. Reconnect and try again, or update the firmware.",
     seen_on_sec2: "This display uses secure sessions; this browser will not talk to it without one.",
     setup_confirm_preset: "Check the board, display and power option below before anything is written.",
     setup_genuine: "Only https://opendisplay.org/l/ is genuine. A display in claim mode or factory reset can be redrawn by anyone nearby before it enters that state; claim mode itself cannot be redrawn.",

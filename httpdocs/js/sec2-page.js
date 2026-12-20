@@ -137,7 +137,7 @@
         return 'sec2';
       } catch (e) {
         if (e.code === 'busy') { ble.log(txt('busy_retry'), 'warning'); return 'failed'; }
-        if (e.code !== 'exhausted') { ble.log('Secure session failed: ' + e.message, 'error'); return 'failed'; }
+        if (e.code !== 'exhausted') { ble.log('Secure session failed: ' + (e.code === 'unsupported' ? txt(e.textKey) : e.message), 'error'); return 'failed'; }
         ble.log('Ownership unconfirmed', 'warning');
         const recover = o.recover || (() => g.confirm?.('Ownership unconfirmed. Recover ownership? Enter a replacement key or leave it blank to retry saved credentials.'));
         if (again || !(await recover())) return 'failed';

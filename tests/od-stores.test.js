@@ -615,7 +615,6 @@ async function authenticatedPeer() {
   ble.log = () => {};
   ble.setStatus = () => {};
   ble.isConnected = true;
-  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 86, notify: 85, mtu: 89 });
   const transport = { exchange: request => device.receive(request) };
   ble.characteristic = { async writeValueWithoutResponse(request) {
     writes.push(Uint8Array.from(request));

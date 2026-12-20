@@ -25,7 +25,6 @@ function setup(devOpts, { keys = [], ask = null, recover = null, confirmDowngrad
   const logs = [];
   ble.log = (m, k) => logs.push([k, m]);
   ble.setStatus = () => {};
-  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 101, notify: 97, mtu: 104 });
   ble.isConnected = true;
   ble.device = { name: NAME };
   const written = [];
@@ -73,6 +72,18 @@ test('H4: no stored key: the page asks; a wrong key offers explicit recovery, a 
   assert.ok(wrong.ble.sec2Link, 'the link stays attached: nothing speaks v1 to it');
   await assert.rejects(wrong.ble.ensureAuthenticated(() => KEY), /Encryption key required/);
   assert.equal(wrong.v1Login(), false);
+});
+
+test('a refused secure session is explained, without asking for another key', async () => {
+  const r = setup({ kDev: KEY }, { keys: [KEY, 'ab'.repeat(16)] });
+  r.dev._auth = async () => [Uint8Array.of(0xff, 0x56, 1, 0x11)];
+  assert.equal(await r.secure(), 'failed');
+  assert.equal(r.asked.length, 0);
+  assert.equal(r.written.filter(f => f[1] === 0x56).length, 1);
+  assert.match(r.logs.at(-1)[1], /connection may be too small/);
+  assert.equal(r.keyStore.get(NAME).pass.cursor, 0);
+  assert.equal(r.keyStore.get(NAME).candidates.length, 2);
+  assert.equal(r.v1Login(), false);
 });
 
 test('H4: the session is re-opened through ensureAuthenticated after the device dropped it', async () => {

@@ -294,6 +294,7 @@
       await maybeRotate();
       return true;
     } catch (e) {
+      link.session.unsupportedKey = e.code === 'unsupported' ? e.textKey : null;
       if (e.code === 'busy') { addLog(txt('busy_retry'), 'warning'); return false; }
       addLog('Secure session failed: ' + e.message, 'error');
       if (e.code === 'exhausted' && !restart) return openSession(true);
@@ -416,9 +417,7 @@
     try {
       const ble = ensureToolboxBleLib('OD');
       if (link?.tapActive) throw new Error('Secure operation already in progress');
-      // An ordinary Web Bluetooth chooser cannot attest capacity or route.
-      if (!root.navigator.locks || !ble.wholeValueLimits || !root.navigator.bluetooth)
-        throw new Error('Unsupported Bluetooth platform. A qualified direct link is required.');
+      if (!root.navigator.locks || !root.navigator.bluetooth) throw new Error(txt('secure_browser_unsupported'));
       if (!await keyStore().keepsKeys() || keyStore().unreadable()) throw new Error(txt('storage_not_durable'));
       if (ble._gattConnecting) throw new Error('Connection in progress');
       if (!device) {
@@ -600,7 +599,7 @@
       const st = link.session.status;
       if (st?.checking) throw new Error('Checking ownership');
       if (st && !st.claimed) return;          // open device: no session needed
-      if (!(await openSession())) throw new Error(txt('not_authorised'));
+      if (!(await openSession())) throw new Error(txt(link.session.unsupportedKey || 'not_authorised'));
       return;
     }
     if (link && link.mode === 'refused') throw new Error(txt('seen_on_sec2'));
