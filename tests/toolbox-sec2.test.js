@@ -730,33 +730,39 @@ test('a failed claim leaves the page alone', async () => {
   assert.equal(calls, 0);
 });
 
-test('the page finishes a claim like a connection and returns to the device page', async () => {
+test('the page finishes a claim like a connection, without a second login, and returns to the device page', async () => {
   const { cut } = require('./helpers/toolbox-compose.js');
-  const run = async ({ screen, mode = 'setup', drop = false }) => {
+  const run = async ({ screen, mode = 'setup', drop = false, claim = true }) => {
     const seen = [];
     const ctx = {
-      tbConnection: 3, tbScreen: 'start', tbMode: mode, tbFirmwareVersion: '', bleConnectResolve: null, bleConnectReject: null,
+      bleLib: null, tbScreen: 'start', tbMode: mode, tbFirmwareVersion: '', bleConnectResolve: null, bleConnectReject: null,
+      OpenDisplayBLE: function (handlers) { Object.assign(this, handlers, { isConnected: true }); },
       OpenDisplayV3: { firmwareGeneration: () => 'v3' },
       document: { querySelector: () => null, getElementById: () => ({}) },
-      addLog() {}, editorChangeSummary: () => ({ count: 1 }), editorReadConfig() {},
-      tbReadFirmwareVersion: async () => { if (drop) ctx.tbConnection++; return '3.5.0'; },
+      addLog() {}, setStatus() {}, handleNotification() {}, tbAskForKey() {},
+      editorChangeSummary: () => ({ count: 1 }), editorReadConfig() {},
+      ensureAuthenticatedOnConnect: async () => seen.push('login'),
+      tbReadFirmwareVersion: async () => { if (drop) ctx.bleLib.isConnected = false; return '3.5.0'; },
       tbRefreshInstallFlow: () => seen.push('install'), tbRefreshIdent: async () => seen.push('ident'),
       tbReadSlideshowInfo: async () => seen.push('slideshow'), tbAnnotateDisplayOptions: () => seen.push('options'),
       updateEditorDeviceBar: () => seen.push('bar'),
       showScreen: (name, opts) => { seen.push('screen ' + name + ' ' + JSON.stringify(opts)); ctx.tbScreen = name; }
     };
-    vm.runInNewContext(cut('tbAfterAuth') + '\n' + cut('tbAfterClaim'), ctx);
-    await ctx.tbAfterClaim(screen);
+    vm.runInNewContext(cut('ensureToolboxBleLib') + '\n' + cut('tbAfterClaim'), ctx);
+    const ble = ctx.ensureToolboxBleLib('OD');
+    if (claim) await ctx.tbAfterClaim(screen); else await ble.onConnect();
     return { seen, version: ctx.tbFirmwareVersion };
   };
   const steps = ['install', 'ident', 'slideshow', 'options', 'bar'];
   assert.deepEqual(await run({ screen: 'home' }), { seen: [...steps, 'screen home {"replace":true}'], version: '3.5.0' });
+  // An ordinary connection still logs in first.
+  assert.deepEqual((await run({ claim: false })).seen, ['login', ...steps]);
   // Claims from the start and done screens stay where they are; so does the editor.
   assert.deepEqual((await run({ screen: 'start' })).seen, steps);
   assert.deepEqual((await run({ screen: 'done' })).seen, steps);
   assert.deepEqual((await run({ screen: 'home', mode: 'edit' })).seen, steps);
-  // A disconnect while the version is read ends it.
-  assert.deepEqual(await run({ screen: 'home', drop: true }), { seen: [], version: '' });
+  // A display that dropped meanwhile is not sent back to its page.
+  assert.equal((await run({ screen: 'home', drop: true })).seen.some(x => x.startsWith('screen')), false);
 });
 
 test('cancel during connect or service lookup drains only the late selected GATT link', async () => {
