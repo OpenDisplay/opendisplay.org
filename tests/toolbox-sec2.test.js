@@ -702,6 +702,8 @@ test('a claim from the device page hands the page its screen once the session is
     const device = gattDevice(ble);
     device.gatt.connected = true;
     ble.device = device;
+    // The claim needs Web Bluetooth even when it reuses the connected device.
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
     ctx.tbScreen = 'home';
     ble.onDisconnect = () => { ctx.tbScreen = 'start'; };
     w.TbSec2.keyStore().addCandidate(NAME, key);
