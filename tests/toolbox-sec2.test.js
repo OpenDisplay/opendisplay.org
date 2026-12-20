@@ -119,7 +119,6 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
   // A connected OpenDisplayBLE whose characteristic is the reference device.
   vm.runInContext('bleLib = new OpenDisplayBLE({}); bleLib.log = () => {}; bleLib.setStatus = () => {};', ctx);
   const ble = vm.runInContext('bleLib', ctx);
-  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 101, notify: 97, mtu: 104 });
   ble.isConnected = true;
   ble.device = { name: NAME, gatt: { connected: true } };
   ble.delay = async () => {};
@@ -589,15 +588,41 @@ test('direct selection uses one chooser offline, one dialog, local validation an
   assert.equal(w.TbSec2.keyStore().get(NAME).confirmed, win.owner);
 });
 
-test('unknown browser capacity and refused persistence block before the chooser', async () => {
+test('missing Web Locks and refused persistence block before the chooser', async () => {
   for (const persisted of [true, false]) {
     const w = world({ dev: new RefDevice({}), persisted });
     let calls = 0;
     w.ctx.navigator.bluetooth = { requestDevice() { calls++; } };
-    if (persisted) delete w.ble.wholeValueLimits;
+    if (persisted) delete w.ctx.navigator.locks;
     assert.equal(await w.TbSec2.claim(), false);
     assert.equal(calls, 0);
+    assert.match(w.flashes.at(-1), persisted ? /needs Web Bluetooth/ : /cannot keep the key/);
   }
+});
+
+test('Security offers Claim for an eligible display, and its refused START explains the link', async () => {
+  const dev = new RefDevice({});
+  const w = world({ dev, answers: [() => ({ button: 'claim' }), () => ({ manual: true })] });
+  const { ctx, ble } = w;
+  const device = gattDevice(ble);
+  device.gatt.connected = true;
+  ble.device = device;
+  ctx.navigator.bluetooth = {};
+  dev.status = () => S.concat(0, 0x54, 2, 0, 0x80, 0, 0, dev.uid, 0, 0, 1, 0);
+  const receive = dev.receive.bind(dev);
+  let starts = 0;
+  dev.receive = async f => {
+    if (f[1] !== 0x5a) return receive(f);
+    starts++;
+    return [S.u8('005a9180090000')];
+  };
+  await w.connect();
+  const before = JSON.stringify(w.TbSec2.keyStore().get(NAME));
+  assert.equal(await ctx.document.getElementById('tbHomeSecurity').onclick(), false);
+  assert.equal(starts, 1);
+  assert.match(w.flashes.at(-1), /connection may be too small.*Reconnect.*update the firmware/);
+  assert.equal(JSON.stringify(w.TbSec2.keyStore().get(NAME)), before);
+  assert.equal(ble.isConnected, false);
 });
 
 test('Toolbox Security recovers an exhausted pass with a replacement key', async () => {
@@ -756,6 +781,36 @@ test('Start Bluetooth recovers before a gated read, including the third refusal 
       assert.equal(ctx.tbScreen, 'home');
     }
   }
+});
+
+test('Start Bluetooth explains a refused login and keeps every key for the next connection', async () => {
+  const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
+  const key = '42'.repeat(16);
+  const dev = new RefDevice({ kDev: S.u8(key) });
+  const w = world({ dev });
+  const { ctx, ble } = w;
+  const store = w.TbSec2.keyStore();
+  store.addCandidate(NAME, key);
+  store.addCandidate(NAME, '01'.repeat(16));
+  const characteristic = ble.characteristic;
+  Object.assign(ctx, { tbSharedConfig: {}, tbSetBusy() {}, tbClearBusy() {}, updateStartScreen() {},
+    showScreen(screen) { ctx.tbScreen = screen; },
+    connectToBleDevice: async () => { ble.characteristic = characteristic; ble.isConnected = true; await w.connect(); } });
+  vm.runInContext(html.slice(html.indexOf('async function tbConnectBluetooth('), html.indexOf('function tbReadFirmwareVersion()')), ctx);
+  const auth = dev._auth.bind(dev);
+  let hellos = 0;
+  dev._auth = async () => { hellos++; return [S.u8('ff560111')]; };
+  await ctx.tbConnectBluetooth();
+  assert.equal(hellos, 1);
+  assert.equal(w.shown.length, 0, 'no key is asked for');
+  assert.match(ctx.document.getElementById('tbStartStatus').textContent, /connection may be too small/);
+  assert.equal(store.get(NAME).pass.cursor, 0);
+  assert.equal(store.get(NAME).candidates.length, 2);
+  dev._auth = auth;
+  await ctx.tbConnectBluetooth();
+  assert.equal(ble.sec2Link.sealed, true);
+  assert.equal(ctx.tbScreen, 'settings');
+  assert.equal(store.get(NAME).confirmed, key);
 });
 
 test('setup disconnect event preserves the selected device for one pre-START retry', async () => {

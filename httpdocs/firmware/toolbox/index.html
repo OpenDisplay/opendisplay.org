@@ -5554,7 +5554,7 @@ async function tbConnectBluetooth() {
   if (session?.status?.claimed && !session.hasSession) {
     tbClearBusy(row);
     updateStartScreen();
-    say('Ownership unconfirmed. Reconnect to continue.', 'error');
+    say(session.unsupportedKey ? OpenDisplayTexts.text(session.unsupportedKey) : 'Ownership unconfirmed. Reconnect to continue.', 'error');
     if (bleLib.isConnected) await bleLib.disconnect();
     return;
   }

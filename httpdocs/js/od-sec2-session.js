@@ -5,6 +5,7 @@
 //                                         true, or null on timeout; frames that do not match
 //                                         stay queued for other readers
 //   transport.connected                   false once the link is gone
+//   transport.canWrite                    false when the platform has no write with response
 //
 // One whole-value login at a time. Claim installation shares ordinary SEC_AUTH,
 // with INSTALL authenticated in both directions and the staged key retained on uncertainty.
@@ -210,12 +211,9 @@
     async readIdent(timeoutMs = IDENT_TIMEOUT_MS) { return this._plainRequest(Uint8Array.of(0x00, 0x46), timeoutMs); }
 
     // ---- auth ----------------------------------------------------------------------------
-    checkLink(install = false) {
-      const c = this.t.capacity?.();
-      if (!c || c.direct !== true || c.singleRequest !== true || c.subscribed !== true ||
-          ![c.write, c.notify, c.mtu].every(Number.isInteger) ||
-          c.write < (install ? 101 : 86) || c.notify < (install ? 97 : 85) || c.mtu < (install ? 104 : 89))
-        fail('unsupported', null, 'Unsupported Bluetooth connection. A qualified direct link is required.');
+    // Browsers do not report the MTU, so the display decides whether a link is large enough.
+    checkWrite() {
+      if (this.t.canWrite === false) fail('unsupported', 'secure_browser_unsupported', 'No Bluetooth write with response');
     }
 
     async authenticate({ restart = false, selection = null } = {}) {
@@ -225,7 +223,7 @@
         if (this.retired || generation !== this.generation || this.t.connected === false) fail('disconnected');
       };
       check();
-      this.checkLink();
+      this.checkWrite();
       const st = this.status || await this.readStatus();
       if (!st) fail('no_status');
       if (st.checking) fail('checking', null, reasons[1]);
@@ -330,7 +328,6 @@
       const expectedUid = store.deviceUid(this.t.deviceId);
       if (expectedUid && this.status && this.status.uidHex !== expectedUid) fail('wrong_uid');
       if (!this.status && (expectedUid || known?.confirmed || known?.candidates.length)) {
-        this.checkLink();
         if (!await this.readStatus()) fail('no_status');
       }
       op.check();
@@ -341,7 +338,7 @@
       if (st?.claimed) return this.authenticate({ selection: op.selection });
       if (st && (!st.capable || st.eligibility))
         fail('refused', null, reasons[st.eligibility ?? 9] + (st.wait ? ' (' + st.wait + ' s)' : ''));
-      this.checkLink(true);
+      this.checkWrite();
       const cc = new S.ClaimClient(st?.uidHex || expectedUid || (!this.t.deviceId && known?.uid), ui.random);
       this.started = true;
       try {
@@ -349,7 +346,7 @@
         if (ready[2] === 0x91 && ready.length === 7) {
           const reason = ready[4], wait = S.readU16le(ready, 5);
           if (!reason || reason > 9 || !!wait !== (reason === 8)) fail('malformed');
-          fail('refused', null, reasons[reason] + (wait ? ' (' + wait + ' s)' : ''));
+          fail('refused', reason === 9 ? 'secure_link_refused' : null, reasons[reason] + (wait ? ' (' + wait + ' s)' : ''));
         }
         if (ready[2] !== 0x90) fail('malformed');
         cc.ready(ready.slice(4));
@@ -652,8 +649,8 @@
     async _exchange(cmd, sub, body, op) {
       if (cmd === S.OP.AUTH && sub === S.AUTH_SUB.HELLO) await this.t.drain?.();
       const send = () => {
-        this.checkLink(cmd === 0x5a || !!op.ticket);
         op.check();
+        if (this.t.connected === false) fail('disconnected');
         if (op.ticket && sub === 2) op.sent = true;
         return this._send(S.concat(0, cmd, sub, 0x80, body));
       };
@@ -675,7 +672,8 @@
       if (cmd === S.OP.CLAIM && sub === S.CLAIM_SUB.START && fr[0] === 0xff && fr.length === 2)
         fail('unsupported', null, 'Unsupported Bluetooth operation');
       if (fr[0] === 0xff && fr.length === 4 && fr[2] === sub) {
-        if (fr[3] === S.SEC_ERR.UNSUPPORTED) fail('unsupported', null, 'Unsupported Bluetooth operation');
+        // A verdict on the link or firmware, not on the key: never a Sec2Error, so no caller advances.
+        if (fr[3] === S.SEC_ERR.UNSUPPORTED) fail('unsupported', 'secure_link_refused', 'Secure session refused');
         throw new S.Sec2Error(fr[3], sub);
       }
       if (fr[0] !== 0 || fr[3] !== 0x80) fail('handshake_malformed');

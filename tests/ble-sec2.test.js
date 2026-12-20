@@ -11,7 +11,9 @@ const vm = require('node:vm');
 const S = require('../httpdocs/js/od-sec2.js');
 const KS = require('../httpdocs/js/od-keystore.js');
 const { Sec2Link } = require('../httpdocs/js/ble-sec2.js');
+const { Selection } = require('../httpdocs/js/od-sec2-session.js');
 const { RefDevice } = require('./helpers/sec2-refdevice.js');
+const { input, expected } = require('./fixtures/ble_claim_vectors.json');
 
 const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout, crypto: globalThis.crypto };
 vm.createContext(ctx);
@@ -23,7 +25,6 @@ function setup(devOpts) {
   const ble = new ctx.OD({});
   ble.log = () => {};
   ble.setStatus = () => {};
-  ble.wholeValueLimits = () => ({ direct: true, singleRequest: true, subscribed: true, write: 101, notify: 97, mtu: 104 });
   ble.isConnected = true;
   const written = [];
   const notes = [];
@@ -151,4 +152,141 @@ test('drain pending notifications and ignore out-of-phase FINISH during HELLO', 
     assert.equal((await s.authenticate()).key, S.bytesToHex(kDev));
   });
   assert.equal(r.link.sealed, true);
+});
+
+// An ordinary Web Bluetooth characteristic: it writes whole values and reports no limits.
+// answer(frame, replies) may replace or withhold the display's notifications.
+function browser(store, dev, answer = (f, replies) => replies) {
+  const ble = new ctx.OD({});
+  ble.log = ble.setStatus = () => {};
+  ble.isConnected = true;
+  const sent = [];
+  ble.characteristic = {
+    properties: { write: true, notify: true },
+    async writeValueWithResponse(data) {
+      const f = Uint8Array.from(data);
+      sent.push(f);
+      for (const r of await answer(f, await dev.receive(f), ble)) {
+        await ble.handleNotification({ target: { value: new DataView(Uint8Array.from(r).buffer) } });
+      }
+    }
+  };
+  ble.writeCommandValue = data => ble.characteristic.writeValueWithResponse(data);
+  const link = new Sec2Link(ble, { keyStore: store, name: NAME, sleep: async () => {} });
+  ble.attachSec2(link);
+  return { ble, link, auth: () => sent.filter(f => f[1] === 0x56).length, sent,
+    login: o => link.own(async s => { await s.select(); return s.authenticate(o); }) };
+}
+const isAuth = (f, sub) => f[1] === 0x56 && f[2] === sub;
+const faults = {
+  refused: (f, r) => [Uint8Array.of(0xff, f[1], f[2], 0x11)],
+  truncated: (f, r) => [r[0].slice(0, 20)],
+  dropped: (f, r, ble) => { ble.resetState(); return []; }
+};
+
+test('login: a refused, truncated or dropped handshake is no verdict on the key', async () => {
+  const good = '42'.repeat(16), bad = '01'.repeat(16);
+  for (const [fault, spoil] of Object.entries(faults)) {
+    for (const sub of [1, 2]) {
+      for (const recovery of [false, true]) {
+        const label = [fault, sub, recovery].join(' ');
+        const store = new KS.KeyStore({ storage: KS.memoryStorage() });
+        const dev = new RefDevice({ uid: S.u8('0102030405060708'), kDev: S.u8(good) });
+        store.addCandidate(NAME, bad, 'v1-store');
+        if (recovery) {
+          await assert.rejects(browser(store, dev).login(), { code: 'exhausted' });
+        }
+        store.addCandidate(NAME, good);
+        const r = browser(store, dev, (f, replies, ble) => (isAuth(f, sub) ? spoil(f, replies, ble) : replies));
+        await assert.rejects(r.login({ restart: recovery }), e => {
+          if (fault === 'refused') assert.deepEqual([e.code, e.textKey], ['unsupported', 'secure_link_refused'], label);
+          return true;
+        });
+        assert.equal(r.auth(), sub, label + ': no further credential is tried');
+        assert.equal(r.ble.isConnected, false, label);
+        const rec = store.get(NAME);
+        assert.equal(rec.pass.cursor, 0, label);
+        assert.deepEqual(rec.candidates.map(c => c.key), [good, bad], label);
+        assert.equal((await browser(store, dev).login()).key, good, label);
+      }
+    }
+  }
+});
+
+function claiming(answer) {
+  const win = expected.success[0];
+  const store = new KS.KeyStore({ storage: KS.memoryStorage(), persisted: async () => true });
+  const dev = new RefDevice({ uid: S.u8(input.uid), kDev: S.u8(win.owner) });
+  const receive = dev.receive.bind(dev), flags = dev.authDflags.bind(dev), status = dev.status;
+  dev.status = () => S.concat(0, 0x54, 2, 0, 0x80, 0, 0, dev.uid, 0, 0, 1, 0);
+  dev.authDflags = () => flags() | 16;
+  dev.receive = async f => (f[1] !== 0x5a ? receive(f) : [S.u8(f[2] === 16 ? expected.ready : win.proof)]);
+  const r = browser(store, dev, answer);
+  let scalar = 0, asked = 0;
+  const ui = { random: n => S.u8(n === 12 ? input.H : input.x[scalar++]), askCode: () => { asked++; return input.digits; } };
+  return Object.assign(r, { store, owner: win.owner, asked: () => asked,
+    claim: () => r.link.own(s => s.claim(ui, new Selection())),
+    again: () => { dev.authDflags = flags; dev.status = status; dev.disconnect(); return browser(store, dev).login(); } });
+}
+
+test('claim: one write per message, then login with the installed key', async () => {
+  const r = claiming();
+  assert.equal((await r.claim()).installed, true);
+  assert.deepEqual(r.sent.map(f => f.length), [16, 101, 86, 20]);
+  assert.equal((await r.again()).key, r.owner);
+});
+
+test('claim: START refused for the link asks for no code and stores nothing', async () => {
+  for (const fault of ['refused', 'truncated', 'dropped']) {
+    const r = claiming((f, replies, ble) => (f[1] !== 0x5a ? replies :
+      fault === 'refused' ? [S.u8('005a9180090000')] : faults[fault](f, replies, ble)));
+    await assert.rejects(r.claim(), e => {
+      if (fault === 'refused') assert.deepEqual([e.code, e.textKey], ['refused', 'secure_link_refused']);
+      return true;
+    });
+    assert.equal(r.asked(), 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.store.get(NAME), null);
+    assert.equal(r.ble.isConnected, false);
+  }
+});
+
+test('claim: the staged key is kept once the installing FINISH may have arrived, and other keys always', async () => {
+  for (const [fault, spoil] of Object.entries(faults)) {
+    for (const sub of [1, 2]) {
+      const label = fault + ' ' + sub;
+      const r = claiming((f, replies, ble) => (isAuth(f, sub) ? spoil(f, replies, ble) : replies));
+      r.store.promote(NAME, 'ab'.repeat(16), { uid: input.uid });
+      await assert.rejects(r.claim(), e => {
+        if (sub === 2) assert.equal(e.code, 'claim_unconfirmed', label);
+        else if (fault === 'refused') assert.equal(e.textKey, 'secure_link_refused', label);
+        return true;
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      const rec = r.store.get(NAME);
+      assert.equal(rec.confirmed, 'ab'.repeat(16), label);
+      assert.deepEqual(rec.candidates.map(c => c.key), sub === 2 ? [r.owner] : [], label);
+      if (sub === 2) assert.equal((await r.again()).key, r.owner, label);
+    }
+  }
+});
+
+test('a browser without writeValueWithResponse is refused before any handshake write', async () => {
+  const key = '42'.repeat(16);
+  const store = new KS.KeyStore({ storage: KS.memoryStorage(), persisted: async () => true });
+  store.addCandidate(NAME, key);
+  const r = browser(store, new RefDevice({ uid: S.u8('0102030405060708'), kDev: S.u8(key) }));
+  const write = r.ble.characteristic.writeValueWithResponse;
+  delete r.ble.characteristic.writeValueWithResponse;
+  r.ble.writeCommandValue = data => write.call(r.ble.characteristic, data);
+  const link = new Sec2Link(r.ble, { keyStore: store, name: NAME });
+  r.ble.attachSec2(link);
+  const refused = { code: 'unsupported', textKey: 'secure_browser_unsupported' };
+  await assert.rejects(link.own(async s => { await s.select(); await s.authenticate(); }), refused);
+  assert.equal(r.auth(), 0);
+  assert.equal(store.get(NAME).candidates[0].key, key);
+  link.session.status = null;
+  store.forget(NAME);
+  await assert.rejects(link.own(s => s.claim({}, new Selection())), refused);
+  assert.ok(!r.sent.some(f => f[1] === 0x5a));
 });

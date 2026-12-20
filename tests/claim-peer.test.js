@@ -121,23 +121,6 @@ for (const i of [1, 2, 3, 4]) {
     assert.deepEqual(r.t.sent.map(f => f.length), [16, ...Array(Math.min(i, 3)).fill(101), ...(i === 4 ? [] : [86, 20])]);
   });
 }
-test('fail locally on unknown or insufficient link, with distinct login limits', async () => {
-  const r = rig();
-  const base = r.t.capacity();
-  for (const [install, write, notify, mtu] of [[true, 101, 97, 104], [false, 86, 85, 89]]) {
-    const limits = { ...base, write, notify, mtu };
-    r.t.capacity = () => limits;
-    r.session.checkLink(install);
-    for (const key of Object.keys(limits)) {
-      r.t.capacity = () => ({ ...limits, [key]: Number.isInteger(limits[key]) ? limits[key] - 1 : false });
-      assert.throws(() => r.session.checkLink(install), { code: 'unsupported' });
-    }
-  }
-  r.t.capacity = () => null;
-  await assert.rejects(r.run(), { code: 'unsupported' });
-  assert.equal(r.t.sent.length, 0);
-});
-
 test('suspension and expiry fence delayed UI callbacks', async () => {
   for (const expire of [true, false]) {
     const r = rig();
@@ -169,7 +152,7 @@ test('installation FINISH exceptions retain the credential across reopen for ord
   assert.deepEqual(t.sent.map(f => f[1]), [84, 86, 86]);
 });
 
-test('capacity and revision failures before FINISH fence the write', async () => {
+test('storage and revision failures before FINISH fence the write', async () => {
   for (const full of [true, false]) {
     const r = rig();
     const set = r.storage.setItem;
