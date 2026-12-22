@@ -2361,13 +2361,16 @@ function shareEditorConfig() {
     return;
   }
   // Leave the key out: whoever applies the link gets a fresh key for their own display.
-  const sec = instances.packets.find(p => String(p.pid) === '39');
+  // The Wi-Fi and Find My packets are useless without their secrets, so they stay out.
+  const packets = instances.packets;
+  const sec = packets.find(p => String(p.pid) === '39');
   const realKey = sec ? sec.fields.encryption_key : null;
   if (sec) sec.fields.encryption_key = '0'.repeat(32);
+  instances.packets = packets.filter(p => !['38', '45'].includes(String(p.pid)));
   let packetBytes;
   try { packetBytes = collectPacketBytes(); }
   catch (e) { tbFlash(e.message); return; }
-  finally { if (sec) sec.fields.encryption_key = realKey; }
+  finally { if (sec) sec.fields.encryption_key = realKey; instances.packets = packets; }
   if (!packetBytes) return;
   const url = new URL(window.location);
   ['mode', 'driver', 'display', 'power', 'simple', 'device', 'filter', 'key'].forEach(k => url.searchParams.delete(k));
