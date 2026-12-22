@@ -2061,15 +2061,10 @@
       }
 
       if (!readonly && selectedElementIndex >= 0) {
-        input.addEventListener('change', () => {
+        // Text fields fire 'change' even while they are removed, when the next element is already selected.
+        input.addEventListener(type === 'checkbox' ? 'change' : 'input', () => {
           saveElement();
         });
-
-        if (input.type === 'number' || input.type === 'text') {
-          input.addEventListener('input', () => {
-            saveElement();
-          });
-        }
       }
 
       row.appendChild(labelEl);
@@ -2203,12 +2198,6 @@
           dropdown.style.display = 'none';
         }
 
-        if (selectedElementIndex >= 0) {
-          saveElement();
-        }
-      });
-
-      input.addEventListener('change', () => {
         if (selectedElementIndex >= 0) {
           saveElement();
         }
