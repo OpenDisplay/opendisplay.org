@@ -15,7 +15,8 @@ const FUNCTIONS = [
   'simpleConfigPresetIndex', 'buildSimpleConfigDataExtendedFields', 'schemaFieldDef', 'schemaPacketDef',
   'parseSchemaFieldInt', 'schemaEnumEntry', 'schemaConditionalEnumEntry', 'enumEntryLabel', 'withFlagBit',
   'isEsp32DriverBoard', 'collectPacketBytes', 'parseSizeToken', 'comparePacketInstancesById',
-  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte', 'tbSlideshowPackets'
+  'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'parseConfigFlagByte', 'tbSlideshowPackets',
+  'presetSelectionFromConfig'
 ];
 const CONSTANTS = ['OD_COMM_MODE_WIFI', 'OD_LED_FLAG_BUTTON_PRESS', 'OD_BUZZER_FLAG_BUTTON_PRESS'];
 
