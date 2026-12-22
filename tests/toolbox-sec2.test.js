@@ -791,9 +791,13 @@ test('the page finishes a claim like a connection, without a second login, and r
     const seen = [];
     const ctx = {
       bleLib: null, tbScreen: 'start', tbMode: mode, tbFirmwareVersion: '', bleConnectResolve: null, bleConnectReject: null,
-      OpenDisplayBLE: function (handlers) { Object.assign(this, handlers, { isConnected: true }); },
+      OpenDisplayBLE: function (handlers) {
+        Object.assign(this, handlers, { isConnected: true, untilAnswering: async () => seen.push('answers') });
+      },
       OpenDisplayV3: { firmwareGeneration: () => 'v3' },
-      document: { querySelector: () => null, getElementById: () => ({}) },
+      document: { querySelector: () => null, getElementById: id => ({ id }) },
+      tbConnectTarget: null, toolboxDeviceName: () => 'OD123456', updateStartScreen: () => seen.push('start screen'),
+      tbSetBusy: (row, label) => seen.push('busy ' + row.id + ' ' + label), tbClearBusy: row => seen.push('idle ' + row.id),
       addLog() {}, setStatus() {}, handleNotification() {}, tbAskForKey() {},
       editorChangeSummary: () => ({ count: 1 }), editorReadConfig() {},
       ensureAuthenticatedOnConnect: async () => seen.push('login'),
@@ -809,13 +813,15 @@ test('the page finishes a claim like a connection, without a second login, and r
     return { seen, version: ctx.tbFirmwareVersion };
   };
   const steps = ['install', 'ident', 'slideshow', 'options', 'bar'];
-  assert.deepEqual(await run({ screen: 'home' }), { seen: [...steps, 'screen home {"replace":true}'], version: '3.5.0' });
+  // The display draws its start screen after a claim: nothing is asked, and Connect is busy, until it answers.
+  const claimSteps = ['busy tbStartBleBtn Connected to OD123456\u2026', 'answers', ...steps, 'idle tbStartBleBtn', 'start screen'];
+  assert.deepEqual(await run({ screen: 'home' }), { seen: [...claimSteps, 'screen home {"replace":true}'], version: '3.5.0' });
   // An ordinary connection still logs in first.
   assert.deepEqual((await run({ claim: false })).seen, ['login', ...steps]);
   // Claims from the start and done screens stay where they are; so does the editor.
-  assert.deepEqual((await run({ screen: 'start' })).seen, steps);
-  assert.deepEqual((await run({ screen: 'done' })).seen, steps);
-  assert.deepEqual((await run({ screen: 'home', mode: 'edit' })).seen, steps);
+  assert.deepEqual((await run({ screen: 'start' })).seen, claimSteps);
+  assert.deepEqual((await run({ screen: 'done' })).seen, claimSteps);
+  assert.deepEqual((await run({ screen: 'home', mode: 'edit' })).seen, claimSteps);
   // A display that dropped meanwhile is not sent back to its page.
   assert.equal((await run({ screen: 'home', drop: true })).seen.some(x => x.startsWith('screen')), false);
 });
