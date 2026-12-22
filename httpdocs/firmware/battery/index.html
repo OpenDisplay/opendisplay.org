@@ -612,6 +612,8 @@ function connectAndReadConfig() {
 // Simple config presets database
 let simpleConfigPresets = null;
 let simpleConfigSelections = { driverBoard: null, display: null, power: null };
+// What updateBatteryParams() filled into the fields, by field id
+let presetValues = {};
 
 // Load simple config presets from JSON file
 async function loadSimpleConfigPresets() {
@@ -674,6 +676,7 @@ function handleDriverBoardChange() {
   const driverBoardSelect = document.getElementById('driverBoardSelect');
   const displaySelect = document.getElementById('displaySelect');
   const selectedBoardId = driverBoardSelect.value;
+  simpleConfigSelections.display = null;
   
   if (!selectedBoardId) {
     displaySelect.disabled = true;
@@ -811,6 +814,17 @@ function updateBatteryParams() {
     }
   }
   
+  // Take out what the previous selection filled in; typed and loaded values stay
+  let cleared = false;
+  for (const [id, value] of Object.entries(presetValues)) {
+    const field = document.getElementById(id);
+    if (field.value === String(value)) {
+      field.value = '';
+      cleared = true;
+    }
+  }
+  presetValues = { batteryCapacity, standbyCurrent, chargePerUpdate };
+  
   // Update form fields
   if (batteryCapacity !== null) {
     document.getElementById('batteryCapacity').value = batteryCapacity;
@@ -825,7 +839,7 @@ function updateBatteryParams() {
   }
   
   // Recalculate if we have all values
-  if (batteryCapacity !== null || standbyCurrent !== null || chargePerUpdate !== null) {
+  if (cleared || batteryCapacity !== null || standbyCurrent !== null || chargePerUpdate !== null) {
     calculateBatteryLife(false);
   }
 }
