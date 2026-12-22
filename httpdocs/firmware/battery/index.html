@@ -565,14 +565,6 @@ function connectAndReadConfig() {
       deviceNamePrefix: namePrefix,
       maxReconnectAttempts: 5,
       reconnectDelay: 2000,
-      onConnect: () => {
-        addLog("BLE Connection established successfully!", 'success');
-        setStatus("Connected", true);
-        setButtonLoading('connectbutton', false);
-        document.getElementById("connectbutton").innerHTML = 'Disconnect';
-        // Now read the config
-        readConfigFromBle();
-      },
       onDisconnect: () => {
         addLog('Device disconnected.');
         setStatus("Disconnected");
@@ -592,6 +584,15 @@ function connectAndReadConfig() {
       }
     });
   }
+  // Also for a library that preConnect() made, which only connects
+  bleLib.onConnect = () => {
+    addLog("BLE Connection established successfully!", 'success');
+    setStatus("Connected", true);
+    setButtonLoading('connectbutton', false);
+    document.getElementById("connectbutton").innerHTML = 'Disconnect';
+    // Now read the config
+    readConfigFromBle();
+  };
   
   addLog("Requesting device with filters: " + namePrefix);
   setStatus("Requesting device...");
