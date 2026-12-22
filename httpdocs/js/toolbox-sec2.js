@@ -151,6 +151,7 @@
   function attachLink() {
     const name = deviceName();
     if (link && link.transport.connected && link.session.name === name && bleLib.sec2Link === link) return link;
+    if (!link || link.session.name !== name) lastStored = null;
     link = new L.Sec2Link(bleLib, { keyStore: keyStore(), name,
       onError: (e, o) => { bleLib._onSec2Error(e, o); if (e.textKey) tbFlash(txt(e.textKey)); } });
     bleLib.attachSec2(link);
