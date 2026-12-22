@@ -613,6 +613,7 @@ class NrfWebTools {
   }
   
   closeModal() {
+    if (this.currentState === 'INSTALLING') return;
     if (this.modal) {
       this.modal.classList.remove('show');
     }
