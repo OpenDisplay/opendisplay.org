@@ -405,14 +405,15 @@
       <div class="code-block">
         <code>Each frame:<br>
 [payload_length: 2 bytes, little-endian][payload: payload_length bytes]<br><br>
-payload_length must be from 1 to 4096 (inclusive).<br>
+payload_length must be from 1 to 4094 (inclusive).<br>
 payload is exactly the same blob as a single BLE <em>write</em> to the OpenDisplay characteristic<br>
 (raw command bytes as used elsewhere in this document).</code>
       </div>
       <p style="margin-top: 12px;">
-        Partial frames are buffered until complete. Multiple frames may arrive in one socket read. A new TCP connection 
-        replaces any previous one; only one client session is served at a time. Because each frame may carry up to 
-        4096 bytes of payload, a single LAN frame can hold a larger command chunk than a typical BLE ATT write; 
+        Partial frames are buffered until complete. Multiple frames may arrive in one socket read. Only one client is 
+        served at a time, over BLE or LAN: while one is connected, the device closes a new TCP connection at once 
+        (before firmware 2.26.1 it dropped the previous one instead). Because each frame may carry up to 
+        4094 bytes of payload, a single LAN frame can hold a larger command chunk than a typical BLE ATT write; 
         the command IDs and inner layout are unchanged.
       </p>
     </div>
@@ -426,6 +427,11 @@ payload is exactly the same blob as a single BLE <em>write</em> to the OpenDispl
         when a session is active). Clients must parse RX the same way as BLE notify payloads.
       </p>
       <p style="margin-top: 12px;">
+        Since firmware 2.25.0, a device with encryption on (3.x: a claimed display) serves LAN only as 
+        <strong>TLS-PSK</strong>, one TCP port higher (default <code>2447</code>). Frames inside the TLS connection carry no 
+        application-layer encryption.
+      </p>
+      <p style="margin-top: 12px;">
         If the radio link drops or the device restarts, the TCP connection closes; the client should reconnect and, if 
         using encryption, re-establish the session as after a BLE disconnect. Details: 
         <a href="#encryption-authentication" style="color: var(--accent);">Encryption and authentication</a>.
@@ -435,6 +441,15 @@ payload is exactly the same blob as a single BLE <em>write</em> to the OpenDispl
 
   <div class="col panel" id="encryption-authentication">
     <h2>Encryption and authentication</h2>
+    <div class="flow-step callout-info">
+      <h4>Firmware 2.x</h4>
+      <p>
+        This section describes firmware 2.x. Firmware 3.x uses SEC2 instead of the <code>0x0050</code> handshake and the 
+        encrypted layout below: a claimed display answers <code>0x0050</code> with status <code>0x05</code>, and a session 
+        starts with <code>0x0056</code>. See section 10 of 
+        <a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/main/src/opendisplay_protocol.h" style="color: var(--accent);">opendisplay_protocol.h</a>.
+      </p>
+    </div>
     <p class="intro-text">
       Devices may store <strong><a href="yaml-config.html#packet-type-39">packet type 39</a></strong> (<code>security_config</code>, ID <code>0x27</code>): 
       a 16-byte <strong>AES-128 pre-shared key</strong> and an <code>encryption_enabled</code> flag. If the key is <strong>all zero</strong>, 
@@ -667,7 +682,7 @@ payload is exactly the same blob as a single BLE <em>write</em> to the OpenDispl
     <div class="flow-step">
       <h4>Write Command: 0x0041</h4>
       <p>
-        For small configurations (&lt;200 bytes), the entire packet is sent in one command:
+        For small configurations (up to 200 bytes), the entire packet is sent in one command:
       </p>
       <div class="code-block">
         <code>Command: 0x00 0x41<br>Payload: [config bytes]</code>
@@ -714,7 +729,7 @@ payload is exactly the same blob as a single BLE <em>write</em> to the OpenDispl
       <h4>Data: <code>0x0071</code></h4>
       <p>Raw encoded pixels in row-major order. Chunk until the full frame size is sent.</p>
       <div class="code-block">
-        <code>Command: 0x00 0x71<br>Payload: [pixel bytes]<br>BLE: up to ~230 bytes per chunk (less when encryption is on)<br>LAN: up to ~1000 bytes per chunk</code>
+        <code>Command: 0x00 0x71<br>Payload: [pixel bytes]<br>BLE: up to ~230 bytes per chunk (less when encryption is on)<br>LAN: up to 4092 bytes per chunk</code>
       </div>
       <p>Response after each chunk: <code>0x00 0x71</code>. On the uncompressed path the device may auto-complete when the expected byte count is reached.</p>
     </div>
@@ -1144,7 +1159,7 @@ payload is exactly the same blob as a single BLE <em>write</em> to the OpenDispl
         </div>
         <div class="sequence-message to-device" style="top: 90px;">
           <div class="sequence-message-line"></div>
-          <div class="sequence-message-box">Write: 0x00 0x41<br>Total: 900, Chunk 1: 198 bytes</div>
+          <div class="sequence-message-box">Write: 0x00 0x41<br>Total: 600, Chunk 1: 200 bytes</div>
         </div>
         <div class="sequence-message to-client" style="top: 140px;">
           <div class="sequence-message-line"></div>
