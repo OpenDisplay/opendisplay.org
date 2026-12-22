@@ -3406,6 +3406,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 data,
                 color: qrColor
             };
+            try {
+                drawQRToCanvas(document.createElement('canvas').getContext('2d'), newQR);
+            } catch (error) {
+                const message = 'Cannot add this QR code: ' + error.message;
+                addLog(message, 'error');
+                setStatus(message, !!(bleLib && bleLib.isConnected), true);
+                return;
+            }
             qrObjects.push(newQR);
             actionStack.push('qr');
             selectedQRId = newQR.id;
@@ -4439,9 +4447,20 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 extraOptions.onComplete(false, new Error('Connection changed before sending the image.'));
                 return;
             }
-            const dither = ditherBaseAndCompositeInk(
-                ditherLib, ctx, canvas.width, canvas.height, ditherScheme, ditheringType, tuningValues()
-            );
+            let dither;
+            try {
+                dither = ditherBaseAndCompositeInk(
+                    ditherLib, ctx, canvas.width, canvas.height, ditherScheme, ditheringType, tuningValues()
+                );
+            } catch (error) {
+                if (manualUpload) setUploadButtonResult(false);
+                if (!extraOptions.quietLog) {
+                    addLog("Error: " + error.message, 'error');
+                    setStatus("Error: " + error.message, true, true);
+                }
+                extraOptions.onComplete?.(false, error);
+                return;
+            }
             lastDither = dither;
             lastDither.scheme = ditherScheme;
             const useDemoCallbacks = !!(extraOptions.onComplete || extraOptions.onProgress || extraOptions.onStatusChange);
