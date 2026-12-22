@@ -4152,7 +4152,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function downloadDitheredPng() {
             const canvas = document.getElementById('myCanvas');
             if (!canvas) return;
-            canvas.toBlob((blob) => {
+            let image = canvas;
+            if (lastDither) {
+                // The canvas also shows the frame around the selection.
+                image = document.createElement('canvas');
+                image.width = canvas.width;
+                image.height = canvas.height;
+                window.OpenDisplayDither.paint(image.getContext('2d'), image.width, image.height, lastDither.indices, lastDither.preview);
+            }
+            image.toBlob((blob) => {
                 if (blob) downloadBlob(blob, 'opendisplay-dithered.png');
             }, 'image/png');
         }
