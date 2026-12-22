@@ -4373,10 +4373,9 @@ function resetSetupFlow() {
   tbPickAnyDisplay = false;
   tbSharedSlideshow = null;
   tbSetupSlideshowCheck = null;
-  delete instances.slideshow;
-  delete instances.slideshowTruncated;
-  if (!tbSharedConfig) instances.packets = (instances.packets || []).filter(p => !OpenDisplaySlideshow.isTable(p));
-  else parseRawBytes(tbSharedConfig);
+  instances = { packets: [] };
+  editorBaseline = null;
+  if (tbSharedConfig) parseRawBytes(tbSharedConfig);
   resetInstallState();
   updateProgressBar(0);
   if (bleLib && bleLib.isConnected) bleLib.disconnect();
@@ -4526,6 +4525,9 @@ function mergeSimpleConfigToFull(opts) {
   
   // Don't clear all packets - merge with existing ones
   // Only add packets that don't already exist or update existing ones
+  // Settings made for another board hold that board's pins: start over.
+  const madeFor = simpleConfigSelections.driverBoard && presetSelectionFromConfig();
+  if (madeFor && madeFor.driverBoard !== simpleConfigSelections.driverBoard) instances.packets = [];
   
   // Add system_config packet if driver board is selected
   if (simpleConfigSelections.driverBoard) {
@@ -5985,6 +5987,8 @@ function initToolboxUi() {
   document.getElementById('tbStartUsbBtn').onclick = () => {
     document.getElementById('tbStartStatus').textContent = '';
     tbPath = 'usb';
+    // Settings read from another display are not for this one; a draft made without a display stays.
+    if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
     showScreen(tbDeviceFromLink ? 'firmware' : 'device');
   };
   document.getElementById('tbHomeEditBtn').onclick = () => setMode('edit', { push: true });
