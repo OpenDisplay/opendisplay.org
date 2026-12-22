@@ -1311,7 +1311,7 @@ async function tbRestoreConfig(backup) {
   if (!parsed) {
     const file = await tbPickFile();
     if (!file) return 'cancelled';
-    parsed = V3.parseBackup(new Uint8Array(await file.arrayBuffer()));
+    parsed = V3.parseBackup(new Uint8Array(await file.arrayBuffer()), tbLegacySize);
     if (!parsed.ok) { tbFlash('That file can’t be restored: ' + parsed.error + '.'); return 'failed'; }
   }
   if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
