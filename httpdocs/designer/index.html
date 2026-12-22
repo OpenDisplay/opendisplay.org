@@ -663,6 +663,7 @@
       <script src="/js/od-calibration.js"></script>
       <script src="/js/od-frame-layout.js"></script>
   <script src="/js/pako.js"></script>
+  <script src="/l/qrcode.js"></script>
   <script>
     let currentPreset = null;
     let designerSimplePresetsCache = null;
@@ -1199,7 +1200,7 @@
           }
           return false;
         case 'qrcode':
-          const qrSize = (element.boxsize || 2) * 25 + (element.border || 2) * 2;
+          const qrSize = getQRSize(element);
           return x >= (element.x || 0) && x <= (element.x || 0) + qrSize &&
                  y >= (element.y || 0) && y <= (element.y || 0) + qrSize;
         case 'dlimg':
@@ -1321,7 +1322,7 @@
           if (Math.abs(y - (imgY + imgH)) < handleSize && x >= imgX && x <= imgX + imgW) return 's';
           break;
         case 'qrcode':
-          const qrSize = (element.boxsize || 2) * 25 + (element.border || 2) * 2;
+          const qrSize = getQRSize(element);
           const qrX = element.x || 0;
           const qrY = element.y || 0;
           if (Math.abs(x - qrX) < handleSize && Math.abs(y - qrY) < handleSize) return 'nw';
@@ -1562,7 +1563,7 @@
           element.ysize = Math.round(Math.max(10, newHeight));
           break;
         case 'qrcode':
-          const qrSize = (initial.boxsize || 2) * 25 + (initial.border || 2) * 2;
+          const qrSize = getQRSize(initial);
           const qrX = initial.x || 0;
           const qrY = initial.y || 0;
           let newQrX = qrX;
@@ -1598,8 +1599,8 @@
           element.x = Math.round(Math.max(0, newQrX));
           element.y = Math.round(Math.max(0, newQrY));
 
-          const border = element.border || 2;
-          element.boxsize = Math.round(Math.max(1, Math.floor((newQrSize - border * 2) / 25)));
+          const boxes = qrSize / (initial.boxsize || 2);
+          element.boxsize = Math.max(1, Math.floor(newQrSize / boxes));
           break;
         case 'icon':
 
@@ -2577,7 +2578,7 @@
           drawResizeHandles(imgX, imgY, imgX + imgW, imgY + imgH);
           break;
         case 'qrcode':
-          const qrSize = (element.boxsize || 2) * 25 + (element.border || 2) * 2;
+          const qrSize = getQRSize(element);
           const qrX = element.x || 0;
           const qrY = element.y || 0;
           ctx.strokeRect(qrX - 2, qrY - 2, qrSize + 4, qrSize + 4);
@@ -2889,19 +2890,38 @@
       ctx.fillText(char, x, y);
     }
 
+    const qrCodes = new WeakMap();
+
+    /** The code Home Assistant draws for the element (error correction H), or null if its text has none. */
+    function getQRCode(element) {
+      const text = String(element.data ?? '');
+      let known = qrCodes.get(element);
+      if (!known || known.text !== text) {
+        known = { text, code: null };
+        qrCodes.set(element, known);
+        try {
+          if (text) known.code = new QRCode(document.createElement('div'), { text, correctLevel: QRCode.CorrectLevel.H })._oQRCode;
+        } catch (e) {
+          // The text is too long for a QR code.
+        }
+      }
+      return known.code;
+    }
+
+    /** Side length in pixels, with the border Home Assistant uses if none is set. */
+    function getQRSize(element) {
+      const code = getQRCode(element);
+      return ((code ? code.getModuleCount() : 21) + 2 * (element.border ?? 1)) * (element.boxsize || 2);
+    }
+
     function renderQRCode(element) {
-      const boxsize = element.boxsize || 2;
-      const border = element.border || 2;
-      const moduleSize = boxsize;
-      const data = element.data || '';
+      const code = getQRCode(element);
+      if (!code) return;
 
-      if (!data) return;
-
-      const qrMatrix = generateQRCode(data);
-      if (!qrMatrix) return;
-
-      const qrSize = qrMatrix.length;
-      const totalSize = (qrSize + border * 2) * moduleSize;
+      const moduleSize = element.boxsize || 2;
+      const border = element.border ?? 1;
+      const qrSize = code.getModuleCount();
+      const totalSize = getQRSize(element);
 
       const x = Math.round(element.x || 0);
       const y = Math.round(element.y || 0);
@@ -2912,209 +2932,10 @@
       ctx.fillStyle = element.color || 'black';
       for (let row = 0; row < qrSize; row++) {
         for (let col = 0; col < qrSize; col++) {
-          if (qrMatrix[row][col]) {
+          if (code.isDark(row, col)) {
             const px = x + (col + border) * moduleSize;
             const py = y + (row + border) * moduleSize;
             ctx.fillRect(px, py, moduleSize, moduleSize);
-          }
-        }
-      }
-    }
-
-    function generateQRCode(data) {
-
-      const dataLength = data.length;
-      let version = 1;
-      if (dataLength > 25) version = 2;
-      if (dataLength > 47) version = 3;
-      if (dataLength > 77) version = 4;
-      if (dataLength > 114) version = 5;
-      if (dataLength > 154) version = 6;
-      if (dataLength > 195) version = 7;
-      if (dataLength > 224) version = 8;
-      if (dataLength > 279) version = 9;
-      if (dataLength > 335) version = 10;
-
-      const size = 21 + (version - 1) * 4;
-      const matrix = Array(size).fill(null).map(() => Array(size).fill(false));
-
-      addFinderPattern(matrix, 0, 0);
-      addFinderPattern(matrix, size - 7, 0);
-      addFinderPattern(matrix, 0, size - 7);
-
-      if (version >= 2) {
-        addAlignmentPattern(matrix, size - 7, size - 7);
-      }
-
-      for (let i = 8; i < size - 8; i++) {
-        matrix[6][i] = (i % 2 === 0);
-        matrix[i][6] = (i % 2 === 0);
-      }
-
-      matrix[8][size - 8] = true;
-
-      const encoded = encodeQRData(data);
-      if (!encoded) return null;
-
-      placeDataBits(matrix, encoded, version);
-
-      applyMask(matrix, 0);
-
-      return matrix;
-    }
-
-    function addFinderPattern(matrix, x, y) {
-      const pattern = [
-        [1,1,1,1,1,1,1],
-        [1,0,0,0,0,0,1],
-        [1,0,1,1,1,0,1],
-        [1,0,1,1,1,0,1],
-        [1,0,1,1,1,0,1],
-        [1,0,0,0,0,0,1],
-        [1,1,1,1,1,1,1]
-      ];
-      for (let row = 0; row < 7; row++) {
-        for (let col = 0; col < 7; col++) {
-          if (matrix[y + row] && matrix[y + row][x + col] !== undefined) {
-            matrix[y + row][x + col] = pattern[row][col] === 1;
-          }
-        }
-      }
-    }
-
-    function addAlignmentPattern(matrix, x, y) {
-      const pattern = [
-        [1,1,1,1,1],
-        [1,0,0,0,1],
-        [1,0,1,0,1],
-        [1,0,0,0,1],
-        [1,1,1,1,1]
-      ];
-      for (let row = 0; row < 5; row++) {
-        for (let col = 0; col < 5; col++) {
-          if (matrix[y + row] && matrix[y + row][x + col] !== undefined) {
-            matrix[y + row][x + col] = pattern[row][col] === 1;
-          }
-        }
-      }
-    }
-
-    function encodeQRData(data) {
-
-      let bits = '0100';
-
-      const length = data.length;
-      bits += length.toString(2).padStart(8, '0');
-
-      for (let i = 0; i < data.length; i++) {
-        bits += data.charCodeAt(i).toString(2).padStart(8, '0');
-      }
-
-      bits += '0000';
-
-      while (bits.length % 8 !== 0) {
-        bits += '0';
-      }
-
-      const capacity = 152;
-      while (bits.length < capacity * 8) {
-        bits += (bits.length % 16 === 0) ? '11101100' : '00010001';
-      }
-
-      return bits.substring(0, capacity * 8);
-    }
-
-    function placeDataBits(matrix, dataBits, version) {
-      const size = matrix.length;
-      let bitIndex = 0;
-      let direction = -1;
-      let col = size - 1;
-      let row = size - 1;
-
-      while (col > 0 && bitIndex < dataBits.length) {
-
-        if (col === 6) col--;
-        if (col < 0) break;
-
-        for (let i = 0; i < size && bitIndex < dataBits.length; i++) {
-
-          if (isReservedArea(row, col, size)) {
-            row += direction;
-            continue;
-          }
-
-          if (bitIndex < dataBits.length) {
-            matrix[row][col] = dataBits[bitIndex] === '1';
-            bitIndex++;
-          }
-
-          row += direction;
-        }
-
-        direction = -direction;
-        row += direction;
-        col -= 2;
-
-        if (col === 6) col--;
-      }
-    }
-
-    function isReservedArea(row, col, size) {
-
-      if ((row < 7 && col < 7) ||
-          (row < 7 && col >= size - 7) ||
-          (row >= size - 7 && col < 7)) {
-        return true;
-      }
-
-      if (row === 6 || col === 6) {
-        return true;
-      }
-
-      if (row < 9 && col < 9) return true;
-      if (row < 9 && col >= size - 8) return true;
-      if (row >= size - 8 && col < 9) return true;
-
-      return false;
-    }
-
-    function applyMask(matrix, maskPattern) {
-      const size = matrix.length;
-      for (let row = 0; row < size; row++) {
-        for (let col = 0; col < size; col++) {
-
-          if (isReservedArea(row, col, size)) continue;
-
-          let shouldFlip = false;
-          switch(maskPattern) {
-            case 0:
-              shouldFlip = (row + col) % 2 === 0;
-              break;
-            case 1:
-              shouldFlip = row % 2 === 0;
-              break;
-            case 2:
-              shouldFlip = col % 3 === 0;
-              break;
-            case 3:
-              shouldFlip = (row + col) % 3 === 0;
-              break;
-            case 4:
-              shouldFlip = (Math.floor(row / 2) + Math.floor(col / 3)) % 2 === 0;
-              break;
-            case 5:
-              shouldFlip = ((row * col) % 2 + (row * col) % 3) === 0;
-              break;
-            case 6:
-              shouldFlip = ((row * col) % 2 + (row * col) % 3) % 2 === 0;
-              break;
-            case 7:
-              shouldFlip = ((row + col) % 2 + (row * col) % 3) % 2 === 0;
-              break;
-          }
-
-          if (shouldFlip) {
-            matrix[row][col] = !matrix[row][col];
           }
         }
       }
