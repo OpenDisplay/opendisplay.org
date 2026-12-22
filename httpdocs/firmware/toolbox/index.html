@@ -1747,7 +1747,13 @@ function editorAddPacket(pid, fields = {}) {
     return;
   }
   const inst = { uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid: String(pid), fields };
-  if (def.fields.some(f => f.name === 'instance_number')) inst.fields.instance_number = String(existing.length);
+  if (def.fields.some(f => f.name === 'instance_number')) {
+    const used = existing.map(p => parseValueToNumber(p.fields.instance_number) ?? 0);
+    let number = 0;
+    while (used.includes(number)) number++;
+    // Written as the presets write it: mergeSimpleConfigToFull compares the text.
+    inst.fields.instance_number = '0x' + number.toString(16);
+  }
   instances.packets.push(inst);
   editorOpenCards.add(inst.uid);
   renderEditor();
