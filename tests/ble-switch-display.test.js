@@ -255,7 +255,7 @@ async function toolbox() {
     document: { getElementById: id => elements[id] ||= el(), querySelector: () => null, querySelectorAll: () => [], body: { dataset: {} } },
     bleLib: null, bleConnectResolve: null, bleConnectReject: null, tbBluetoothProblem: '', tbBluetoothOff: false,
     tbMode: 'setup', tbScreen: 'start', tbPath: 'usb', tbFirmwareVersion: '', tbSharedConfig: null, tbLinkDeviceKnown: false,
-    tbHistoryIdx: 0, tbNameWait: 0, configureRunning: false, tbDeviceFromLink: false, instances: { packets: [] },
+    tbHistoryIdx: 0, tbNameWait: 0, configureRunning: false, tbDeviceFromLink: false, instances: { packets: [] }, editorBaseline: null,
     TB_MODE_TEXT: { setup: {}, update: {} },
     OpenDisplayV3: { firmwareGeneration: () => 'v3' }, OpenDisplaySlideshow: { isTable: () => false },
     ensureWebBluetoothAvailable: async () => true, tbReadFirmwareVersion: async () => '3.5.0', tbScreenOrder: () => []
