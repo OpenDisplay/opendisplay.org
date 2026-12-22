@@ -281,15 +281,16 @@ async function tbFetchJson(name) {
   } catch (e) { return null; }
 }
 async function tbLoadDriveDb() {
+  // The setup tool's choices take their drive data from the presets file itself
+  // (simple_config_presets.json, per drive class). drive-presets(-nrf52811).json serve the
+  // migration of configs already on a device, with the presets' data for panels they lack.
+  // Set before the first await: a setup link or a preset card chooses a display right away.
+  const presets = simpleConfigPresets && simpleConfigPresets.displays ? simpleConfigPresets : null;
+  tbPresetDriveDb = presets ? V3.buildDriveDb({ presets }) : null;
   // drive-presets.json: Firmware_Unified (ESP32, nRF52840, nRF54, BG22).
   // drive-presets-nrf52811.json: Firmware_NRF 3.0, panel ids 0xE000-0xE1FF, nRF52811 only.
   const [generated, nrf52811] = await Promise.all([tbFetchJson('drive-presets.json'), tbFetchJson('drive-presets-nrf52811.json')]);
   const classFiles = nrf52811 ? { nrf52811 } : {};
-  // The setup tool's choices take their drive data from the presets file itself
-  // (simple_config_presets.json, per drive class). drive-presets(-nrf52811).json serve the
-  // migration of configs already on a device, with the presets' data for panels they lack.
-  const presets = simpleConfigPresets && simpleConfigPresets.displays ? simpleConfigPresets : null;
-  tbPresetDriveDb = presets ? V3.buildDriveDb({ presets }) : null;
   try {
     tbDriveDb = V3.buildDriveDb({ generated, classFiles, presets });
     tbDriveDbSource = generated ? 'drive-presets.json' : 'presets';
