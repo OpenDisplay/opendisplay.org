@@ -4005,11 +4005,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
         /** Rotate the canvas orientation by 90° on top of the device's own rotation. */
         function rotateCanvas() {
-            // Keep drawings, text and QR codes across the orientation change (the canvas rebuild
-            // clears them): remember them and map their positions into the new frame.
-            const canvas = document.getElementById('myCanvas');
-            const oldW = canvas.width, oldH = canvas.height;
-            const kept = { strokes: strokes, textObjects: textObjects, qrObjects: qrObjects, actionStack: actionStack };
             canvasRotation = (canvasRotation + 1) % 4;
             displayRotation = (deviceRotation + canvasRotation) % 4;
             const btn = document.getElementById('rotateCanvasBtn');
@@ -4018,6 +4013,17 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 btn.title = `Rotate screen orientation 90° (currently ${canvasRotation * 90}°)`;
             }
             doAll();
+        }
+        function doAll() {
+            // Keep drawings, text and QR codes across a reconnect and an orientation change (the canvas
+            // rebuild clears them): remember them and map their positions into the new frame.
+            const canvas = document.getElementById('myCanvas');
+            const oldW = canvas.width, oldH = canvas.height;
+            const kept = { strokes: strokes, textObjects: textObjects, qrObjects: qrObjects, actionStack: actionStack };
+            createCanvas();
+            // The device may have resized the canvas, so re-fit any loaded image.
+            if (sourceImage) drawSourceImage();
+            else getPixelData();
             const newW = canvas.width, newH = canvas.height;
             const sx = newW / oldW, sy = newH / oldH;
             const mapX = (x) => Math.round(x * sx), mapY = (y) => Math.round(y * sy);
@@ -5025,12 +5031,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 addLog('No READ_IDENT answer (old firmware): carrying on without it', 'info');
             }
             refreshStandardState();
-        }
-        function doAll() {
-            createCanvas();
-            // The device may have resized the canvas, so re-fit any loaded image.
-            if (sourceImage) drawSourceImage();
-            else getPixelData();
         }
         function getUrlParameter(name) {
             const urlParams = new URLSearchParams(window.location.search);
