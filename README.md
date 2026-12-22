@@ -6,6 +6,8 @@ Website files for https://opendisplay.org/
 
 Merging to `main` runs release-please. When its release PR is merged, the release it creates deploys `httpdocs/` to the FTP server at `/httpdocs/`. A release published by hand, or a manual run of `deploy-ftp`, deploys too. Pushing any other branch deploys nothing.
 
+The deployment adds a hash of the content to the address of each page's scripts and styles (`version-assets.js`), so that browsers load the changed ones again, and it uploads the pages last.
+
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/); release-please derives the version and `CHANGELOG.md` from them.
 
 ## GitHub Actions
