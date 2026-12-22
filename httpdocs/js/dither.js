@@ -50,7 +50,7 @@ const MEASURED_FILES = [
 // Mirrors MEASURED_PALETTE_FILES in py-opendisplay/src/opendisplay/display_palettes.py.
 const PANEL_PALETTES = new Map([
   ['35:4', 'spectra73v2'],
-  ['66:8', 'spectra73v2'], // 13.3" Spectra 6, borrows the 7.3" measurement
+  ['66:4', 'spectra73v2'], // 13.3" Spectra 6, borrows the 7.3" measurement
   ['55:3', 'bwry397'],
 ]);
 
@@ -144,7 +144,7 @@ function devicePaletteToPalette(lab) {
  */
 function paletteForPanel(panelIcType, scheme) {
   if (panelIcType == null) return null;
-  const id = PANEL_PALETTES.get(`${Number(panelIcType)}:${Number(scheme)}`);
+  const id = PANEL_PALETTES.get(`${Number(panelIcType)}:${canonicalScheme(scheme)}`);
   return id ? MEASURED_BY_ID.get(id) : null;
 }
 
