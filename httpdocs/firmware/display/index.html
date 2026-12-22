@@ -1166,13 +1166,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
       <script src="/js/od-frame-layout.js"></script>
       <script src="/js/od-stores.js"></script>
       <script src="/js/od-store-manager.js"></script>
-      <!-- ?v= is a cache buster, and it is load-bearing. Browsers cache ES
-           modules by URL, so a plain reload keeps serving the previous
-           dither.js. This page now depends on dither.js knowing colour scheme
-           10; pairing new HTML with a stale module made every 16-colour upload
-           fail on `getPalette(10).colors` being undefined. BUMP THIS whenever
-           dither.js gains something this page relies on. -->
-      <script type="module" src="/js/dither.js?v=2"></script>
+      <script type="module" src="/js/dither.js"></script>
       <script src="/js/opendisplay-msd.js"></script>
       <script src="/js/opendisplay-battery.js"></script>
     <script>

@@ -75,7 +75,13 @@ fi
 
 LOCAL_MANIFEST="$(mktemp)"
 REMOTE_MANIFEST="$(mktemp)"
-trap 'rm -f "$LOCAL_MANIFEST" "$REMOTE_MANIFEST"' EXIT
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$LOCAL_MANIFEST" "$REMOTE_MANIFEST" "$WORKDIR"' EXIT
+
+# In a copy, so that the checkout stays as it is.
+cp -R "$HTTPDOCS" "$WORKDIR/httpdocs"
+HTTPDOCS="$WORKDIR/httpdocs"
+node "$REPO_ROOT/.github/scripts/version-assets.js" "$HTTPDOCS" >&2
 
 build_manifest "$HTTPDOCS" "$LOCAL_MANIFEST"
 local_total=$(wc -l < "$LOCAL_MANIFEST" | tr -d ' ')
@@ -105,7 +111,9 @@ mapfile -t TO_UPLOAD < <(
       [[ "$remote_hash" == "$hash" ]] && continue
     fi
     printf '%s\n' "$rel"
-  done < "$LOCAL_MANIFEST"
+  done < "$LOCAL_MANIFEST" |
+    # Pages last: a new page must not go live before the scripts it was written for.
+    awk '/\.html$/ { page[++n] = $0; next } { print } END { for (i = 1; i <= n; i++) print page[i] }'
 )
 
 upload_count="${#TO_UPLOAD[@]}"
