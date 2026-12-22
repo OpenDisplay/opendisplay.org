@@ -1812,7 +1812,7 @@
         case 'line': return `(${element.x_start}, ${element.y_start}) to (${element.x_end}, ${element.y_end})`;
         case 'rectangle': return `(${element.x_start}, ${element.y_start}) to (${element.x_end}, ${element.y_end})`;
         case 'icon': return `${element.value} at (${element.x}, ${element.y})`;
-        case 'qrcode': return `QR: "${element.data.substring(0, 20)}..."`;
+        case 'qrcode': return `QR: "${String(element.data ?? '').substring(0, 20)}..."`;
         default: return JSON.stringify(element).substring(0, 50) + '...';
       }
     }
@@ -2362,7 +2362,7 @@
               value = 'mdi:' + value;
             }
 
-          if (name === 'points' || name === 'data') {
+          if (name === 'points') {
             try {
               element[name] = JSON.parse(value);
             } catch (e) {
