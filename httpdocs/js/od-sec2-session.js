@@ -334,7 +334,9 @@
 
     async _claim(ui, op) {
       const store = this.store;
-      if (!store || store.unreadable() || !(await store.keepsKeys())) fail('storage_not_durable', 'storage_not_durable');
+      // The store must take the key. Whether the browser may delete it later (persisted() false, the
+      // normal answer on a first visit) is for the page to say, with a key backup.
+      if (!store || store.unreadable() || !store.durable()) fail('storage_not_durable', 'storage_not_durable');
       op.check();
       const known = store.get(this.name);
       const expectedUid = store.deviceUid(this.t.deviceId);

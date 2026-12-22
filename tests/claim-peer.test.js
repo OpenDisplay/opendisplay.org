@@ -84,9 +84,9 @@ test('validate READY before entry and never reuse the first share', () => {
   assert.throws(() => c.mismatch(S.concat(2, 0, 0, c.b)));
 });
 
-function rig(attempt = 1) {
+function rig(attempt = 1, persisted = true) {
   const storage = memoryStorage();
-  const store = new KeyStore({ storage, persisted: async () => true });
+  const store = new KeyStore({ storage, persisted: async () => persisted });
   const win = expected.success[attempt - 1];
   const dev = new RefDevice({ uid: h(input.uid), kDev: win ? h(win.owner) : null });
   const t = new RefTransport(dev);
@@ -121,6 +121,15 @@ for (const i of [1, 2, 3, 4]) {
     assert.deepEqual(r.t.sent.map(f => f.length), [16, ...Array(Math.min(i, 3)).fill(101), ...(i === 4 ? [] : [86, 20])]);
   });
 }
+test('a store the browser may delete takes the key; a store that cannot be written refuses the claim', async () => {
+  const r = rig(1, false);
+  assert.equal((await r.run()).installed, true);
+  assert.equal(new KeyStore({ storage: r.storage }).get(name).confirmed, expected.success[0].owner);
+  const blocked = rig(1);
+  blocked.storage.setItem = () => { throw new Error('denied'); };
+  await assert.rejects(blocked.run(), { code: 'storage_not_durable' });
+  assert.equal(blocked.t.sent.length, 0);
+});
 test('suspension and expiry fence delayed UI callbacks', async () => {
   for (const expire of [true, false]) {
     const r = rig();

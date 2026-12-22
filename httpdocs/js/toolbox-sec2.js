@@ -336,6 +336,14 @@
     if (P.sec27Of && lastStored && (P.sec27Of(lastStored) || {}).flags & P.SEC_FLAG.SHOW_KEY_ON_SCREEN) lines.push(txt('rotation_done_show_key'));
     showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
   }
+  /**
+   * After a claim in a browser that may delete the key store: say so, with a key backup action.
+   * A private window looks the same to the page as a first visit, so the notice names both.
+   */
+  function notifyNotKept(name, keyHex) {
+    showNotice({ lines: [txt('storage_not_persisted'), 'In a private window the key is lost when you close the window.'],
+      actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
+  }
   /** A notice that stays until dismissed and blocks nothing (textContent only). */
   function showNotice({ lines, actions = [] }) {
     const doc = root.document;
@@ -419,7 +427,10 @@
       const ble = ensureToolboxBleLib('OD');
       if (link?.tapActive) throw new Error('Secure operation already in progress');
       if (!root.navigator.locks || !root.navigator.bluetooth) throw new Error(txt('secure_browser_unsupported'));
-      if (!await keyStore().keepsKeys() || keyStore().unreadable()) throw new Error(txt('storage_not_durable'));
+      if (!keyStore().durable() || keyStore().unreadable()) throw new Error(txt('storage_not_durable'));
+      // Chrome grants permanent storage only to sites it knows well, so a first visit gets a no.
+      // The claim goes on; the key backup is offered as soon as there is a key.
+      const kept = await keyStore().keepsKeys();
       if (ble._gattConnecting) throw new Error('Connection in progress');
       // No time limit here: the browser chooser stays open until the user picks or cancels.
       if (!device) device = await root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]);
@@ -465,6 +476,7 @@
       } else {
         addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
         if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
+        if (!kept) notifyNotKept(deviceName(), res.key);
         if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
       }
       // connectToGATT(selection) skipped the page's onConnect; run what follows its login.
