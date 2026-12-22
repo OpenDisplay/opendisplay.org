@@ -762,12 +762,19 @@ let tbConnectTarget = null;
 function tbFollowConnection(message) {
   if (!tbConnectTarget || !tbConnectTarget.classList.contains('is-busy')) return;
   const name = toolboxDeviceName();
+  const redrawing = /redrawing/i.test(message);
   const label = /requesting/i.test(message) ? 'Choose your display in the list\u2026'
     : /reconnecting/i.test(message) ? 'Reconnecting\u2026'
     : /found|connecting/i.test(message) ? 'Connecting' + (name ? ' to ' + name : '') + '\u2026'
     : /^connected$/i.test(message) ? 'Connected' + (name ? ' to ' + name : '') + '\u2026'
+    : redrawing ? (name || 'The display') + ' is redrawing\u2026'
     : null;
   if (label) tbButtonLabel(tbConnectTarget).textContent = label;
+  if (tbConnectTarget.id === 'tbStartBleBtn') {
+    const line = document.getElementById('tbStartStatus');
+    line.textContent = redrawing ? message : '';
+    line.className = 'toolbox-status toolbox-status--pending';
+  }
 }
 // While the device is working, its card's dot pulses (like the tester's device bar).
 function tbDeviceBusy(on) {
@@ -779,7 +786,7 @@ function setStatus(message, isConnected = false) {
   const statusText = document.getElementById('statusText');
   if (!statusText) return;
   // The device bar shows plain words; transfer details stay in the log.
-  if (/^(Connected|Disconnected|Not Connected)$/i.test(message) || /error|fail/i.test(message)) {
+  if (/^(Connected|Disconnected|Not Connected)$/i.test(message) || /error|fail|redrawing/i.test(message)) {
     statusText.textContent = message;
   }
   statusText.className = 'tb-devbar__status' + (/error|fail/i.test(message) ? ' is-error' : '');
@@ -914,7 +921,15 @@ function ensureToolboxBleLib(namePrefix) {
  * and go back to the device's page its disconnect left. screen: the screen the claim started on.
  */
 async function tbAfterClaim(screen) {
-  await bleLib.onConnect(true);
+  // The display draws its start screen after a claim and answers nothing until that is done.
+  const row = tbScreen === 'start' ? document.getElementById('tbStartBleBtn') : null;
+  if (row) { tbConnectTarget = row; tbSetBusy(row, 'Connected to ' + toolboxDeviceName() + '\u2026'); }
+  try {
+    await bleLib.untilAnswering();
+    await bleLib.onConnect(true);
+  } finally {
+    if (row) { tbConnectTarget = null; tbClearBusy(row); updateStartScreen(); }
+  }
   if (bleLib.isConnected && screen === 'home' && tbScreen === 'start' && tbMode !== 'edit') showScreen('home', { replace: true });
 }
 function preConnect() {
@@ -2878,7 +2893,8 @@ function connectToBleDevice(useCachedDevice = false) {
     }
     if (bleLib && bleLib.isConnected) {
       addLog('Already connected to device', 'info');
-      resolve();
+      setStatus('Connected', true);
+      bleLib.untilAnswering().then(resolve);
       return;
     }
     const namePrefix = tbInstalledNameFilter() || document.getElementById('namePrefix').value.trim();

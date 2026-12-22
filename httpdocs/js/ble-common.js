@@ -46,6 +46,9 @@ const CONFIG_READ_CHUNK_TIMEOUT_MS = 5000;
 const READ_IDENT_TIMEOUT_MS = 2000;
 // Firmware version (0x0043): never wait forever.
 const FIRMWARE_VERSION_TIMEOUT_MS = 5000;
+// After connecting: no answer for this long means the display is busy, or its firmware is very old
+// (untilAnswering).
+const FIRST_ANSWER_TIMEOUT_MS = 2000;
 // A multi-pass frame boundary blocks the device for a full panel refresh before
 // it can ack. Measured worst case on a 2.9in BWRY colour16 pass 0: 20637 ms.
 const DIRECT_WRITE_PASS_ACK_TIMEOUT_MS = 90000;
@@ -902,9 +905,13 @@ class OpenDisplayBLE {
     return connecting;
   }
 
-  /** @returns {Promise<boolean>} false when another device or disconnect() took over meanwhile */
+  /**
+   * @returns {Promise<boolean>} false when another device or disconnect() took over meanwhile, or
+   *   the link dropped before the display answered
+   */
   async _doConnectToGATT(selection) {
     const device = this.device;
+    this._firstAnswer?.stop();   // an attempt with another device may still wait for its answer
     const own = this._gattAttempt = { device };
     const generation = this._storeConnection;
     // A pending gatt.connect() can't be aborted: it may answer long after the user moved on.
@@ -1040,8 +1047,13 @@ class OpenDisplayBLE {
       this.reconnectAttempts = 0;
       this.setStatus('Connected', true);
 
-      // The explicit claim selection owns the first write and all setup callbacks.
+      await this.untilAnswering();
+      check();
+
+      // The explicit claim selection owns everything from here on, and all setup callbacks.
       if (selection) return true;
+      // The link dropped meanwhile: handleDisconnect() told the page and reconnects.
+      if (!this.isConnected) return false;
 
       // BLE link drop invalidates the device-side crypto session. If we still have
       // a master key from before the disconnect, re-handshake before onConnect so
@@ -1094,6 +1106,73 @@ class OpenDisplayBLE {
     }
   }
   
+  /**
+   * Wait until the display answers. While it redraws its panel (about 30 s on a colour panel) it
+   * takes commands but answers none of them, and afterwards it answers them all in order. A page
+   * that goes on asking meanwhile takes the silence for old firmware or a broken display, and the
+   * late answers then meet its next commands. So ask for the firmware version, which needs no
+   * login, and wait for that one answer. Firmware from before November 2025 does not know this
+   * command, but every firmware answers a config read, if only with a refusal.
+   * Also resolves when the link drops or no answer ever comes: the page's own limits apply then.
+   * Call it only while no other command is waiting for its answer.
+   * @returns {Promise<void>}
+   */
+  untilAnswering() {
+    if (!this.isConnected) return Promise.resolve();
+    const device = this.device;
+    if (this._firstAnswer?.device === device) return this._firstAnswer.promise;
+    this._firstAnswer?.stop();
+    const answers = [];
+    let wake = null, stopped = false;
+    const own = this._firstAnswer = {
+      device,
+      take: bytes => { answers.push(Uint8Array.from(bytes)); wake?.(); },
+      stop: () => { stopped = true; wake?.(); }
+    };
+    /** The next answer, or null after ms or once stopped. */
+    const next = ms => new Promise(resolve => {
+      const timer = setTimeout(() => wake?.(), ms);
+      wake = () => { clearTimeout(timer); wake = null; resolve(answers.shift() || null); };
+      if (answers.length || stopped) wake();
+    });
+    const ask = command => this.writeCommandValue(Uint8Array.of(0x00, command));
+    const work = async () => {
+      await ask(0x43);
+      let answer = await next(FIRST_ANSWER_TIMEOUT_MS);
+      if (answer || stopped) return;
+      // Firmware with an open secure session knows 0x0043, and would refuse an unsealed 0x0040.
+      const askConfig = !this.sec2Link?.session?.hasSession;
+      if (askConfig) {
+        await ask(0x40);
+        answer = await next(FIRST_ANSWER_TIMEOUT_MS / 2);
+      }
+      if (!answer && !stopped) {
+        const why = 'The display does not answer yet. It is probably redrawing, which can take a minute.';
+        this.log(why, 'info');
+        this.setStatus(why, true);
+        answer = await next(DIRECT_WRITE_REFRESH_TIMEOUT_MS);
+        if (!stopped) this.setStatus('Connected', true);
+      }
+      if (!askConfig) return;
+      // Nobody uses this config, but its last chunk must be in before the page asks anything.
+      for (let left = 0; answer; answer = await next(CONFIG_READ_CHUNK_TIMEOUT_MS)) {
+        if (answer[1] !== 0x40) continue;                       // the version, answered late
+        if (answer[0] !== 0x00 || answer.length < 5) return;   // refused, or none stored
+        if (answer[2] === 0 && answer[3] === 0) left = (answer[4] | (answer[5] << 8)) - (answer.length - 6);
+        else left -= answer.length - 4;
+        if (left <= 0) return;
+      }
+    };
+    device.addEventListener('gattserverdisconnected', own.stop);
+    own.promise = work()
+      .catch(e => this.log(`Could not ask the display: ${e && e.message}`, 'warning'))
+      .finally(() => {
+        device.removeEventListener('gattserverdisconnected', own.stop);
+        if (this._firstAnswer === own) this._firstAnswer = null;
+      });
+    return own.promise;
+  }
+
   /**
    * Disconnect from device
    */
@@ -1214,6 +1293,7 @@ class OpenDisplayBLE {
    * Reset internal state
    */
   resetState() {
+    this._firstAnswer?.stop();
     this._storeConnection = {};
     this._stores?.invalidate();
     clearTimeout(this.identState.timer);
@@ -2513,6 +2593,10 @@ class OpenDisplayBLE {
     if (!value || value.byteLength === 0) return;
     
     let bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (this._firstAnswer && (bytes[0] === 0x00 || bytes[0] === 0xFF) && (bytes[1] === 0x43 || bytes[1] === 0x40)) {
+      this._firstAnswer.take(bytes);
+      return;
+    }
     const storeContext = this._stores?.sessionContext();
     let sealed = false;
 

@@ -11,8 +11,16 @@ const READ_CONFIG = '0040';
 async function battery() {
   const sent = [];
   let onLost = [];
-  const write = async data => { sent.push(Buffer.from(data).toString('hex')); };
-  const characteristic = { properties: {}, startNotifications: async () => {}, addEventListener() {}, removeEventListener() {},
+  let onFrame = () => {};
+  const write = async data => {
+    const command = Buffer.from(data).toString('hex');
+    sent.push(command);
+    if (command !== '0043') return;
+    characteristic.value = new DataView(Uint8Array.of(0x00, 0x43, 2, 7, 0, 0).buffer);
+    onFrame({ target: characteristic });
+  };
+  const characteristic = { properties: {}, startNotifications: async () => {},
+    addEventListener: (type, fn) => { onFrame = fn; }, removeEventListener() {},
     writeValueWithResponse: write, writeValueWithoutResponse: write };
   const gatt = {
     connected: false,

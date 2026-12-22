@@ -512,6 +512,7 @@
     const a = await ask({ title: 'Secrets', lines: ['Write the WiFi password and FindMy keys now, encrypted?'],
       buttons: [{ id: 'later', label: 'Later' }, { id: 'ok', label: 'Write them', primary: true }] });
     if (a !== 'ok') return;
+    await bleLib.untilAnswering();   // after a claim the display draws its start screen first
     try { await bleLib.writeConfig(blob); pendingSecrets = null; lastStored = blob; addLog('Secrets written.', 'success'); } catch (e) {
       tbFlash(e.textKey ? txt(e.textKey) : e.message);
     }
