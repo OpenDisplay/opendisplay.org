@@ -172,6 +172,7 @@ class OpenDisplayBLE {
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
     this._gattConnecting = null;
+    this._gattAttempt = null;         // { device } of the attempt that may still set the state here
     this._storeConnection = {};
     this.autoReconnectEnabled = true; // disabled by explicit user disconnect
     // Bound once so add/removeEventListener share the same reference.
@@ -732,10 +733,15 @@ class OpenDisplayBLE {
     }
 
     try {
-      this.autoReconnectEnabled = true;
+      // The choice replaces the previous display: stop reconnecting to it before the list opens.
+      this.autoReconnectEnabled = false;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.device?.removeEventListener('gattserverdisconnected', this._onDisconnect);
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);
+      this.autoReconnectEnabled = true;
       this.log(`Found: ${this.device.name || 'Unknown device'} (${this.device.id})`, 'success');
       this.setStatus(`Found ${this.device.name || 'device'}`, false);
 
@@ -882,24 +888,32 @@ class OpenDisplayBLE {
       return true;
     }
 
-    // Coalesce concurrent connectToGATT calls (stacked reconnect timers / listeners).
-    if (this._gattConnecting) {
+    // Coalesce concurrent connectToGATT calls for one device (stacked reconnect timers / listeners).
+    if (this._gattConnecting && this._gattAttempt.device === this.device) {
       if (selection) throw new Error('Connection in progress');
       this.log('GATT connect already in progress', 'info');
       return this._gattConnecting;
     }
 
-    this._gattConnecting = this._doConnectToGATT(selection).finally(() => {
-      this._gattConnecting = null;
+    const connecting = this._doConnectToGATT(selection).finally(() => {
+      if (this._gattConnecting === connecting) this._gattConnecting = null;
     });
-    return this._gattConnecting;
+    this._gattConnecting = connecting;
+    return connecting;
   }
 
+  /** @returns {Promise<boolean>} false when another device or disconnect() took over meanwhile */
   async _doConnectToGATT(selection) {
     const device = this.device;
+    const own = this._gattAttempt = { device };
     const generation = this._storeConnection;
+    // A pending gatt.connect() can't be aborted: it may answer long after the user moved on.
+    const superseded = () => this._gattAttempt !== own || !this.autoReconnectEnabled;
     const check = () => {
-      if (!selection) return;
+      if (!selection) {
+        if (superseded()) throw new Error('Connection changed');
+        return;
+      }
       if (this.device !== device || generation !== this._storeConnection) selection.cancel('Connection changed');
       selection.check();
     };
@@ -910,7 +924,7 @@ class OpenDisplayBLE {
       return server;
     };
     try {
-      check();
+      if (selection) check();
       this.autoReconnectEnabled = !selection;
 
       // Browser may still hold an open GATT link while our app state was reset
@@ -963,13 +977,13 @@ class OpenDisplayBLE {
             + `reconnecting to force re-discovery...`, 'warning');
           // Our own disconnect: handleDisconnect must not reset state or schedule a reconnect
           // that would race this one.
-          this._gattRetrying = true;
+          this._gattRetrying = own;
           try {
             try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
             await new Promise(r => setTimeout(r, 600));
             this.gattServer = await connect();
           } finally {
-            this._gattRetrying = false;
+            this._gattRetrying = null;
           }
         }
       }
@@ -1054,12 +1068,21 @@ class OpenDisplayBLE {
         }
       }
 
+      check();
       if (this.onConnect) {
         this.onConnect();
       }
 
       return true;
     } catch (error) {
+      if (!selection && superseded()) {
+        // Close the late link, unless a newer attempt already uses it.
+        if (this._gattAttempt === own || this._gattAttempt.device.id !== device.id) {
+          device.removeEventListener('gattserverdisconnected', this._onDisconnect);
+          if (device.gatt.connected) device.gatt.disconnect();
+        }
+        return false;
+      }
       if (selection) {
         // Cancel can precede physical connection. Drain this attempt before another
         // attempt may reuse the browser's cached GATT handle.
@@ -1109,7 +1132,7 @@ class OpenDisplayBLE {
    * Handle disconnection event
    */
   handleDisconnect() {
-    if (this._gattRetrying) return;   // the stale-GATT retry in _doConnectToGATT disconnected on purpose
+    if (this._gattRetrying && this._gattRetrying === this._gattAttempt) return;   // the stale-GATT retry in _doConnectToGATT disconnected on purpose
     this.log('Device disconnected', 'warning');
     // SEC2: a disconnect right after refusals is the device closing the link on us.
     if (this.sec2Link && this.sec2Link.session.feSeen > 0 && !this.sec2Link.session.hasSession) {
