@@ -570,17 +570,18 @@ test('a source save excludes config preflight and a later config write clears th
   assert.equal(vm.runInContext('tbSourcesView', w.ctx), null);
 });
 
-test('direct selection uses one chooser offline, one dialog, local validation and explicit corrections', async () => {
+for (const persisted of [true, false]) test('direct selection uses one chooser offline, one dialog, local validation and explicit corrections' +
+  (persisted ? '' : '; a browser that may delete the store still claims and offers the key backup'), async () => {
   const { input, expected } = require('./fixtures/ble_claim_vectors.json');
   const win = expected.success[2];
   const dev = new RefDevice({ uid: S.u8(input.uid), kDev: S.u8(win.owner) });
-  const w = world({ dev, answers: [dlg => {
+  const w = world({ dev, persisted, answers: [dlg => {
     const input = dlg.all().find(x => x.tag === 'input');
     const send = dlg.all().find(x => x.textContent === 'Claim');
     assert.ok(input.disabled && send.disabled);
     assert.match(dlg.text(), /newly refreshed/);
     return { manual: true };
-  }] });
+  }, () => ({ button: 'ok' })] });
   const { ble, ctx } = w;
   const writes = [];
   let picks = 0, scalar = 0;
@@ -630,17 +631,25 @@ test('direct selection uses one chooser offline, one dialog, local validation an
   assert.deepEqual(writes.map(f => f.length), [16, 101, 101, 101, 86, 20]);
   assert.equal(ble.sec2Link.sealed, true);
   assert.equal(w.TbSec2.keyStore().get(NAME).confirmed, win.owner);
+  const told = notices(w);
+  assert.equal(told.length, persisted ? 0 : 1);
+  if (persisted) return;
+  assert.match(told[0].text(), /may delete stored keys/);
+  assert.match(told[0].text(), /private window the key is lost/);
+  told[0].all().find(x => x.textContent === 'Back up this key').onclick();
+  assert.match(w.shown.at(-1), new RegExp('Key: ' + win.owner));
 });
 
-test('missing Web Locks and refused persistence block before the chooser', async () => {
-  for (const persisted of [true, false]) {
-    const w = world({ dev: new RefDevice({}), persisted });
+test('missing Web Locks and a store that takes no key block before the chooser', async () => {
+  for (const stores of [true, false]) {
+    const w = world({ dev: new RefDevice({}) });
     let calls = 0;
     w.ctx.navigator.bluetooth = { requestDevice() { calls++; } };
-    if (persisted) delete w.ctx.navigator.locks;
+    if (stores) delete w.ctx.navigator.locks;
+    else w.ctx.localStorage.setItem = () => { throw new Error('denied'); };
     assert.equal(await w.TbSec2.claim(), false);
     assert.equal(calls, 0);
-    assert.match(w.flashes.at(-1), persisted ? /needs Web Bluetooth/ : /cannot keep the key/);
+    assert.match(w.flashes.at(-1), stores ? /needs Web Bluetooth/ : /cannot keep the key/);
   }
 });
 

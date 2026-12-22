@@ -85,6 +85,7 @@
 }
 .tb-notice p{margin:0 0 8px}
 .tb-notice .tb-actions{display:flex;gap:8px;flex-wrap:wrap}
+.tb-notice .bt-btn--outline:not(:hover){color:#fff;border-color:rgba(255,255,255,.55)}
 
 /* Wizard: each step is a card */
 .tb-top{margin:0 0 8px}
