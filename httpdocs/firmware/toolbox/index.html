@@ -2892,6 +2892,11 @@ function connectToBleDevice(useCachedDevice = false) {
         // onConnect callback will call resolve()
       })
       .catch(error => {
+        // A closed device list ends the attempt without onError.
+        if (bleConnectReject === reject) {
+          bleConnectResolve = null;
+          bleConnectReject = null;
+        }
         if (error.name === 'NotFoundError' || error.name === 'AbortError') {
           reject(new Error('No device selected/found'));
         } else {
