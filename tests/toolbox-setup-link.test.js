@@ -1,5 +1,6 @@
-// Setup links and preset cards while the panel drive files are still on their way. The display
-// choices take their drive data from simple_config_presets.json, which is there before the first choice.
+// Setup links (?driver=&display=&power=) and preset cards, while the panel drive files are still on
+// their way. The display choices take their drive data from simple_config_presets.json, which is
+// there before the first choice.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -30,14 +31,14 @@ function openPage(search) {
     window: { location: { search } }, bleLib: null, tbFirmwareVersion: '', tbMode: 'setup', tbScreen: 'start',
     document: { readyState: 'complete', addEventListener() {}, getElementById: get, createElement: () => ({ value: '', textContent: '', title: '', disabled: false, dataset: {} }) },
     schema: schemaOf(), simpleConfigPresetsDoc: presetsDoc, simpleConfigPresets: null, simpleConfigMode: true, instances: { packets: [] },
-    simpleConfigSelections: { driverBoard: null, display: null, power: null },
+    simpleConfigSelections: { driverBoard: null, display: null, power: null }, tbSharedConfig: null, tbDeviceFromLink: false,
     toolboxFirmwareInstalled: false, toolboxDeviceConfigured: false, toolboxCanShowUsbInstall: () => false,
     addLog() {}, tbFlash: m => flashes.push(m), tbApplyFirmwareChoice() {}, resetInstallState() {}, updateInstallStepForBoard() {},
     updateEspDeepSleepVisibility() {}, updateWifiVisibility() {}, updateButtonFeedbackVisibility() {}, updateSwitchToFullModeButton() {}
   };
   vm.createContext(ctx);
   vm.runInContext(['adaptSimpleConfigPresets', 'loadSimpleConfigFromUrl', 'getUrlParameter', 'isToolboxEncodedConfigParam',
-    'applySimpleSelection', 'handleDriverBoardChange', 'handleDisplayChange', 'handlePowerChange'].map(cut).join('\n')
+    'applySimpleSelection', 'handleDriverBoardChange', 'handleDisplayChange', 'handlePowerChange', 'initialScreen'].map(cut).join('\n')
     + '\n' + fs.readFileSync(path.join(ROOT, 'js', 'toolbox-v3.js'), 'utf8'), ctx);
   ctx.adaptSimpleConfigPresets();
   for (const [id, list] of [['driverBoardSelect', ctx.simpleConfigPresets.driverBoards], ['powerSelect', ctx.simpleConfigPresets.powerOptions]]) {
@@ -75,4 +76,15 @@ test('a link that names only the board selects the display the board comes with'
   p.ctx.loadSimpleConfigFromUrl();
   await p.settled();
   assert.deepEqual(p.chosen(), ['opendisplay-73-color-kit', 'ep73-spectra-800x480', 'battery-2000']);
+});
+
+test('a link that names board, display and power skips the device choice', () => {
+  for (const [search, known] of [['?driver=m3-pro-silabs&display=ep215yr-160x296&power=battery-prim-2p', true],
+    ['?driver=ee04&display=ep75-800x480&power=usb', true], ['?driver=ee04&display=ep75-800x480', false], ['?driver=ee04', false]]) {
+    const p = openPage(search);
+    p.ctx.loadSimpleConfigFromUrl();
+    // loadYamlFromText decides on the first screen right after this.
+    assert.equal(p.ctx.initialScreen(), 'start');
+    assert.equal(p.ctx.tbDeviceFromLink, known, search);
+  }
 });

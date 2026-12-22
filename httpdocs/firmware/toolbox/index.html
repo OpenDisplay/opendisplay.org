@@ -3756,31 +3756,27 @@ function loadSimpleConfigFromUrl() {
       driverBoardSelect.value = parsedDriverBoardId;
       handleDriverBoardChange();
       loadedCount++;
-      setTimeout(() => {
-        if (parsedDisplayId) {
-          const display = simpleConfigPresets.displays.find(d => d.id === parsedDisplayId);
-          if (display) {
-            const displaySelect = document.getElementById('displaySelect');
-            displaySelect.value = parsedDisplayId;
-            handleDisplayChange();
-            loadedCount++;
-          }
+      if (parsedDisplayId) {
+        const display = simpleConfigPresets.displays.find(d => d.id === parsedDisplayId);
+        if (display) {
+          const displaySelect = document.getElementById('displaySelect');
+          displaySelect.value = parsedDisplayId;
+          handleDisplayChange();
+          loadedCount++;
         }
-        setTimeout(() => {
-          if (parsedPowerId) {
-            const power = simpleConfigPresets.powerOptions.find(p => p.id === parsedPowerId);
-            if (power) {
-              const powerSelect = document.getElementById('powerSelect');
-              powerSelect.value = parsedPowerId;
-              handlePowerChange();
-              loadedCount++;
-            }
-          }
-          if (loadedCount > 0) {
-            addLog(`Simple config loaded from URL (${loadedCount} selection${loadedCount > 1 ? 's' : ''})`, 'success');
-          }
-        }, 100);
-      }, 100);
+      }
+      if (parsedPowerId) {
+        const power = simpleConfigPresets.powerOptions.find(p => p.id === parsedPowerId);
+        if (power) {
+          const powerSelect = document.getElementById('powerSelect');
+          powerSelect.value = parsedPowerId;
+          handlePowerChange();
+          loadedCount++;
+        }
+      }
+      if (loadedCount > 0) {
+        addLog(`Simple config loaded from URL (${loadedCount} selection${loadedCount > 1 ? 's' : ''})`, 'success');
+      }
     } else {
       console.warn(`Driver board not found: ${parsedDriverBoardId}`);
     }
