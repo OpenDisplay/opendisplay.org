@@ -932,7 +932,7 @@ test('the editor round-trips panel alternatives verbatim and keeps their order a
   assert.equal(V3.compareConfigs(bytes, Uint8Array.from(ctx.collectPacketBytes())).equal, false);
   ctx.importJsonConfig({ packets: [], length_prefixed_packets: [raw[1]] });
   ctx.exportJsonConfig();
-  assert.equal(w.exported.length_prefixed_packets, undefined);
+  assert.deepEqual(w.exported.length_prefixed_packets, [raw[1]]);
 });
 
 test('malformed panel data is skipped without losing the rest of a JSON import', () => {

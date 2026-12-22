@@ -2300,8 +2300,7 @@ function exportJsonConfig() {
   }
   let packets;
   try { packets = tbSlideshowPackets(instances.packets); } catch (e) { tbFlash(e.message); return; }
-  const raw = packets.some(p => OpenDisplayV3.isPanelCandidatePid(p.pid) || OpenDisplaySlideshow.isTable(p))
-    ? packets.filter(p => p.raw != null) : [];
+  const raw = packets.filter(p => p.raw != null);
   const config = {
     version: schema.version || 1,
     minor_version: schema.minor_version || 0,
