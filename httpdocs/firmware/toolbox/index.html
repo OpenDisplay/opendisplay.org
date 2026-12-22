@@ -2676,6 +2676,8 @@ async function loadYamlFromFile() {
       throw new Error(`HTTP error! status: ${yamlResponse.status}`);
     }
     const yamlText = await yamlResponse.text();
+    // The displays need toolbox-v3.js, which comes after this script: cached files can be faster.
+    if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
     document.getElementById('yamlInput').value = yamlText;
     loadYamlFromText(yamlText);
   } catch (error) {
