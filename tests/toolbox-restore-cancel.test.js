@@ -35,6 +35,7 @@ function world(file, answers, writeConfig = async () => {}) {
     EDITOR_GROUPS: [], tbMode: 'setup', tbScreen: 'home', tbFirmwareVersion: '3.4.0', tbSharedSlideshow: null, tbSlideshowInfo: undefined,
     toolboxDeviceName: () => 'OD123456', isAuthError: () => false, addLog() {}, tbFlash: m => flashes.push(m),
     renderBuilderFromInstances() {}, renderEditor() {}, updateEditorChanges() {},
+    renderDeviceHome: () => { ctx.shownBoard = ctx.presetSelectionFromConfig().driverBoard.id; },
     bleLib: { isConnected: true, delay: async () => {}, readIdent: async () => null, writeConfig }
   };
   vm.createContext(ctx);
@@ -51,6 +52,7 @@ function world(file, answers, writeConfig = async () => {}) {
 }
 function assertShowsTheDisplay({ ctx }) {
   assert.equal(ctx.presetSelectionFromConfig().driverBoard.id, 'reterminal-e1001', 'the board a firmware update is for');
+  assert.equal(ctx.shownBoard, 'reterminal-e1001', 'the page of the display is drawn again');
   assert.equal(ctx.editorChangeSummary().count, 0, 'the editor offers no changes to write');
   assert.deepEqual(Uint8Array.from(ctx.collectPacketBytes()), DISPLAY);
 }
