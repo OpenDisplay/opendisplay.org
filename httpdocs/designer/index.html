@@ -3639,7 +3639,7 @@
           if (key !== 'type') {
             const val = obj[key];
             if (typeof val === 'string') {
-              lines.push(`  ${key}: "${val}"`);
+              lines.push(`  ${key}: ${JSON.stringify(val)}`);
             } else if (Array.isArray(val)) {
               if (key === 'points') {
                 lines.push(`  ${key}: [${val.map(p => `[${p[0]}, ${p[1]}]`).join(', ')}]`);
@@ -3650,12 +3650,12 @@
                 lines.push(`  ${key}:`);
                 val.forEach(item => {
                   lines.push(`    - entity: ${item.entity}`);
-                  if (item.color) lines.push(`      color: ${item.color}`);
+                  if (item.color) lines.push(`      color: ${JSON.stringify(item.color)}`);
                   if (item.width) lines.push(`      width: ${item.width}`);
                   if (item.smooth !== undefined) lines.push(`      smooth: ${item.smooth}`);
                   if (item.show_points !== undefined) lines.push(`      show_points: ${item.show_points}`);
                   if (item.point_size !== undefined) lines.push(`      point_size: ${item.point_size}`);
-                  if (item.point_color) lines.push(`      point_color: ${item.point_color}`);
+                  if (item.point_color) lines.push(`      point_color: ${JSON.stringify(item.point_color)}`);
                   if (item.line_style) lines.push(`      line_style: ${item.line_style}`);
                   if (item.value_scale !== undefined) lines.push(`      value_scale: ${item.value_scale}`);
                   if (item.span_gaps !== undefined) {
@@ -3676,7 +3676,7 @@
                 const nestedVal = val[nestedKey];
                 if (nestedVal !== null && nestedVal !== undefined && nestedVal !== '') {
                   if (typeof nestedVal === 'string') {
-                    lines.push(`    ${nestedKey}: "${nestedVal}"`);
+                    lines.push(`    ${nestedKey}: ${JSON.stringify(nestedVal)}`);
                   } else if (typeof nestedVal === 'boolean') {
                     lines.push(`    ${nestedKey}: ${nestedVal}`);
                   } else {
