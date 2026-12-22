@@ -4379,7 +4379,7 @@ function resetSetupFlow() {
   else parseRawBytes(tbSharedConfig);
   resetInstallState();
   updateProgressBar(0);
-  if (bleLib && bleLib.isConnected) bleLib.disconnect();
+  if (bleLib) bleLib.disconnect();
   tbPath = 'usb';
   tbDeviceFromLink = tbLinkDeviceKnown;
   updateSimpleConfigStatus();
@@ -5098,7 +5098,7 @@ function showScreen(name, opts) {
   tbScreen = name;
   document.body.dataset.tbScreen = name;
   document.querySelectorAll('#simpleConfigPanel .tb-screen').forEach(sec => { sec.hidden = sec.dataset.screen !== name; });
-  if (name === 'start' && bleLib && bleLib.isConnected && !configureRunning) bleLib.disconnect();
+  if (name === 'start' && bleLib && (bleLib.isConnected || bleLib.autoReconnectEnabled) && !configureRunning) bleLib.disconnect();
   const order = tbScreenOrder();
   const current = order.indexOf(name === 'parts' ? 'device' : name);
   // Done is the end state, not a step to count.
@@ -5984,6 +5984,8 @@ function initToolboxUi() {
   document.getElementById('tbStartBleBtn').onclick = tbConnectBluetooth;
   document.getElementById('tbStartUsbBtn').onclick = () => {
     document.getElementById('tbStartStatus').textContent = '';
+    // The display on the cable gets the settings, not one that Bluetooth still holds.
+    if (bleLib) bleLib.disconnect();
     tbPath = 'usb';
     showScreen(tbDeviceFromLink ? 'firmware' : 'device');
   };
