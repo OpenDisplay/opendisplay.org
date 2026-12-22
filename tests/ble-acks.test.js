@@ -441,7 +441,7 @@ function lostLink(connect) {
   let calls = 0;
   b.connectToGATT = async () => { await connect(b, ++calls); };
   b.handleDisconnect();
-  return { b, calls: () => calls, settle: () => new Promise(r => setTimeout(r, 60)) };
+  return { b, calls: () => calls, settle: async () => { while (b.reconnectTimer) await new Promise(r => setTimeout(r, 5)); } };
 }
 
 test('a failed reconnect schedules the next one, up to the cap', async () => {
