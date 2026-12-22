@@ -3331,6 +3331,14 @@
       });
     }
 
+    /**
+     * How many steps fit into span, at most 2000. None for a step that is not above 0: the editor
+     * applies every key, and "0.5" starts with 0.
+     */
+    function stepCount(span, step) {
+      return step > 0 ? Math.min(2000, Math.floor(span / step)) : 0;
+    }
+
     function renderPlot(element) {
       const xStart = element.x_start || 0;
       const yStart = element.y_start || 0;
@@ -3393,8 +3401,8 @@
         series.points = points;
       });
 
-      let minV = element.low !== undefined ? element.low : (allPoints.length > 0 ? Math.min(...allPoints) : 0);
-      let maxV = element.high !== undefined ? element.high : (allPoints.length > 0 ? Math.max(...allPoints) : 100);
+      let minV = element.low !== undefined ? Number(element.low) : (allPoints.length > 0 ? Math.min(...allPoints) : 0);
+      let maxV = element.high !== undefined ? Number(element.high) : (allPoints.length > 0 ? Math.max(...allPoints) : 100);
 
       if (roundValues) {
         minV = Math.floor(minV);
@@ -3409,6 +3417,8 @@
       if (yAxisTickEvery === undefined) {
         yAxisTickEvery = Math.max(1.0, spread / 5);
       }
+      // At most 100 ticks, as in Home Assistant.
+      yAxisTickEvery = yAxisTickEvery > 0 && spread < Infinity ? Math.max(yAxisTickEvery, spread / 100) : 0;
 
       let actualYLegendWidth = yLegendWidth;
       if (yLegendWidth === -1 && yLegend) {
@@ -3537,7 +3547,7 @@
           ctx.fillRect(diagX, xAxisY, diagWidth, xAxisWidth);
         }
 
-        const tickCount = Math.floor(diagWidth / (xAxisTickEvery * 10));
+        const tickCount = stepCount(diagWidth, xAxisTickEvery * 10);
         for (let i = 0; i <= tickCount; i++) {
           const x = diagX + (i / tickCount) * diagWidth;
 
@@ -3578,7 +3588,7 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = xLegendPosition === 'bottom' ? 'top' : 'bottom';
 
-        const labelCount = Math.floor(duration / xLegendInterval);
+        const labelCount = stepCount(duration, xLegendInterval);
         for (let i = 0; i <= labelCount; i++) {
           const timeOffset = duration * (i / labelCount);
           const labelTime = new Date((now - (duration - timeOffset)) * 1000);
@@ -3679,7 +3689,7 @@
     }
 
     function renderDebugGrid(element) {
-      const spacing = element.spacing || 20;
+      const spacing = element.spacing >= 1 ? element.spacing : 20;
       const lineColor = element.line_color || 'black';
       const dashed = element.dashed !== false;
 
@@ -3715,7 +3725,7 @@
       if (element.show_labels !== false) {
         ctx.fillStyle = element.label_color || 'black';
         ctx.font = `${element.label_font_size || 12}px Arial`;
-        const labelStep = element.label_step || (spacing * 2);
+        const labelStep = element.label_step >= 1 ? element.label_step : spacing * 2;
 
         for (let x = 0; x < canvas.width; x += labelStep) {
           ctx.fillText(x.toString(), x + 2, 12);
