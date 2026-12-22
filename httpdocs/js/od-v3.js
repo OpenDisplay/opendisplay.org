@@ -1921,8 +1921,20 @@
       config: bytesToHex(b)
     }, null, 2) + '\n';
   }
-  /** Accepts a backup JSON string/object, or a raw .bin config (Uint8Array / ArrayBuffer). */
-  function parseBackup(input) {
+  /**
+   * Is this the read view of a claimed 3.x display? It has the display's key in 0x27 under the CRC
+   * of the stored form (Firmware_Unified SECURITY_V3 § 10.2), so only its packets can be checked.
+   */
+  function isClaimedReadView(w, firmware) {
+    const sec = w.packets.find(p => p.id === 0x27);
+    const b = hexToBytes(sec ? sec.body : '');
+    return w.ok && !w.tail && firmwareGeneration(firmware) !== 'v2' && b[0] === 1 && b.subarray(1, 17).some(v => v);
+  }
+  /**
+   * Accepts a backup JSON string/object, or a raw .bin config (Uint8Array / ArrayBuffer). The
+   * config's own length field is not checked: it may be 0, or short once a claim has added 0x27.
+   */
+  function parseBackup(input, legacySize) {
     let bytes = null, meta = {};
     if (input instanceof ArrayBuffer) input = new Uint8Array(input);
     if (input instanceof Uint8Array) {
@@ -1938,12 +1950,12 @@
       if (!o || o.format !== BACKUP_FORMAT || typeof o.config !== 'string') return { ok: false, error: 'not an OpenDisplay config backup' };
       if (o.formatVersion !== 1) return { ok: false, error: 'unsupported backup version ' + o.formatVersion };
       bytes = hexToBytes(o.config);
+      if (o.length !== bytes.length) return { ok: false, error: `length field ${o.length} does not match ${bytes.length} bytes` };
       meta = Object.assign({ createdAt: o.createdAt }, o.device || {});
     }
     if (bytes.length < 5) return { ok: false, error: 'config too short' };
-    const len = bytes[0] | (bytes[1] << 8);
-    if (len !== bytes.length) return { ok: false, error: `length field ${len} does not match ${bytes.length} bytes` };
-    if ((bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8)) !== outerCrc(bytes)) return { ok: false, error: 'CRC mismatch: the file is damaged' };
+    const w = walkConfig(bytes, legacySize);
+    if (!w.crcOk && !isClaimedReadView(w, meta.firmware)) return { ok: false, error: 'CRC mismatch: the file is damaged' };
     return { ok: true, bytes, meta };
   }
   function backupFileName(name, date) {
