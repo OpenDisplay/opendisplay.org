@@ -1411,10 +1411,13 @@
           }
           break;
         case 'line':
-          const lineWidth = Math.abs((element.x_end || 0) - (element.x_start || 0));
-          const lineHeight = Math.abs((element.y_end || 0) - (element.y_start || 0));
-          element.x_start = Math.round(Math.max(0, Math.min(canvas.width - lineWidth, newX)));
-          element.y_start = Math.round(Math.max(0, Math.min(canvas.height - lineHeight, newY)));
+          // Negative for a line that runs to the left or up; newX and newY are its top left corner.
+          const lineWidth = (element.x_end || 0) - (element.x_start || 0);
+          const lineHeight = (element.y_end || 0) - (element.y_start || 0);
+          const lineX = Math.round(Math.max(0, Math.min(canvas.width - Math.abs(lineWidth), newX)));
+          const lineY = Math.round(Math.max(0, Math.min(canvas.height - Math.abs(lineHeight), newY)));
+          element.x_start = lineX - Math.min(0, lineWidth);
+          element.y_start = lineY - Math.min(0, lineHeight);
           element.x_end = element.x_start + lineWidth;
           element.y_end = element.y_start + lineHeight;
           break;
