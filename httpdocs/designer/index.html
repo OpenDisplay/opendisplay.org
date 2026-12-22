@@ -2400,6 +2400,7 @@
       selectedElementIndex = -1;
       document.getElementById('elementEditor').classList.add('hidden');
       updateElementList();
+      renderPreview();
     }
 
     function deleteElement() {
@@ -3883,8 +3884,22 @@
       URL.revokeObjectURL(url);
     }
 
+    /** The preview without the selection, which is drawn on the same canvas, as a canvas of its own. */
+    function designImage() {
+      const selected = selectedElementIndex;
+      selectedElementIndex = -1;
+      renderPreview();
+      const image = document.createElement('canvas');
+      image.width = canvas.width;
+      image.height = canvas.height;
+      image.getContext('2d').drawImage(canvas, 0, 0);
+      selectedElementIndex = selected;
+      renderPreview();
+      return image;
+    }
+
     function downloadImage() {
-      canvas.toBlob((blob) => {
+      designImage().toBlob((blob) => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -4297,7 +4312,7 @@
       setBLEStatus("Sending to display...", false);
       
       try {
-        bleLib.sendCanvasToDisplay(canvas, colorScheme, {
+        bleLib.sendCanvasToDisplay(designImage(), colorScheme, {
           rotation: 0,
           useFastRefresh: false,
           panelIcType: displayConfig.panelIcType,
