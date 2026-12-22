@@ -2079,6 +2079,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const fmin = Math.max(1, buzzerScale.freqMinHz || 200);
             const fmax = Math.max(fmin + 1, buzzerScale.freqMaxHz || 4000);
             if (!hz || hz <= 0) return 0;
+            // Quarter tones since firmware 2.20 (od_buzzer.c); before, even steps from fmin to fmax.
+            const v = deviceVersionInfo;
+            if (!v || v.major > 2 || (v.major === 2 && v.minor >= 20)) {
+                return Math.min(255, Math.max(1, Math.round(24 * Math.log2(hz / 13.75))));
+            }
             if (hz <= fmin) return 1;
             if (hz >= fmax) return 255;
             const span = fmax - fmin;
