@@ -891,7 +891,8 @@
           }
         }
       });
-      loadDesignFromURL().then(() => {
+      loadDesignFromURL().then((loaded) => {
+        if (!loaded) loadFromLocalStorage();
         iconLoadPromise.then(() => {
           updateElementList();
           renderPreview();
@@ -935,7 +936,8 @@
           if (data.elements && Array.isArray(data.elements)) {
             elements = data.elements;
             if (data.displayConfig) {
-              displayConfig = { ...displayConfig, ...data.displayConfig };
+              // The panel type and frame layout belong to the display that was connected then.
+              displayConfig = { ...displayConfig, ...data.displayConfig, panelIcType: null, frameLayout: null };
               if (data.displayConfig.width && data.displayConfig.height) {
                 canvas.width = data.displayConfig.width;
                 canvas.height = data.displayConfig.height;
@@ -956,6 +958,8 @@
           }
         }
       } catch (e) {
+        elements = [];
+        selectedElementIndex = -1;
       }
     }
 
@@ -4024,6 +4028,7 @@
       }
     }
 
+    /** Shows the design of a share link. Returns true if there was one. */
     async function loadDesignFromURL() {
       const urlParams = new URLSearchParams(window.location.search);
       const designParam = urlParams.get('design');
@@ -4062,6 +4067,7 @@
         const url = new URL(window.location);
         url.searchParams.delete('design');
         window.history.replaceState({}, '', url);
+        return true;
       } catch (e) {
         alert('Failed to load design from URL: ' + e.message);
       }
