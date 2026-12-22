@@ -550,6 +550,7 @@
           <option value="4">6-Color</option>
           <option value="5">4 Grayscale</option>
           <option value="6">16 Grayscale (4bpp)</option>
+          <option value="7">7-Color</option>
         </select>
       </div>
       <div class="field-row">
@@ -692,6 +693,7 @@
     // takes and what colours they produce are all per-device, and the 16-colour
     // palette is per-UNIT (two same-part-number panels differ by dE00 6.40).
     let deviceDriveModes = { modes: [], codeMap: null };
+    let deviceSchemeRefusal = null;   // why nothing can be sent to the connected display
 
     /**
      * Fill the Drive Mode selector from a parsed device config.
@@ -4164,6 +4166,7 @@
       }
       addBLELog("Reading config from device...", 'info');
       setBLEStatus("Reading config...", false);
+      deviceSchemeRefusal = null;
       
       bleLib.readConfig((configBytes, error) => {
         if (error) {
@@ -4211,7 +4214,14 @@
 
           document.getElementById('displayWidth').value = displayCfg.pixelWidth;
           document.getElementById('displayHeight').value = displayCfg.pixelHeight;
-          document.getElementById('colorSchemeSelect').value = displayConfig.colorScheme;
+          const schemeSelect = document.getElementById('colorSchemeSelect');
+          schemeSelect.value = displayConfig.colorScheme;
+          // The select has an option for every scheme this page can draw, and is empty for the others.
+          if (schemeSelect.value === '') {
+            deviceSchemeRefusal = displayConfig.colorScheme === 8 ? OpenDisplayFrameLayout.RETIRED_SPLIT_REASON
+              : `The display uses colour scheme ${displayConfig.colorScheme}, which this page cannot send.`;
+            addBLELog(deviceSchemeRefusal, 'error');
+          }
           
           canvas.width = displayCfg.pixelWidth;
           canvas.height = displayCfg.pixelHeight;
@@ -4236,6 +4246,11 @@
     async function sendCanvasToDisplay() {
       if (!bleLib || !bleLib.isConnected) {
         addBLELog("Cannot send to display: Not connected.", 'error');
+        return;
+      }
+      if (deviceSchemeRefusal) {
+        addBLELog("Cannot send to display: " + deviceSchemeRefusal, 'error');
+        setBLEStatus("Cannot send to this display", false);
         return;
       }
       // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
