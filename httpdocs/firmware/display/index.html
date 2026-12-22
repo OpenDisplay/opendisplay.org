@@ -4035,6 +4035,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 const size = Math.min(q.size, newW, newH);
                 return Object.assign({}, q, { size: size, x: Math.max(0, Math.min(mapX(q.x), newW - size)), y: Math.max(0, Math.min(mapY(q.y), newH - size)) });
             });
+            lastTextX = mapX(lastTextX);
+            lastTextY = mapY(lastTextY);
             actionStack = kept.actionStack;
             if (strokes.length || textObjects.length || qrObjects.length) renderContent();
         }
