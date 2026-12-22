@@ -1793,14 +1793,17 @@
         item.className = 'element-item' + (index === selectedElementIndex ? ' selected' : '');
         item.innerHTML = `
           <div class="element-info">
-            <div class="element-type">${element.type}</div>
-            <div style="font-size: 0.8rem; color: var(--muted-foreground);">${getElementDescription(element)}</div>
+            <div class="element-type"></div>
+            <div class="element-description" style="font-size: 0.8rem; color: var(--muted-foreground);"></div>
           </div>
           <div class="element-actions">
             <button type="button" class="secondary" onclick="selectElement(${index})">Edit</button>
             <button type="button" class="secondary" onclick="deleteElementAt(${index})" style="background: #00bfff; color: white;">Delete</button>
           </div>
         `;
+        // Elements can come from a share link: set as text, never as markup.
+        item.querySelector('.element-type').textContent = element.type;
+        item.querySelector('.element-description').textContent = getElementDescription(element);
         list.appendChild(item);
       });
     }
