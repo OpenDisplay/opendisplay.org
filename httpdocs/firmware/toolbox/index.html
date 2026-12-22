@@ -2856,6 +2856,7 @@ async function loadConfigFromUrl() {
   try {
     addLog('Loading config from URL (binary format)...', 'info');
     const bytes = base64urlDecode(configParamTrimmed);
+    if (!OpenDisplayV3.walkConfig(bytes).crcOk) throw new Error('CRC mismatch: the link was cut off or changed');
     parseRawBytes(bytes);
     editorBaseline = null;
     updateEditorChanges();
@@ -2865,6 +2866,7 @@ async function loadConfigFromUrl() {
   } catch (error) {
     addLog(`Error decoding config from URL: ${error.message}`, 'error');
     console.error('Failed to decode config from URL:', error);
+    tbFlash('This link\u2019s configuration couldn\u2019t be read. Ask for a new link.');
   }
 }
 function connectToBleDevice(useCachedDevice = false) {
@@ -5494,6 +5496,7 @@ function tbLoadSharedConfig() {
   if (!code || !isToolboxEncodedConfigParam(code)) return;
   try {
     tbSharedConfig = base64urlDecode(code);
+    if (!OpenDisplayV3.walkConfig(tbSharedConfig).crcOk) throw new Error('CRC mismatch: the link was cut off or changed');
     parseRawBytes(tbSharedConfig);
   } catch (e) {
     tbSharedConfig = null;
