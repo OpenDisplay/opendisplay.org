@@ -1323,6 +1323,14 @@ async function tbRestoreConfig(backup) {
     tbFlash('The saved settings are from ' + from + ', not ' + to + '. Connect ' + from + ', or restore a file.');
     return 'failed';
   }
+  const before = instances;
+  // Unless the file was written, the page goes on with the settings of the display.
+  const putBack = result => {
+    instances = before;
+    renderEditor();
+    if (tbScreen === 'home') renderDeviceHome();
+    return result;
+  };
   parseRawBytes(parsed.bytes);
   const storageError = tbStorageConfigError();
   // Only the in-memory backup read before this display's update can bypass editor validation.
@@ -1337,7 +1345,10 @@ async function tbRestoreConfig(backup) {
   const gen = tbDeviceGeneration();
   if (!recoverOriginal && V3.isConfigDriven(gen)) {
     const plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, targetClass: tbTargetClass(), ...tbMigrationFacts() });
-    if (plan.needed) return tbMigrateIfNeeded({ restoring: true });
+    if (plan.needed) {
+      const r = await tbMigrateIfNeeded({ restoring: true });
+      return r === 'done' || r === 'unverified' ? r : putBack(r);
+    }
   }
   const ans = await tbAskMigration({
     title: 'Restore the saved settings?',
@@ -1345,7 +1356,7 @@ async function tbRestoreConfig(backup) {
     lines: recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : [],
     okLabel: 'Restore'
   });
-  if (!ans.ok) return 'declined';
+  if (!ans.ok) return putBack('declined');
   try {
     const back = recoverOriginal ? await tbWriteBytesAndVerify(parsed.bytes, false) : await tbWriteAndVerify({ expectDrive: false });
     parseRawBytes(back);
@@ -1357,7 +1368,7 @@ async function tbRestoreConfig(backup) {
   } catch (err) {
     if (err && err.tbUnverified) { tbFlash(err.message, 'info'); return 'unverified'; }
     tbFlash('Restoring failed: ' + (err && err.message ? err.message : err));
-    return 'failed';
+    return putBack('failed');
   }
 }
 
