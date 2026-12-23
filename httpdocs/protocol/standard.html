@@ -55,7 +55,7 @@
   <h1>The OpenDisplay standard</h1>
   <p class="std-lead">
     What a display has to do, and what an app has to do, so that any OpenDisplay app can put a picture on any
-    OpenDisplay display. Written for device makers and app authors. Protocol revision 2.9.
+    OpenDisplay display. Written for device makers and app authors. Protocol revision 4.1.
   </p>
 
   <div class="col panel">
@@ -74,10 +74,10 @@
     <div class="info-box" style="margin-top: 16px;">
       <strong>Byte-level detail lives in the protocol header.</strong> This page explains the rules in plain language
       and does not repeat every table. The normative text is SECTION 11 of
-      <a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/3b1188064e756c92aa887f930762f9ebf1537827/src/opendisplay_protocol.h#L2042" target="_blank" rel="noopener noreferrer">opendisplay_protocol.h</a>;
+      <a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/f15278ab6434c9f9de6d72eb5c4407e0a7424af4/src/opendisplay_protocol.h#L2896" target="_blank" rel="noopener noreferrer">opendisplay_protocol.h</a>;
       packet layouts are in
       <a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/main/src/opendisplay_structs.h" target="_blank" rel="noopener noreferrer">opendisplay_structs.h</a>
-      (structs 2.15). Where this page and the header differ, the header wins.
+      (structs 2.21). Where this page and the header differ, the header wins.
     </div>
   </div>
 
@@ -89,7 +89,8 @@
         report 9 before it meets the rules.</li>
       <li>A client conforms when it meets every client MUST below.</li>
       <li><strong>Old firmware</strong> (Firmware_Unified 3.0.0-3.3.x, Firmware_NRF 3.0.1) does not fully conform.
-        Clients must still work with it. The one exception: retired colour scheme 8, which conforming clients refuse.</li>
+        Clients must still work with it. Two exceptions: retired colour scheme 8, which conforming clients refuse, and
+        claiming with <code>0x005A</code>, which needs firmware 3.5 or later.</li>
       <li>Firmware 2.x is out of scope.</li>
     </ul>  </div>
 
@@ -98,7 +99,7 @@
     <h3>Be found and connected</h3>
     <ul class="std-list">
       <li><strong>Advertise</strong> BLE manufacturer data with company id <code>0x2446</code> (16 bytes: dynamic
-        bytes, temperature, battery voltage, status bits for battery, claim mode and "session required").</li>
+        bytes, temperature, battery voltage, status bits for battery and "session required").</li>
       <li><strong>GATT:</strong> service <code>0x2446</code> with one characteristic <code>0x2446</code> that supports
         write, write-without-response and notify. Reply only by notification, once the client enabled it. Support an
         ATT MTU of 247 and accept frames up to 244 bytes.</li>
@@ -131,9 +132,10 @@
     </ul>
     <h3>Security and identity</h3>
     <ul class="std-list">
-      <li><strong>Be open without a key while unclaimed.</strong> The exception is claim mode (advertising status bit
-        2), where uploads get <code>FF 70 FD</code>. OpenDisplay firmware enters claim mode for up to 10 minutes after a
-        first flash.</li>
+      <li><strong>Be open without a key while unclaimed.</strong> The exception is while somebody is claiming it, where
+        uploads get <code>FF 70 FD</code>. OpenDisplay firmware 3.0 to 3.4 does this in claim mode (advertising status
+        bit 2), which lasts up to 10 minutes, for example after a first flash. From 3.5 on there is no claim mode and the
+        bit stays clear; while a claim is running, other clients get no answer to their uploads.</li>
       <li><strong>Identify third-party firmware</strong> (<a href="#third-party">below</a>).</li>
     </ul>
     <p class="std-note"><strong>Should:</strong> put the 16-bit UUID <code>0x2446</code> in the scan response and name the
@@ -171,7 +173,8 @@
       <li><strong>Detect security</strong> (an upload-only client has no keys): stop with a clear message when the
         advertisement shows claim mode or claimed, READ_IDENT flags <code>0x10</code>/<code>0x20</code> are set, mDNS
         says <code>tls=1</code>, or a reply is <code>00 &lt;cmd&gt; FE</code> or <code>FF &lt;cmd&gt; FD</code>. Claim
-        mode means "setup in progress, try later"; claimed means "needs the owner's key".</li>
+        mode (firmware 3.0 to 3.4 only) means "setup in progress, try later"; claimed means "needs the owner's key". From
+        firmware 3.5 on, a display that gives no answer may be in the middle of a claim: try later too.</li>
       <li><strong>Read the config</strong> with <code>0x0040</code>: reassemble chunks by number, drop exact repeats;
         <code>FF 40 00 00</code> or total 0 means no config (no upload). Require packets <code>0x01</code>,
         <code>0x02</code>, <code>0x04</code> and <code>0x20</code>; use the <code>0x20</code> with instance 0. A CRC
@@ -191,8 +194,11 @@
         acknowledgement (auto-end: send no end, wait for the result), or a late end acknowledgement just before
         <code>00 73</code>. After any refusal, start again from the start command.</li>
       <li><strong>Explain refusals:</strong> <code>FF 70 08 00</code> the display needs a config update;
-        <code>FF 70 09 00</code> busy, retry once after 5 s or more; <code>FF 41 02 00</code> / <code>FF 42 02 00</code>
-        the configuration is read-only; <code>FF &lt;cmd&gt; FE</code> frame too long (a client bug).</li>
+        <code>FF 70 09 00</code> busy, retry once after 5 s or more; <code>FF &lt;cmd&gt; 0C</code> busy, try again
+        (firmware 3.5 and later tells its new owner this while it redraws the screen after a claim);
+        <code>FF 41 01 00</code> / <code>FF 42 01 00</code> busy, start the config write again later;
+        <code>FF 41 02 00</code> / <code>FF 42 02 00</code> the configuration is read-only;
+        <code>FF &lt;cmd&gt; FE</code> frame too long (a client bug).</li>
       <li><strong>Respect <code>firmware_flags</code></strong> when offering config writes, presets, firmware updates
         or factory reset (an upload-only client may ignore them). When writing <code>0x02</code> back, keep byte 16 as
         read.</li>
@@ -297,19 +303,21 @@
         <thead><tr><th>Extension</th><th>Adds</th><th>Signal</th></tr></thead>
         <tbody>
           <tr><td>Compression</td><td>zlib upload (window at most 512 bytes)</td><td><code>0x20</code> transmission_modes bit 0 (bit 1 is a deprecated alias)</td></tr>
-          <tr><td>Security (SEC2)</td><td>claiming, sessions, sealed frames, TLS on LAN</td><td>READ_IDENT flag <code>0x08</code></td></tr>
+          <tr><td>Security (SEC2)</td><td>sessions, sealed frames, TLS on LAN</td><td>READ_IDENT flag <code>0x08</code></td></tr>
+          <tr><td>Claiming</td><td><code>0x005A</code>: become the owner with the code on the screen (firmware 3.0 to 3.4: <code>0x0055</code> in claim mode)</td><td>Security, and flag <code>0x80</code> in the reply to <code>0x0054</code></td></tr>
           <tr><td>Configuration write</td><td><code>0x0041</code> / <code>0x0042</code> / <code>0x0045</code></td><td><code>0x02</code> firmware_flags CONFIG_READ_ONLY clear</td></tr>
           <tr><td>Pipe transfer</td><td><code>0x0080</code>-<code>0x0082</code> windowed upload</td><td><code>0x20</code> transmission_modes bit 4</td></tr>
           <tr><td>Partial update</td><td><code>0x0076</code></td><td><code>0x20</code> partial_update_support non-zero</td></tr>
           <tr><td>Drive modes</td><td><code>0x0085</code>, packets <code>0xAE</code>-<code>0xB1</code></td><td>READ_IDENT flag <code>0x01</code> (config-driven)</td></tr>
-          <tr><td>Firmware update</td><td><code>0x0051</code> enter DFU, SMP, AppLoader</td><td>READ_IDENT firmware target <code>0x01</code>-<code>0x06</code></td></tr>
+          <tr><td>Firmware update</td><td><code>0x0051</code> enter DFU, SMP, AppLoader. From firmware 3.5 on, an unclaimed display refuses <code>0x0051</code> with <code>FF 51 FC</code></td><td>READ_IDENT firmware target <code>0x01</code>-<code>0x06</code></td></tr>
           <tr><td>More colour schemes</td><td>SEVEN_COLOR (7), RGB (100-102)</td><td>the colour scheme itself</td></tr>
           <tr><td>Device extras</td><td>buttons, sensors, LEDs, buzzer, deep sleep, image store, NFC</td><td>their config packets / commands</td></tr>
         </tbody>
       </table>
     </div>
     <p class="std-note">How OpenDisplay firmware implements these: <a href="ble-flow.html">Communication protocol (BLE &amp; LAN)</a>
-      and <a href="reference-firmware-variants.html">Firmware variants</a>.</p>
+      and <a href="reference-firmware-variants.html">Firmware variants</a>. SECTION 11.8 of the header also lists the
+      extensions for stored images and slideshows.</p>
   </div>
 
   <div class="col panel">
@@ -356,10 +364,10 @@
   <div class="col panel">
     <h2 id="reference">Reference</h2>
     <ul class="std-list">
-      <li><a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/3b1188064e756c92aa887f930762f9ebf1537827/src/opendisplay_protocol.h#L2042" target="_blank" rel="noopener noreferrer">opendisplay_protocol.h, SECTION 11</a>:
-        the normative text of this page (protocol 2.9).</li>
+      <li><a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/f15278ab6434c9f9de6d72eb5c4407e0a7424af4/src/opendisplay_protocol.h#L2896" target="_blank" rel="noopener noreferrer">opendisplay_protocol.h, SECTION 11</a>:
+        the normative text of this page (protocol 4.1).</li>
       <li><a href="https://github.com/OpenDisplay/opendisplay-protocol/blob/main/src/opendisplay_structs.h" target="_blank" rel="noopener noreferrer">opendisplay_structs.h</a>:
-        every packet layout (structs 2.15).</li>
+        every packet layout (structs 2.21).</li>
       <li><a href="ble-flow.html">Communication protocol (BLE &amp; LAN)</a>: commands, extensions and examples as
         OpenDisplay firmware implements them.</li>
       <li><a href="display-data-format.html">Display data format</a>: pixel encoding with worked examples.</li>
