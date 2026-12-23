@@ -18,6 +18,16 @@ const SCRIPTS = ['ble-common', 'od-v3', 'od-sec2', 'od-sec2-policy', 'od-keystor
   'sec2-downgrade', 'sec2-page'].map(f => fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', f + '.js'), 'utf8'));
 const SPEED = 100;   // the pages' fixed waits, divided by this
 const wait = ms => new Promise(r => setTimeout(r, ms / SPEED));
+const until = async done => { for (const end = Date.now() + 10000; !done() && Date.now() < end;) await wait(1000); };
+// The encryption on both sides is not faster, and on a busy computer it would lose against such a
+// short wait. So no wait of a page ends while a command or an answer is being worked on.
+let atWork = 0;
+const working = async job => { atWork++; try { return await job; } finally { atWork--; } };
+const pageCrypto = {
+  subtle: new Proxy(globalThis.crypto.subtle, { get: (real, op) => (...args) => working(real[op](...args)) }),
+  getRandomValues: a => globalThis.crypto.getRandomValues(a), randomUUID: () => globalThis.crypto.randomUUID()
+};
+const pageTimeout = (fn, ms) => { const t = setTimeout(() => (atWork ? t.refresh() : fn()), ms / SPEED); return t; };
 const UID = S.hexToBytes('0102030405060708');
 const KEY = new Uint8Array(16).fill(0x42);
 const VERSION = '0043', CONFIG = '0040';
@@ -29,7 +39,7 @@ function display(name, firmware) {
   const d = { id: name, name, sent: [], redrawing: false,
     addEventListener: (type, fn) => lost.add(fn), removeEventListener: (type, fn) => lost.delete(fn) };
   const answer = async frame => {
-    for (const reply of await firmware.receive(frame)) {
+    for (const reply of await working(firmware.receive(frame))) {
       characteristic.value = new DataView(Uint8Array.from(reply).buffer);
       for (const fn of [...listeners]) fn({ target: characteristic });
     }
@@ -75,8 +85,8 @@ const oldFirmware = ({ version = null, bytes = 250 } = {}) => ({
 function page({ keys = [] } = {}) {
   const bluetooth = { async requestDevice() { return this.next; } };
   const ctx = { console, document: {}, navigator: { bluetooth, locks: { request: (_, fn) => fn() } },
-    crypto: globalThis.crypto, performance, URL, URLSearchParams,
-    setTimeout: (fn, ms) => setTimeout(fn, ms / SPEED), clearTimeout };
+    crypto: pageCrypto, performance, URL, URLSearchParams,
+    setTimeout: pageTimeout, clearTimeout };
   ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
   for (const script of SCRIPTS) vm.runInContext(script, ctx);
@@ -172,7 +182,7 @@ test('the link drops during the redraw: the page is told once and connects again
   assert.equal(await connecting, false);
   assert.deepEqual(p.seen, ['disconnect']);
   d.redrawing = false;
-  await wait(12000);
+  await until(() => p.seen.length > 1);
   assert.deepEqual(p.seen, ['disconnect', 'connect sec2']);
 });
 
@@ -180,6 +190,7 @@ test('disconnecting during the redraw ends the wait, and another display can be 
   const p = page(), a = display('OD1', oldFirmware({ version: [2, 7, 0] })), b = display('OD2', oldFirmware({ version: [2, 7, 0] }));
   a.redrawing = true;
   const connecting = p.connect(a);
+  await until(() => a.sent.length > 1);
   await wait(10000);
   a.gatt.disconnect = () => { a.gatt.connected = false; setTimeout(a.drop, 30); };   // the browser reports it later
   await p.ble.disconnect();
@@ -249,7 +260,7 @@ test('settings are read once the tag has drawn: "busy" is neither an error nor "
   tag._execute = (execute => async (cmd, pt) => {
     const reply = await execute(cmd, pt);
     if (cmd === 0x40 && !tag.drawing) {   // two chunks, as a real display sends them
-      setTimeout(async () => d.notify(await tag._seal(S.concat(Uint8Array.of(0x00, 0x40, 1, 0), settings.subarray(200)))), 1);
+      working(wait(100).then(async () => d.notify(await tag._seal(S.concat(Uint8Array.of(0x00, 0x40, 1, 0), settings.subarray(200))))));
     }
     return reply;
   })(tag._execute);
