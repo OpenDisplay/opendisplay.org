@@ -230,6 +230,28 @@ test('a lost display still reconnects by itself, after failed attempts too', asy
   assert.deepEqual(seen.filter(x => !x.startsWith('error')), ['disconnect', 'connect OD_A on OD_A']);
 });
 
+test('a fast write that failed on the previous display does not slow down the next one', async () => {
+  for (const late of [false, true]) {
+    const { ble, b, bluetooth } = await connected();
+    let fail;
+    // Chrome gives this name to a passing failure too.
+    ble.characteristic.writeValueWithoutResponse = () => new Promise((resolve, reject) => {
+      fail = () => reject(Object.assign(new Error('GATT operation failed for unknown reason.'), { name: 'NotSupportedError' }));
+    });
+    const ask = () => ble.writeCommandValue(Uint8Array.of(0x00, 0x43));
+    const write = ask();
+    if (!late) { fail(); await write; }
+    await ble.disconnect();
+    bluetooth.choose = () => b;
+    await ble.connect('OD');
+    if (late) { fail(); await write; }
+    let fast = 0;
+    ble.characteristic.writeValueWithoutResponse = async () => { fast++; };
+    await ask();
+    assert.equal(fast, 1, late ? 'failed late' : 'failed at once');
+  }
+});
+
 test('disconnect() also ends an attempt in flight, and the device can be connected again', async () => {
   const { ble, a, seen } = await connected();
   a.away = true;

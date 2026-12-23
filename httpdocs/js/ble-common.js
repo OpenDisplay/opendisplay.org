@@ -1498,7 +1498,7 @@ class OpenDisplayBLE {
     const characteristic = this.characteristic;
     const props = characteristic.properties;
     const canWriteWithout =
-      !this._writeWithoutResponseUnsupported &&
+      this._writeWithoutResponseUnsupported !== characteristic &&
       typeof characteristic.writeValueWithoutResponse === 'function' &&
       (!props || props.writeWithoutResponse !== false);
 
@@ -1511,7 +1511,7 @@ class OpenDisplayBLE {
         // (e.g. NetworkError) so the caller's retry loop can handle them.
         const canFallback = typeof characteristic.writeValueWithResponse === 'function';
         if (error && error.name === 'NotSupportedError' && canFallback) {
-          this._writeWithoutResponseUnsupported = true;
+          this._writeWithoutResponseUnsupported = characteristic;   // the next display may take it
           this.log('writeValueWithoutResponse unsupported; using writeValueWithResponse', 'warning');
         } else {
           throw error;
