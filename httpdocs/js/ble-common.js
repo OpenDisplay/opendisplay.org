@@ -740,11 +740,15 @@ class OpenDisplayBLE {
     }
 
     try {
-      // The choice replaces the previous display: stop reconnecting to it before the list opens.
+      // The choice replaces the previous display: stop reconnecting to it before the list opens,
+      // and forget what it shows and what it measured.
       this.autoReconnectEnabled = false;
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+      this.reconnectAttempts = 0;
       this.device?.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      this.resetPartialState();
+      this.lastPanelTempC = null;
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);
@@ -1523,7 +1527,7 @@ class OpenDisplayBLE {
     const characteristic = this.characteristic;
     const props = characteristic.properties;
     const canWriteWithout =
-      !this._writeWithoutResponseUnsupported &&
+      this._writeWithoutResponseUnsupported !== characteristic &&
       typeof characteristic.writeValueWithoutResponse === 'function' &&
       (!props || props.writeWithoutResponse !== false);
 
@@ -1536,7 +1540,7 @@ class OpenDisplayBLE {
         // (e.g. NetworkError) so the caller's retry loop can handle them.
         const canFallback = typeof characteristic.writeValueWithResponse === 'function';
         if (error && error.name === 'NotSupportedError' && canFallback) {
-          this._writeWithoutResponseUnsupported = true;
+          this._writeWithoutResponseUnsupported = characteristic;   // the next display may take it
           this.log('writeValueWithoutResponse unsupported; using writeValueWithResponse', 'warning');
         } else {
           throw error;
