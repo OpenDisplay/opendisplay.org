@@ -55,11 +55,12 @@ async function setUp(answers = {}) {
       showModal() {
         const title = e.all().find(x => x.textContent).textContent;
         asked.push(title);
+        for (const x of e.all()) if (x.type === 'text') x.value = answers.typed ?? '';
         if (answers[title]) setImmediate(e.all().find(x => x.dataset.id === answers[title]).onclick);
       } };
     return e;
   }
-  const ctx = { console, performance, crypto: globalThis.crypto, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval,
+  const ctx = { console, performance, crypto: globalThis.crypto, TextEncoder, TextDecoder, URL, URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval,
     document: { readyState: 'loading', addEventListener() {}, body: element(), createElement: element, getElementById: () => null },
     localStorage: { getItem: k => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
     navigator: { locks: { request: (_, fn) => fn() }, bluetooth: {}, storage: { persisted: async () => true } } };
@@ -139,6 +140,15 @@ test('a display without settings gets the complete ones', async () => {
     await w.claim();
     assert.deepEqual(w.stored(), list(w.setup));
   }
+});
+
+test('settings that a display gave out without its password: the page asks for it, and writes it after the claim', async () => {
+  const w = await setUp({ 'WiFi password': 'ok', typed: 'typed again' });
+  w.dev.config = P.buildBlob([system(1)]);   // after a reset
+  await w.write(system(5), packet(0x26, { 0: 'HomeNet', 131: [1] }), security, named('Kitchen'), drive);
+  assert.deepEqual(w.stored(), list([system(5), security, named('Kitchen'), drive]));
+  assert.equal(await w.claim(), 1);
+  assert.deepEqual(w.stored(), list([system(5), packet(0x26, { 0: 'HomeNet', 32: 'typed again' }), claimed, named('Kitchen'), drive]));
 });
 
 test('"Later" writes nothing', async () => {

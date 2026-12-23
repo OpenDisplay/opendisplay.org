@@ -55,6 +55,16 @@ test('a longer password stays in the field and gives a message', async () => {
   assert.equal(t.accepted(), true);
 });
 
+test('a display with newer firmware takes a password of 61 characters', async () => {
+  const t = await toolbox();
+  t.page.run('tbDeviceIdent = { protoMinor: 11 }');
+  t.enter('HomeNet', 'p'.repeat(61));
+  assert.equal(t.accepted(), true);
+  t.enter('HomeNet', 'p'.repeat(62));
+  assert.equal(t.text('wifiPasswordError'), 'This password is too long. The display takes up to 61 characters.');
+  assert.equal(t.accepted(), false);
+});
+
 test('accents count with their bytes', async () => {
   const t = await toolbox();
   t.enter('ä'.repeat(16), 'secret');
