@@ -116,7 +116,7 @@ function world() {
     'parseValueToBytes', 'parseSizeToken', 'numToBytesLE', 'bytesToHex', 'hexPad', 'crc16ccitt', 'crc16ccittOpenDisplayOuter',
     'tbSlideshowFacts', 'tbSlideshowEntries', 'tbSlideshowPackets', 'tbPrepareSlideshowCommit', 'tbCommitSlideshow',
     'tbRenderSlideshow', 'tbChangeSlideshow', 'tbStageSlideshow', 'tbReadSlideshowInfo', 'tbRenderSlideshowResult', 'writeConfig',
-    'startSimpleAutoInstall', 'writeConfigToDevice', 'editorIsSdCard', 'editorFlashByte', 'importJsonConfig', 'exportJsonConfig',
+    'startSimpleAutoInstall', 'writeConfigToDevice', 'editorIsSdCard', 'editorFlashByte', 'tbPresetFlashPackets', 'importJsonConfig', 'exportJsonConfig',
     'editorMarkClean', 'editorFieldChanged', 'editorChangeSummary', 'updateEditorChanges', 'ensureToolboxBleLib', 'resetSetupFlow', 'showDone', 'setMode',
     'editorOtherDisplay', 'toolboxDeviceName'
   ].map(cut).join('\n'), context);
@@ -448,6 +448,27 @@ test('a slideshow with mixed existing settings is shown without replacing it', (
   context.tbRenderSlideshow();
   assert.match(el('tbSlideshowCurrent').textContent, /awake minutes.*timer wake.*replaces/);
   assert.equal(output(context), V3.bytesToHex(raw));
+});
+
+test('an ESP32 display with a card slot asks for the images on the card, in the editor and in the setup', () => {
+  const { context, el } = world();
+  const images = () => el('tbSlideshowImages').textContent;
+  const card = { flash_ic_type: '1' }, chip = { flash_ic_type: '0' };
+  for (const [fields, target, expected] of [
+    [card, 'esp32', /^Unless you choose other Slideshow sources, .* plays from the SD card, not from the internal storage/], [chip, 'esp32', /on the tag or its SD card/],
+    [card, 'nrf52840', /on the tag or its SD card/]
+  ]) {
+    Object.assign(context, { tbMode: 'edit', tbConfigTarget: () => target });
+    context.instances.packets = [{ pid: '43', fields }];
+    context.tbRenderSlideshow();
+    assert.match(images(), expected);
+
+    Object.assign(context, { tbMode: 'setup', simpleConfigSelections: {
+      driverBoard: { flashConfig: fields, systemConfig: { ic_type: target === 'esp32' ? 2 : 1 } } } });
+    context.instances.packets = [];
+    context.tbRenderSlideshow();
+    assert.match(images(), expected);
+  }
 });
 
 test('settings offer configured buttons and show firmware, awake and deep-sleep messages', async () => {

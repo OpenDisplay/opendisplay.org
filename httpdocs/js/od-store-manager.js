@@ -4,7 +4,7 @@
 })(typeof globalThis === 'object' ? globalThis : this, function (stores) {
     'use strict';
 
-    const { BACKEND, ERROR, FLAG, LOCATION, SLOT_STATE, STATE } = stores;
+    const { BACKEND, CAP, ERROR, FLAG, LOCATION, SLOT_STATE, STATE } = stores;
     const locations = {
         [LOCATION.INTERNAL]: 'Internal storage',
         [LOCATION.MODULE]: 'Module flash',
@@ -49,6 +49,14 @@
     function cardHint(info) {
         return info.backend === BACKEND.SD && (info.state === STATE.ABSENT || info.state === STATE.FOREIGN)
             ? 'Use a card formatted as FAT32 (MBR). New cards from 64 GB up usually come as exFAT.' : '';
+    }
+
+    /** A slideshow plays the default store, even if that is a card slot without a card. */
+    function slideshowHint(info, { inventory, discovery }) {
+        if (info.flags & FLAG.LEGACY) return 'Default store for older clients and for the slideshow';
+        const played = inventory.find(item => item.flags & FLAG.LEGACY);
+        return played ? 'The slideshow plays from ' + storeName(played)
+            + (discovery.capabilities & CAP.SLIDESHOW ? ' unless other sources are chosen in the Toolbox' : ', not from here') : '';
     }
 
     function sameMedium(a, b) {
@@ -375,7 +383,7 @@
             ui.slot.value = slot ? String(slot.slot) : '';
             ui.info.textContent = info ? [
                 info.slots ? info.slots + ' slots' : '',
-                (info.flags & FLAG.LEGACY) ? 'Default store for older clients' : '',
+                slideshowHint(info, session),
                 cardHint(info)
             ].filter(Boolean).join(' · ') : '';
             ui.risk.hidden = !canChange || session.client.owner || !inventory.length;
