@@ -1110,6 +1110,8 @@
         canvas.style.cursor = 'default';
 
         if (selectedElementIndex >= 0) {
+          // The form writes all of its fields back with every key: it must not keep the old place.
+          renderElementEditor(elements[selectedElementIndex]);
           updateYAML();
           updateElementList();
           saveToLocalStorage();
