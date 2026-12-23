@@ -694,6 +694,7 @@
     // takes and what colours they produce are all per-device, and the 16-colour
     // palette is per-UNIT (two same-part-number panels differ by dE00 6.40).
     let deviceDriveModes = { modes: [], codeMap: null };
+    const pickedDriveModes = new Map();   // device id -> the mode the user picked for it
     let deviceSchemeRefusal = null;   // why nothing can be sent to the connected display
 
     /**
@@ -703,6 +704,9 @@
      * uploaded to yet -- a multi-pass mode with no measured palette is shown
      * disabled with the reason, rather than hidden, so an uncalibrated panel
      * looks uncalibrated instead of looking like it has fewer modes.
+     *
+     * This runs on every connect, a reconnect after a lost link included: a
+     * display that comes back keeps the mode the user picked for it.
      */
     function populateDriveModes(parsedConfig) {
       const sel = document.getElementById('driveModeSelect');
@@ -736,9 +740,19 @@
       sel.disabled = false;
       const first = deviceDriveModes.modes.find(m => m.uploadable && !m.experimental)
         || deviceDriveModes.modes.find(m => m.uploadable && m.modeIndex === 0);
-      if (first) sel.value = String(first.modeIndex);
+      const deviceId = bleLib.device && bleLib.device.id;
+      const picked = pickedDriveModes.get(deviceId);
+      const kept = picked && deviceDriveModes.modes.find(m => m.uploadable
+        && m.modeIndex === picked.modeIndex && m.name === picked.name);
+      if (kept || first) sel.value = String((kept || first).modeIndex);
       let confirmedValue = sel.value;
       updateDriveModeNote();
+      if (picked && !kept) {
+        pickedDriveModes.delete(deviceId);
+        const gone = `This display no longer offers the drive mode '${picked.name}'.`;
+        addBLELog(gone, 'warning');
+        note.textContent = `${gone} ${note.textContent}`.trim();
+      }
       sel.onchange = () => {
         // Experimental modes (0xAE tail flag) are used only after a warning.
         const m = selectedDriveMode();
@@ -748,6 +762,7 @@
           return;
         }
         confirmedValue = sel.value;
+        if (m) pickedDriveModes.set(deviceId, m);
         updateDriveModeNote();
       };
     }
