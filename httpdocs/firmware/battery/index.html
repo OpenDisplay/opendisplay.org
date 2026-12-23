@@ -275,6 +275,7 @@ function preConnect() {
     if (!window.OpenDisplayBrowser || !(await window.OpenDisplayBrowser.ensureWebBluetoothAvailable())) {
       return;
     }
+    if (bleLib && bleLib.isConnected) return;   // connected again by itself meanwhile
     const namePrefix = document.getElementById('namePrefix').value.trim();
     if (!namePrefix) {
       addLog("Error: Device filter needed.", 'error');

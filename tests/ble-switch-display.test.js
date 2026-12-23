@@ -448,6 +448,35 @@ for (const [name, ...where] of [
     }
   });
 
+  test(`${name}: Connect pressed just before the display is back leaves the page connected`, async () => {
+    const { a, bluetooth, press, button, connected } = await page(...where);
+    let available;
+    bluetooth.getAvailability = () => new Promise(resolve => { available = resolve; });
+    bluetooth.choose = () => assert.fail('no list for a page that is connected');
+    a.drop();
+    await press('Connect', 'Disconnect');   // the display is back before the browser says that it has Bluetooth
+    available(true);
+    await wait(1000);
+    assert.deepEqual([connected(), button.textContent, button.disabled], [true, 'Disconnect', false]);
+    await press('Disconnect', 'Connect');
+    assert.equal(a.gatt.connected, false);
+  });
+
+  test(`${name}: a display that answers only after Connect was pressed again stays connected`, async () => {
+    const { a, press, button, connected } = await page(...where);
+    await press('Disconnect', 'Connect');
+    a.away = true;
+    button.click();
+    await wait(50000);   // longer than a page may wait for a link
+    setTimeout(() => a.answer(), 1000 / SPEED);
+    await press(button.textContent, 'Disconnect');
+    await wait(20000);
+    assert.deepEqual([connected(), a.gatt.connected, button.textContent], [true, true, 'Disconnect']);
+    await press('Disconnect', 'Connect');
+    await wait(20000);
+    assert.equal(a.gatt.connected, false);
+  });
+
   test(`${name}: another display chosen meanwhile is the only one connected`, async () => {
     const { a, b, bluetooth, press, connected } = await page(...where);
     a.drop();

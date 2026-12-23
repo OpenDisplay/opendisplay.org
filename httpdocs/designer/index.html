@@ -3951,6 +3951,7 @@
         if (!window.OpenDisplayBrowser || !(await window.OpenDisplayBrowser.ensureWebBluetoothAvailable())) {
           return;
         }
+        if (bleLib && bleLib.isConnected) return;   // connected again by itself meanwhile
         const deviceFilter = document.getElementById('bleDeviceFilter').value.trim();
         if (!deviceFilter) {
           addBLELog("Error: Device filter needed.", 'error');
