@@ -43,6 +43,8 @@ const IDEAL_FILES = {
 // Measured palettes, keyed for the UI. `scheme` is the canonical firmware wire value.
 const MEASURED_FILES = [
   { id: 'spectra73v2', label: 'Spectra 7.3" 6-color', scheme: 4, file: 'spectra6_7in3_v2.json' },
+  { id: 'spectra709', label: 'Spectra 7.09" 6-color', scheme: 4, file: 'spectra6_7in09.json' },
+  { id: 'spectra133', label: 'Spectra 13.3" 6-color', scheme: 4, file: 'spectra6_13in3.json' },
   { id: 'bwry397', label: 'BWRY 3.97" 800x480', scheme: 3, file: 'ep397yr_bwry.json' },
 ];
 
@@ -50,7 +52,7 @@ const MEASURED_FILES = [
 // Mirrors MEASURED_PALETTE_FILES in py-opendisplay/src/opendisplay/display_palettes.py.
 const PANEL_PALETTES = new Map([
   ['35:4', 'spectra73v2'],
-  ['66:4', 'spectra73v2'], // 13.3" Spectra 6, borrows the 7.3" measurement
+  ['66:4', 'spectra133'], // the 7.09" has the same panel type, see paletteForPanel()
   ['55:3', 'bwry397'],
 ]);
 
@@ -141,10 +143,15 @@ function devicePaletteToPalette(lab) {
  * Measured palette for a connected panel, or null when none is measured.
  * @param {number|null} panelIcType
  * @param {number} scheme
+ * @param {number} [activeWidthMm] Size of the panel from its config, 0 when unknown
+ * @param {number} [activeHeightMm]
  */
-function paletteForPanel(panelIcType, scheme) {
+function paletteForPanel(panelIcType, scheme, activeWidthMm = 0, activeHeightMm = 0) {
   if (panelIcType == null) return null;
-  const id = PANEL_PALETTES.get(`${Number(panelIcType)}:${canonicalScheme(scheme)}`);
+  let id = PANEL_PALETTES.get(`${Number(panelIcType)}:${canonicalScheme(scheme)}`);
+  // The 7.09" (108 x 144 mm) and the 13.3" (203 x 271 mm) differ only in size, and in their inks.
+  const longSideMm = Math.max(Number(activeWidthMm) || 0, Number(activeHeightMm) || 0);
+  if (id === 'spectra133' && longSideMm > 0 && longSideMm < 200) id = 'spectra709';
   return id ? MEASURED_BY_ID.get(id) : null;
 }
 
@@ -244,6 +251,8 @@ function pickAuto(imageData) {
  * @param {object} opts
  * @param {number} opts.scheme Firmware color scheme (0-8, or 10 with devicePalette)
  * @param {number|null} [opts.panelIcType]
+ * @param {number} [opts.activeWidthMm] Panel size from the config, for panels that share a type
+ * @param {number} [opts.activeHeightMm]
  * @param {string} [opts.mode] Mode value from MODES ('auto' by default)
  * @param {string} [opts.paletteId] 'auto' | 'ideal' | measured palette id
  * @param {boolean} [opts.realistic] Preview using measured colours instead of ideal
@@ -276,7 +285,7 @@ function dither(imageData, opts = {}) {
     && opts.unitPalette.lab.length === paletteNames(scheme).length) ? opts.unitPalette : null;
   let measured = null;
   if (paletteId === 'auto') {
-    measured = unitPal ? unitMeasured(unitPal, scheme) : paletteForPanel(panelIcType, scheme);
+    measured = unitPal ? unitMeasured(unitPal, scheme) : paletteForPanel(panelIcType, scheme, opts.activeWidthMm, opts.activeHeightMm);
   } else if (paletteId !== 'ideal') {
     const chosen = MEASURED_BY_ID.get(paletteId);
     if (chosen && chosen.scheme === canonicalScheme(scheme)) measured = chosen;
