@@ -106,10 +106,21 @@ test('Toolbox distinguishes an erased format sector from erased image data', asy
     /Format sector erased, image data may remain/);
 });
 
+test('Toolbox names the format of the SD card where it asks for images on it, and only an SD card needs one', async () => {
+  assert.match(/put images on the tag or its SD card\.[^<]*/.exec(page)[0], /FAT32 \(MBR\)/);
+  const { known, el, click } = makeEditor();
+  known.get(42).state = STATE.ABSENT;
+  known.get(42).flags = 0;
+  await click('tbReadSlideshowSources');
+  const option = id => el('tbSlideshowSourceChoice').children.find(item => item.value === id).textContent;
+  assert.equal(option('42'), 'Module flash (store 42) · Media absent');
+  assert.match(option('7'), /No card, or not .*FAT32/);
+});
+
 test('Toolbox saves the chosen order as stable IDs and reloads it with independent image status', async () => {
   const { el, click, action, rows, writes } = makeEditor();
   await click('tbReadSlideshowSources');
-  assert.match(el('tbSlideshowSavedMode').textContent, /SD card \(store 7\).*Media absent/);
+  assert.match(el('tbSlideshowSavedMode').textContent, /SD card \(store 7\).*No card, or not formatted as FAT32/);
   const choice = el('tbSlideshowSourceChoice');
   choice.value = '42';
   click('tbAddSlideshowSource');
@@ -117,7 +128,7 @@ test('Toolbox saves the chosen order as stable IDs and reloads it with independe
   click('tbAddSlideshowSource');
   action(7, 'Move up');
   assert.deepEqual(rows().map(row => row.textContent), [
-    'SD card (store 7) · Media absent', 'Module flash (store 42) · Available'
+    'SD card (store 7) · No card, or not formatted as FAT32', 'Module flash (store 42) · Available'
   ]);
   await click('tbSaveSlideshowSources');
   assert.deepEqual(writes, [{ mode: ORDERED, ids: [7, 42] }]);
@@ -137,7 +148,7 @@ test('Removed and unadopted sources retain their places until an explicit edit o
   await click('tbReadSlideshowSources');
   assert.deepEqual(rows().map(row => row.textContent), [
     'Store 99 · Removed from this device', 'Carrier flash (store 86) · Media not adopted',
-    'SD card (store 7) · Media absent'
+    'SD card (store 7) · No card, or not formatted as FAT32'
   ]);
   action(7, 'Move up');
   assert.match(el('tbSlideshowSourceWarning').textContent, /Remove each/);

@@ -77,3 +77,17 @@ test('a restore that could not be written keeps the settings of the display', as
   assert.match(w.flashes.at(-1), /Restoring failed: refused/);
   assertShowsTheDisplay(w);
 });
+
+test('while the settings are restored after an update, the last page offers nothing else', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
+  const row = html.slice(html.lastIndexOf('<div class="tb-actions">', html.indexOf('id="tbDoneTesterLink"')));
+  const buttons = [...row.slice(0, row.indexOf('</div>')).matchAll(/id="(\w+)"/g)].map(m => m[1]);
+  assert.ok(buttons.includes('tbDoneClaim'));
+  const { ctx } = world(FILE, []);
+  const hidden = () => buttons.filter(id => ctx.document.getElementById(id).hidden);
+  let during = null;
+  ctx.tbRestoreConfig = async () => { during = hidden(); return 'failed'; };
+  await ctx.tbRestoreAfterUpdate('not restored');
+  assert.deepEqual(during, buttons);
+  assert.deepEqual(hidden(), [], 'all of them are back');
+});

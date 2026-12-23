@@ -11,7 +11,7 @@
 /* global OpenDisplayV3, instances:writable, schema, bleLib, simpleConfigPresets, simpleConfigSelections,
    tbFirmwareVersion, tbMode, addLog, tbFlash, collectPacketBytes, parseRawBytes, renderEditor,
    editorMarkClean, toolboxDeviceName, connectToBleDevice, ensureAuthenticatedOnDemand, isAuthError,
-   tbStorageConfigError, tbAssertStorageConfig, setMode, renderDeviceHome, tbScreen */
+   tbStorageConfigError, tbAssertStorageConfig, setMode, renderDeviceHome, tbScreen, presetSelectionFromConfig */
 'use strict';
 
 const V3 = OpenDisplayV3;
@@ -524,11 +524,14 @@ async function tbWriteRawConfig(bytes) {
  * after a config write: it reloads the stored config in its main loop (efr32bg22-slc
  * opendisplay_ble.c:2218-2220, esp32-idf main.cpp:390-394 only raises the reboot flag). A busy
  * loop or a dropped link can still make the first read fail, so try twice and give up without
- * calling the write failed. Returns null when no read-back was possible.
+ * calling the write failed. After its first settings a display can draw its start screen, 15 to
+ * 30 s on a colour panel, and answers nothing meanwhile: wait for that before each read. Returns
+ * null when no read-back was possible.
  */
 async function tbReadBackAfterWrite() {
   for (const wait of [800, 3000]) {
     await bleLib.delay(wait);
+    await bleLib.untilAnswering();
     if (!bleLib.isConnected) return null;
     try { return await tbReadRawConfig(); } catch (e) { /* try again, then report unverified */ }
   }
@@ -760,8 +763,10 @@ function tbSlideshowSourceName(id, info) {
 }
 
 function tbSlideshowSourceState(info, ordered = true) {
-  const { STATE, FLAG } = OpenDisplayStores;
+  const { BACKEND, STATE, FLAG } = OpenDisplayStores;
   if (!info) return 'Removed from this device';
+  // The firmware also reports a card absent when it cannot use its format.
+  if (info.state === STATE.ABSENT && info.backend === BACKEND.SD) return 'No card, or not formatted as FAT32';
   if (ordered && (info.state === STATE.READ_ONLY || info.state === STATE.AVAILABLE) && !(info.flags & FLAG.ADOPTED)) {
     return 'Media not adopted';
   }
@@ -1018,6 +1023,55 @@ async function tbConfirmUntested(entry, panelLabel) {
   });
   return !!ans.ok;
 }
+/** What people know a display by, from its stored settings: its name and place, its board and its panel. */
+function tbKnownBy(bytes) {
+  const mine = instances;
+  try {
+    parseRawBytes(bytes);
+    const { driverBoard, display } = V3.identifyPreset(instances.packets, simpleConfigPresets);
+    const own = instances.packets.find(p => String(p.pid) === '44' && p.fields)?.fields || {};
+    return [[own.friendly_name, own.device_location].filter(Boolean).join(', '), driverBoard?.name, display?.name].filter(Boolean);
+  } finally {
+    instances = mine;
+    renderEditor();
+  }
+}
+/**
+ * Before the setup writes to a display that was picked in the Bluetooth list just now: with several
+ * displays nearby it may be the wrong one. Asks when it already has settings, or another chip than the
+ * settings are for. Without a yes it throws and disconnects, so the next press opens the list again.
+ */
+async function tbConfirmPickedDisplay() {
+  if (V3.configWriteBlock(tbDeviceGeneration())) return;   // never written to; the setup says why
+  let sure = false;
+  try {
+    let stored = null;
+    try { stored = await tbReadRawConfig(); } catch (e) {
+      if (!e.noConfig) throw e;   // only "nothing stored" makes it a new display (as in readDeviceConfig)
+    }
+    const chip = V3.targetFromIdent(tbDeviceIdent?.target), wanted = tbConfigTarget();
+    const board = presetSelectionFromConfig()?.driverBoard;
+    const misfit = chip && wanted !== 'unknown' && chip !== wanted
+      ? 'The new settings are for ' + (board ? board.name : 'another board') + '. This display has another chip ('
+        + V3.FW_TARGET_NAME[tbDeviceIdent.target] + ') and would not work with them.' : '';
+    sure = !stored && !misfit;
+    if (sure) return;
+    const name = toolboxDeviceName() || 'this display';
+    const ans = await tbAskMigration(stored ? {
+      title: 'Replace the settings of ' + name + '?',
+      text: 'This display has already been set up. Its settings will be lost.',
+      lines: tbKnownBy(stored).concat(misfit || []),
+      okLabel: 'Replace them'
+    } : { title: 'Is ' + name + ' the right display?', text: misfit, okLabel: 'Write them anyway' });
+    sure = !!ans.ok;
+    if (sure) return;
+    const err = new Error('Nothing was written. To set up another display, press the button again and pick it in the list.');
+    err.tbFriendly = true;
+    throw err;
+  } finally {
+    if (!sure) await bleLib.disconnect();
+  }
+}
 function tbPickableDisplays(gen, board) {
   const list = board ? OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, board) : (simpleConfigPresets.displays || []);
   return list
@@ -1072,46 +1126,51 @@ function tbCarryFlagBit(to, from, k, bit) {
   const a = tbFieldNum(to[k]) || 0, b = tbFieldNum(from[k]) || 0;
   to[k] = '0x' + (((a & ~bit) | (b & bit)) >>> 0).toString(16);
 }
+/** The first packet of a kind: the one with instance number 0, or without one. */
+function tbFirstPacket(list, pid) {
+  return list.find(p => String(p.pid) === pid && p.fields
+    && (p.fields.instance_number == null || tbFieldNum(p.fields.instance_number) === 0));
+}
+/**
+ * Board, display and power packets were just rebuilt from a preset: put back what the user chose in
+ * `old`, the packets from before. With another board or panel (`same` false) Wi-Fi and deep sleep
+ * stay on an ESP32 only, and the rotation is the preset's, because it depends on the case.
+ */
+function tbKeepUserChoices(old, same) {
+  const carry = (pid, keep) => {
+    const now = tbFirstPacket(instances.packets, pid), was = tbFirstPacket(old, pid);
+    if (now && was) keep(now.fields, was.fields);
+  };
+  carry('44', (now, was) => {
+    for (const k of TB_USER_EXTENDED_FIELDS) {
+      if (was[k] != null && String(was[k]).trim() !== '') now[k] = was[k];
+    }
+  });
+  if (same || tbConfigTarget() === 'esp32') {
+    if (typeof OD_COMM_MODE_WIFI === 'number') carry('1', (now, was) => tbCarryFlagBit(now, was, 'communication_modes', OD_COMM_MODE_WIFI));
+    // A display sleeps only on battery (power_mode 1): a time without effect so far must not start to work.
+    carry('4', (now, was) => {
+      const starts = tbFieldNum(now.power_mode) === 1 && tbFieldNum(was.power_mode) !== 1;
+      now.deep_sleep_time_seconds = starts ? '0' : was.deep_sleep_time_seconds || '0';
+    });
+  }
+  if (same) carry('32', (now, was) => { if (was.rotation != null) now.rotation = was.rotation; });
+  if (typeof OD_LED_FLAG_BUTTON_PRESS === 'number') carry('33', (now, was) => tbCarryFlagBit(now, was, 'led_flags', OD_LED_FLAG_BUTTON_PRESS));
+  if (typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') carry('41', (now, was) => tbCarryFlagBit(now, was, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS));
+}
 function tbApplyCurrentPreset(ident) {
   const old = instances.packets;
-  const oldExt = old.find(p => String(p.pid) === '44');
-  const oldSys = old.find(p => String(p.pid) === '1');
-  const first = (list, pid) => list.find(p => String(p.pid) === pid && p.fields
-    && (p.fields.instance_number == null || tbFieldNum(p.fields.instance_number) === 0));
-  const oldPower = first(old, '4'), oldDisp = first(old, '32'), oldLed = first(old, '33'), oldBuzzer = first(old, '41');
+  const oldPower = tbFirstPacket(old, '4');
   const oldPowerFields = oldPower ? Object.assign({}, oldPower.fields) : null;
   const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
   applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
   instances.packets = old.filter(p => !owned.has(String(p.pid)));
   mergeSimpleConfigToFull({ hardwareOnly: true, candidateSource: old });
-  const ext = instances.packets.find(p => String(p.pid) === '44');
-  if (ext && oldExt && oldExt.fields) {
-    for (const k of TB_USER_EXTENDED_FIELDS) {
-      const v = oldExt.fields[k];
-      if (v != null && String(v).trim() !== '') ext.fields[k] = v;
-    }
-  }
-  const sys = instances.packets.find(p => String(p.pid) === '1');
-  const wifiBit = typeof OD_COMM_MODE_WIFI === 'number' ? OD_COMM_MODE_WIFI : 0;
-  const toNum = v => (typeof parseValueToNumber === 'function' ? parseValueToNumber(v) : Number(v)) || 0;
-  if (wifiBit && sys && oldSys && (toNum(oldSys.fields.communication_modes) & wifiBit)) {
-    sys.fields.communication_modes = '0x' + ((toNum(sys.fields.communication_modes) | wifiBit) >>> 0).toString(16);
-  }
-  // What the user chose, not the board: deep sleep, the mounting rotation, the button-press LED
-  // and buzzer options. Without an identified power preset the stored power packet stays whole
-  // (the merge fills the kept packet from the board's defaults).
-  const pk = instances.packets;
-  const power = first(pk, '4');
-  if (power && oldPowerFields) {
-    if (!ident.power) power.fields = oldPowerFields;
-    else if (oldPowerFields.deep_sleep_time_seconds != null) power.fields.deep_sleep_time_seconds = oldPowerFields.deep_sleep_time_seconds;
-  }
-  const disp = first(pk, '32');
-  if (disp && oldDisp && oldDisp.fields.rotation != null) disp.fields.rotation = oldDisp.fields.rotation;
-  const led = first(pk, '33');
-  if (led && oldLed && typeof OD_LED_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(led.fields, oldLed.fields, 'led_flags', OD_LED_FLAG_BUTTON_PRESS);
-  const buzzer = first(pk, '41');
-  if (buzzer && oldBuzzer && typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(buzzer.fields, oldBuzzer.fields, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS);
+  tbKeepUserChoices(old, true);
+  // Without an identified power preset the stored power packet stays whole (the merge fills the
+  // kept packet from the board's defaults).
+  const power = tbFirstPacket(instances.packets, '4');
+  if (power && oldPowerFields && !ident.power) power.fields = oldPowerFields;
 }
 /**
  * Offer the current presets first, and recommend them: a config made for 2.x misses what the
@@ -1131,7 +1190,7 @@ async function tbOfferCurrentPreset(ident, opts) {
       'Kept: the name and location, rotation, deep sleep time, LED and buzzer button-press options, Wi-Fi, encryption, Find My and actions'
         + (ident.power ? '.' : ', and the power settings.'),
       'Keep my settings only adds the drive data; anything else that is new for firmware 3 is missed.'
-    ].concat(opts.restoring ? ['After an erase the display starts unclaimed: the encryption key, Wi-Fi password and Find My keys are written only once it is claimed again. The Toolbox asks for that.'] : []),
+    ].concat(opts.restoring ? [opts.keyLine || 'After an erase the display starts unclaimed: the encryption key, Wi-Fi password and Find My keys are written only once it is claimed again. The Toolbox asks for that.'] : []),
     okLabel: 'Use the current preset (recommended)',
     altLabel: 'Keep my settings'
   });
@@ -1214,6 +1273,7 @@ async function tbMigrateIfNeeded(opts = {}) {
   if (e && plan.add.length && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is converted from the 2.x driver and untested on glass.');
   if (e && e.paletteVerified === false) lines.push('Its 16-colour palette was not measured on this panel.');
   lines.push('Everything else in the configuration (name, power, buttons, Wi-Fi, encryption) stays as it is.');
+  if (opts.keyLine) lines.push(opts.keyLine);
   const ans = await tbAskMigration({
     title: opts.restoring ? 'Restore and update the settings' : (displayOnly ? 'Update the display settings' : 'Add the panel drive data'),
     text: name + ' runs firmware ' + tbFirmwareVersion + '. '
@@ -1323,6 +1383,16 @@ async function tbRestoreConfig(backup) {
     tbFlash('The saved settings are from ' + from + ', not ' + to + '. Connect ' + from + ', or restore a file.');
     return 'failed';
   }
+  // A claimed display refuses a config with a key that is not its own: a file from before the key
+  // was replaced, or from another display. Without the key it takes the config and keeps its own.
+  const session = tbSec2Status() && TbSec2._state().link.session;
+  if (session) await ensureAuthenticatedOnDemand();   // the page knows the key of the display after a login only
+  let keyLine = '';
+  if (session && OpenDisplaySec2Policy.clientWriteCheck(parsed.bytes,
+    { sec2: true, claimed: session.status.claimed, kDev: V3.hexToBytes(session.key) }).textKey === 'key_mismatch') {
+    parsed.bytes = OpenDisplaySec2Policy.zeroKeyField(parsed.bytes);
+    keyLine = 'The display keeps its present key, not the one from the file.';
+  }
   const before = instances;
   // Unless the file was written, the page goes on with the settings of the display.
   const putBack = result => {
@@ -1346,14 +1416,14 @@ async function tbRestoreConfig(backup) {
   if (!recoverOriginal && V3.isConfigDriven(gen)) {
     const plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, targetClass: tbTargetClass(), ...tbMigrationFacts() });
     if (plan.needed) {
-      const r = await tbMigrateIfNeeded({ restoring: true });
+      const r = await tbMigrateIfNeeded({ restoring: true, keyLine });
       return r === 'done' || r === 'unverified' ? r : putBack(r);
     }
   }
   const ans = await tbAskMigration({
     title: 'Restore the saved settings?',
     text: 'This replaces the configuration on ' + (toolboxDeviceName() || 'the display') + ' with the saved one.',
-    lines: recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : [],
+    lines: (keyLine ? [keyLine] : []).concat(recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : []),
     okLabel: 'Restore'
   });
   if (!ans.ok) return putBack('declined');
@@ -1472,16 +1542,28 @@ async function tbReconfigureAfterUpdate() {
     await startSimpleAutoInstall();
     return true;
   }
+  await tbRestoreAfterUpdate('Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Connect to restore the saved ones.');
+  return true;
+}
+/**
+ * Restore the settings saved before the update and say on the done screen how it went.
+ * @param {string} notRestored what the screen says when nothing was written
+ */
+async function tbRestoreAfterUpdate(notRestored) {
   // While it runs the done screen says what is happening, without its buttons.
   const title = document.getElementById('tbDoneTitle');
   const text = document.getElementById('tbDoneText');
-  const buttons = ['tbDoneTesterLink', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  const buttons = ['tbDoneTesterLink', 'tbDoneClaim', 'tbDoneSecurity', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
   const wasHidden = buttons.map(b => b.hidden);
   title.textContent = 'Restoring the settings';
   text.textContent = 'Choose ' + (tbUpdatedName || 'the display') + ' in the Bluetooth list. If the list is empty, wait a moment: it is restarting.';
   buttons.forEach(b => { b.hidden = true; });
   let r;
-  try { r = await tbRestoreConfig(tbLastBackup); } catch (e) {
+  try {
+    if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
+    text.textContent = 'The saved settings are written back and checked. If the display redraws, this can take a minute.';
+    r = await tbRestoreConfig(tbLastBackup);
+  } catch (e) {
     const msg = e && e.message ? e.message : String(e);
     if (!/no device selected|cancel/i.test(msg)) tbFlash('Restoring failed: ' + msg);
     r = 'failed';
@@ -1491,10 +1573,11 @@ async function tbReconfigureAfterUpdate() {
   if (r === 'done') {
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed and the saved settings are restored.';
+  } else if (r === 'unverified') {
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed. The saved settings were written, but could not be checked. To be sure, connect and restore them once more.';
   } else {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Connect to restore the saved ones.';
+    text.textContent = notRestored;
   }
-  return true;
 }
 
 // ---- the config burned in by the USB install (ESP32) ----------------------------------------
@@ -1632,10 +1715,7 @@ function tbInitV3() {
   on('tbUpdateBackupBtn', guard(async () => { await tbBackupConfig(); tbRenderUpdateBackupStep(); }));
   const skip = document.getElementById('tbUpdateSkipBackup');
   if (skip) skip.onchange = tbGateInstallOnBackup;
-  on('tbDoneRestoreBtn', guard(async () => {
-    const r = await tbRestoreConfig(tbLastBackup);
-    if (r === 'done') document.getElementById('tbDoneRestoreBtn').hidden = true;
-  }));
+  on('tbDoneRestoreBtn', () => tbRestoreAfterUpdate(document.getElementById('tbDoneText').textContent));
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tbInitV3);
 else tbInitV3();

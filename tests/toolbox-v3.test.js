@@ -65,7 +65,7 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
     async readIdent() { return identFlags == null && identTarget === 6 ? null : Uint8Array.from([0, 0x46, 4, identTarget, 0, ...(identFlags == null ? [] : [identFlags, ...identTail])]); },
     async writeConfig(b) { stored = Uint8Array.from(b); writes.push(stored); },
     readConfig(cb) { setImmediate(() => cb(stored, null)); },
-    delay: () => Promise.resolve()
+    delay: () => Promise.resolve(), untilAnswering: async () => {}
   };
   const logs = [], flashes = [];
   const ctx = {
@@ -268,6 +268,22 @@ test('M4: a read-back that fails after an acknowledged write is "unverified", no
   wrong.ctx.bleLib.readConfig = cb => setImmediate(() => cb(Uint8Array.from([5, 0, 1, 0, 0]), null));
   assert.equal(await wrong.api.tbMigrateIfNeeded(), 'failed');
   assert.equal(wrong.ctx.instances.packets, before);
+});
+
+test('the first settings of a display make it draw its start screen: the read-back waits for that', async () => {
+  const w = makeWorld({ packets: carried() });
+  const { bleLib } = w.ctx, { writeConfig, readConfig } = bleLib;
+  // Firmware 3.5 answers nothing meanwhile, on a colour panel for 15 to 30 s.
+  let drawing = false, reads = 0;
+  bleLib.writeConfig = async bytes => { await writeConfig(bytes); drawing = true; };
+  bleLib.untilAnswering = async () => { drawing = false; };
+  bleLib.readConfig = done => {
+    reads++;
+    if (drawing) setImmediate(() => done(null, new Error('Config read timed out'))); else readConfig(done);
+  };
+  assert.equal(await w.api.tbMigrateIfNeeded(), 'done');
+  assert.equal(reads, 1, 'not asked while it draws');
+  assert.ok(!w.flashes.some(m => /could not be read back/.test(m)), w.flashes.join(' | '));
 });
 
 test('M7: the editor\'s Write (toolbox index.html writeConfig) refuses secrets on an nRF52811 before writing', async () => {
@@ -832,6 +848,49 @@ test('an update that erased the settings sets the display up again on the instal
   assert.deepEqual(keep.calls, []);
 });
 
+/** The last page of an update, and a restore that ends with `result`: from the installer's Continue, or from the page's button. */
+async function restoreOnLastPage(result, button) {
+  const w = makeWorld({ packets: [], firmware: '3.5.0' });
+  const id = name => w.ctx.document.getElementById(name);
+  const during = [], note = () => during.push(`${id('tbDoneTitle').textContent}: ${id('tbDoneText').textContent}${id('tbDoneRestoreBtn').hidden ? '' : ' [button]'}`);
+  Object.assign(w.ctx, { note, result, connectToBleDevice: async () => { note(); w.ctx.bleLib.isConnected = true; } });
+  w.ctx.bleLib.isConnected = false;
+  vm.runInContext(`tbInstallGeneration = 'v3'; tbUpdatedName = 'OD123456'; tbLastBackup = { bytes: new Uint8Array(4), meta: { name: 'OD123456' } };
+    tbRestoreConfig = async () => { if (!bleLib.isConnected) await connectToBleDevice(); note(); return result; };`, w.ctx);
+  id('tbDoneText').textContent = 'Settings were kept. It restarts in a moment.';
+  if (button) await id('tbDoneRestoreBtn').onclick();
+  else await vm.runInContext("tbReconfigAfterUpdate = 'restore'; tbReconfigureAfterUpdate()", w.ctx);
+  return { during, title: id('tbDoneTitle').textContent, text: id('tbDoneText').textContent, offered: !id('tbDoneRestoreBtn').hidden };
+}
+
+test('settings that were written but not checked after an update are not called missing', async () => {
+  for (const button of [false, true]) {
+    const page = await restoreOnLastPage('unverified', button);
+    assert.match(page.text, /^Firmware 3\.x is installed\. The saved settings were written, but could not be checked\./);
+    assert.equal(page.title, 'Firmware updated');
+    assert.equal(page.offered, true, 'they can be restored once more');
+  }
+});
+
+test('the restore button of the last page changes the sentence above it', async () => {
+  const done = await restoreOnLastPage('done', true);
+  assert.equal(done.text, 'Firmware 3.x is installed and the saved settings are restored.');
+  assert.equal(done.offered, false);
+  const declined = await restoreOnLastPage('declined', true);
+  assert.equal(declined.text, 'Settings were kept. It restarts in a moment.', 'nothing written: as before');
+  assert.equal(declined.offered, true);
+  assert.match((await restoreOnLastPage('declined', false)).text, /it started without settings\. Connect to restore the saved ones/);
+});
+
+test('while the settings are restored after an update the last page says so, without its buttons', async () => {
+  for (const button of [false, true]) {
+    const { during } = await restoreOnLastPage('done', button);
+    assert.equal(during.length, 2);
+    assert.match(during[0], /^Restoring the settings: Choose OD123456 in the Bluetooth list\..*restarting\.$/);
+    assert.match(during[1], /^Restoring the settings: The saved settings are written back and checked\. .*can take a minute\.$/);
+  }
+});
+
 test('the Toolbox page hands the installer\'s close click to the reconfigure after an erasing update', () => {
   const page = fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'index.html'), 'utf8');
   assert.match(page, /if \(!installSkipped && typeof tbPlanReconfigAfterUpdate === 'function'\) tbPlanReconfigAfterUpdate\(\);\s*showDone\('update'\);/);
@@ -896,11 +955,11 @@ function makeStorageWorld(page = {}, driveDoc = drive) {
     'crc16ccitt', 'crc16ccittOpenDisplayOuter', 'bytesToHex', 'hexPad',
     'collectPacketBytes', 'writeConfig', 'writeConfigToDevice', 'exportJsonConfig', 'shareEditorConfig',
     'tbSlideshowPackets', 'tbPrepareSlideshowCommit', 'tbCommitSlideshow',
-    'editorAddPacket', 'editorRemovePacket', 'renderEditorField', 'editorValidate', 'updateEditorChanges',
+    'editorAddPacket', 'editorIsPinField', 'editorRemovePacket', 'renderEditorField', 'editorValidate', 'updateEditorChanges',
     'importJsonConfig', 'parseRawBytes', 'renderBuilderFromInstances', 'readDeviceConfig', 'refreshEditorBytes',
     'populateEditorPresetSelect', 'startSimpleAutoInstall', 'shareSimpleConfig', 'renderEditor',
     'editorPacketLabel', 'schemaPacketDef', 'schemaFieldDef', 'updateEditorDeviceBar',
-    'loadConfigFromUrl', 'isToolboxEncodedConfigParam', 'base64urlDecode'
+    'loadConfigFromUrl', 'isToolboxEncodedConfigParam', 'base64urlDecode', 'editorOtherDisplay'
   ].map(cut).join('\n'), ctx);
   w.importPackets = (...packets) => ctx.importJsonConfig({ packets });
   return Object.assign(w, { downloads, toolbar, notice, builder });

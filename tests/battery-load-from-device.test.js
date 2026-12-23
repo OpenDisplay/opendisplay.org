@@ -61,3 +61,15 @@ test('"Load from BLE Device" reads the config after the panel connected and disc
   b.load();
   await b.until('read', () => b.sent.includes(READ_CONFIG));
 });
+
+test('the panel only connects, also after "Load from BLE Device"', async () => {
+  const b = await battery();
+  b.load();
+  await b.until('read', () => b.sent.includes(READ_CONFIG));
+  b.panel.click();
+  await b.until('disconnected', () => b.panel.textContent === 'Connect');
+  b.sent.length = 0;
+  b.panel.click();
+  await b.until('connected', () => b.panel.textContent === 'Disconnect');
+  assert.ok(!b.sent.includes(READ_CONFIG));
+});

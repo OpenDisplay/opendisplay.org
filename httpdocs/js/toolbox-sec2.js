@@ -88,7 +88,8 @@
   // ---- dialog ------------------------------------------------------------------------------
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
-   * typed value for `input`), null on cancel.
+   * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
+   * value ('' = nothing); the dialog then stays open.
    */
   function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null, code = null }) {
     const doc = root.document;
@@ -105,13 +106,14 @@
       const pre = doc.createElement('pre'); pre.className = 'tb-mono tb-dialog__code'; pre.textContent = code;
       form.appendChild(pre);
     }
-    let inp = null, cb = null;
+    let inp = null, cb = null, err = null;
     if (input) {
       const lab = doc.createElement('label'); lab.className = 'tb-dialog__field'; lab.textContent = input.label || '';
       inp = doc.createElement('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.className = 'tb-mono';
       if (input.inputmode) inp.setAttribute('inputmode', input.inputmode);
       if (input.placeholder) inp.placeholder = input.placeholder;
       lab.appendChild(inp); form.appendChild(lab);
+      err = doc.createElement('p'); err.className = 'tb-field__error'; err.setAttribute('role', 'alert'); form.appendChild(err);
     }
     if (checkbox) {
       const lab = doc.createElement('label'); lab.className = 'tb-switch';
@@ -133,9 +135,15 @@
         el.dataset.id = b.id;
         // A button with run() acts and keeps the dialog open (Copy, Download).
         if (b.run) { el.onclick = () => b.run(el); acts.appendChild(el); continue; }
-        el.onclick = () => done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
+        el.onclick = () => {
+          if (inp && b.primary && (err.textContent = input.check(inp.value))) { inp.focus(); return; }
+          done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
+        };
         acts.appendChild(el);
       }
+      // Enter in the field is the main button. Left alone, the browser closes the dialog without an answer.
+      const main = acts.children[buttons.findIndex(b => b.primary)];
+      form.onsubmit = e => { e.preventDefault(); if (inp) main.onclick(); };
       dlg.oncancel = e => { if (e && e.preventDefault) e.preventDefault(); done(null); };
       dlg.showModal();
       if (inp && inp.focus) inp.focus();
@@ -164,11 +172,11 @@
     const name = deviceName();
     const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
       lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
-      input: { label: 'Key', placeholder: '32 hex characters' },
+      input: { label: 'Key', placeholder: '32 hex characters', check: text => (again && !text.trim() ? '' : KS.keyProblem(text)) },
       buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
-    if (again && v && !v.value.trim()) return true;
-    if (!v || !KS.normKey(v.value)) return false;
-    await keyStore().locked(() => keyStore().addCandidate(name, v.value, 'user'));
+    if (!v) return false;
+    const key = KS.keyFromText(v.value);
+    if (key) await keyStore().locked(() => keyStore().addCandidate(name, key, 'user'));
     return true;
   }
 
@@ -460,7 +468,7 @@
           break;
         } catch (e) {
           selection.check();
-          if (attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
+          if (e.code === 'browser_stuck' || attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
           await selection.wait(ble.delay(ble.reconnectDelay));
         }
       }
@@ -521,13 +529,29 @@
   root.tbLeaveSetupModeWithoutKey = leaveSetupModeWithoutKey;
 
   async function writeSecretsAfterClaim() {
-    const blob = pendingSecrets;
     const a = await ask({ title: 'Secrets', lines: ['Write the WiFi password and FindMy keys now, encrypted?'],
       buttons: [{ id: 'later', label: 'Later' }, { id: 'ok', label: 'Write them', primary: true }] });
     if (a !== 'ok') return;
     await bleLib.untilAnswering();   // after a claim the display draws its start screen first
-    try { await bleLib.writeConfig(blob); pendingSecrets = null; lastStored = blob; addLog('Secrets written.', 'success'); } catch (e) {
+    let blob = pendingSecrets;
+    try {
+      const stored = await new Promise((resolve, reject) => {
+        bleLib.readConfig((bytes, e) => (e ? reject(e) : resolve(bytes))).catch(reject);
+      });
+      blob = addSecrets(stored, blob);
+    } catch (e) {
+      if (!e.noConfig) {
+        tbFlash('The settings could not be read, so the WiFi password and FindMy keys were not written. Enter them again under Change settings.');
+        return;
+      }
+    }
+    try { await bleLib.writeConfig(blob); pendingSecrets = null; addLog('Secrets written.', 'success'); } catch (e) {
       tbFlash(e.textKey ? txt(e.textKey) : e.message);
+      return;
+    }
+    // The page has the settings from before the claim: its next write would remove the secrets again.
+    if (typeof editorChangeSummary === 'function' && !editorChangeSummary().count) {
+      parseRawBytes(blob); editorMarkClean(); renderEditor();
     }
   }
 
@@ -538,6 +562,27 @@
     if (!w.ok) return null;
     const kept = w.packets.filter(p => p.type !== P.PKT_WIFI && p.type !== P.PKT_FINDMY);
     return P.zeroKeyField(P.buildBlob(kept, { version: blob[2], header: blob.subarray(0, 2) }));
+  }
+  /**
+   * The config the display has now with the WiFi / FindMy packets of `full`, which had to wait for
+   * the claim: the rest of `full` may be out of date. A display without settings gets all of it.
+   */
+  function addSecrets(stored, full) {
+    const now = P.walk(stored), was = P.walk(full);
+    if (!now.ok) throw new Error(now.error);
+    const system = now.packets.find(p => p.type === 0x01), systemWas = was.packets.find(p => p.type === 0x01);
+    if (!system) return full;
+    const late = was.packets.filter(p => p.type === P.PKT_WIFI || p.type === P.PKT_FINDMY);
+    // communication_modes: bit 2 switches WiFi on.
+    if (systemWas && late.some(p => p.type === P.PKT_WIFI)) system.body[2] |= systemWas.body[2] & 0x04;
+    const packets = now.packets.filter(p => !late.some(l => l.type === p.type));
+    for (const p of late) {
+      const at = packets.findIndex(x => x.type > p.type);
+      packets.splice(at < 0 ? packets.length : at, 0, p);
+    }
+    const out = P.buildBlob(packets, { version: stored[2] });
+    out.set(S.u16le(out.length));   // the CRC does not cover the length
+    return out;
   }
   /**
    * Called by the wrapped bleLib.writeConfig before anything is sent. Throws a friendly error
@@ -649,6 +694,7 @@
   async function securityMenu() {
     if (!bleLib || !bleLib.isConnected || !link || link.mode !== 'sec2') { tbFlash('Connect a firmware 3 display first.', 'info'); return; }
     const sess = link.session, name = deviceName(), s = keyStore();
+    if (bleLib._loginDue()) await link.renew().catch(() => {});   // no login: the dialog offers to recover
     const st = await link.own(ss => ss.readStatus());
     const lines = [name + ': ' + (st ? st.stateName : 'unknown') + (sess.hasSession ? ', secure session open' : '')];
     const buttons = [CANCEL];

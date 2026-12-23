@@ -8,10 +8,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const zlib = require('node:zlib');
 
 const ROOT = path.join(__dirname, '..', 'httpdocs');
 const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout, crypto: globalThis.crypto };
 vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'pako.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'ble-common.js'), 'utf8') + ';this.OD = OpenDisplayBLE;', ctx);
 ctx.OpenDisplayFrameLayout = require('../httpdocs/js/od-frame-layout.js');
 const OD = ctx.OD;
@@ -59,7 +61,7 @@ test('holdUnchanged: unchanged cells get the lowest hold code, black ones held_k
 });
 
 // A fake link: records what is written and answers like firmware 3.x would.
-function rig({ startAnswer = null } = {}) {
+function rig({ startAnswer = null, pipeStart = [0x00, 0x80, 1, 16, 4, 244, 0, 1] } = {}) {
   const b = new OD({});
   b.log = () => {};
   b.setStatus = () => {};
@@ -69,14 +71,23 @@ function rig({ startAnswer = null } = {}) {
   const sent = [];
   let frame = null;
   b.encodeCanvasToByteData = () => Array.from(frame);
-  b._startFullUpload = p => b._activateFullDirectWrite(p);
   b.sendHexCommand = async hex => {
     sent.push(hex);
     const op = hex.slice(0, 4);
-    const answer = bytes => setTimeout(() => b.handleDirectWriteNotification(Uint8Array.from(bytes), ''), 0);
+    const answer = bytes => setTimeout(() => b.handlePipeWriteNotification(Uint8Array.from(bytes), '')
+      || b.handleDirectWriteNotification(Uint8Array.from(bytes), ''), 0);
     if (op === '0085') {
       const mode = parseInt(hex.slice(4, 6), 16);
       answer(startAnswer ? startAnswer(hex, mode) : [0x00, 0x85, mode, 1, 20]);
+    } else if (op === '0070') {
+      answer([0x00, 0x70]);
+    } else if (op === '0080') {
+      answer(pipeStart);
+    } else if (op === '0081') {
+      answer([0x00, 0x81, parseInt(hex.slice(4, 6), 16), 0xff, 0xff, 0xff, 0xff]);
+    } else if (op === '0082') {
+      answer([0x00, 0x82]);
+      answer([0x00, 0x73]);
     } else if (op === '0072') {
       answer([0x00, 0x72]);
       setTimeout(() => b.handleDirectWriteNotification(Uint8Array.of(0x00, 0x73), ''), 1);
@@ -118,6 +129,60 @@ test('mode 0 goes out on 0x0085 naming its frame; the hold mode then sends only 
   // The kept frame is the whole new frame, not the held one.
   assert.deepEqual(Array.from(b.driveFrameState.frame), [0x01, 0x26, 0x01, 0x11]);
   assert.notEqual(endEtag(second), etag1);
+});
+
+// transmission_modes 25, as in most board presets: compressed pictures and the fast upload
+// (PIPE_WRITE, 0x0080), which cannot name a mode but names the frame in its END (0x0082).
+const FAST = { transmissionModes: 25 };
+const unzip = hex => zlib.inflateSync(Buffer.from(hex, 'hex')).toString('hex');
+const fastData = cmds => unzip(cmds.filter(h => h.startsWith('0081')).map(h => h.slice(6)).join(''));
+const fastEtag = cmds => cmds.find(h => h.startsWith('0082')).slice(6).toLowerCase();
+
+test('mode 0 keeps the fast upload, whose END names the frame; the hold mode claims it', async () => {
+  const { b, send } = rig();
+  const first = await send([0x01, 0x23, 0x01, 0x11], { ...FULL, ...FAST });
+  assert.deepEqual(first.map(h => h.slice(0, 4)), ['0080', '0081', '0082']);
+  assert.equal(fastData(first), '01230111');
+  const etag1 = fastEtag(first);
+  assert.equal(etag1.length, 8, 'END names the frame');
+  assert.equal(b.driveFrameState?.etag.toString(16).padStart(8, '0'), etag1);
+
+  const second = await send([0x01, 0x26, 0x01, 0x11], { ...HOLD, ...FAST });
+  assert.match(second[0], /^008505/, 'a named mode needs 0x0085');
+  assert.equal(startFlags(second[0]), 0x09, 'ETAG and compressed');
+  assert.equal(claimOf(second[0]), etag1, 'claims the frame of the fast upload');
+  assert.equal(unzip(second[0].slice(30)), '44464444', 'only the changed pixel is driven');
+});
+
+test('the full refresh a hold mode starts with takes the fast upload too', async () => {
+  const { send } = rig();
+  const first = await send([0x01, 0x23, 0x01, 0x11], { ...HOLD, ...FAST });
+  assert.deepEqual(first.map(h => h.slice(0, 4)), ['0080', '0081', '0082']);
+  assert.equal(fastData(first), '01230111');
+  const second = await send([0x01, 0x26, 0x01, 0x11], { ...HOLD, ...FAST });
+  assert.match(second[0], /^008505/);
+  assert.equal(claimOf(second[0]), fastEtag(first));
+});
+
+test('mode 0 stays on 0x0085 where the fast upload cannot name the frame or is missing', async () => {
+  // An uncompressed fast upload ends by itself, without an END that could name the frame.
+  let r = rig();
+  let cmds = await r.send([0x01, 0x23, 0x01, 0x11], { ...FULL, transmissionModes: 0x10 });
+  assert.match(cmds[0], /^008500/);
+  assert.equal(r.b.driveFrameState.etag.toString(16).padStart(8, '0'), endEtag(cmds));
+  // BG22 (transmission_modes 9) has no fast upload.
+  r = rig();
+  cmds = await r.send([0x01, 0x23, 0x01, 0x11], { ...FULL, transmissionModes: 9 });
+  assert.match(cmds[0], /^008500/);
+});
+
+test('a refused fast upload goes on as a plain one that names the frame as well', async () => {
+  const { b, send } = rig({ pipeStart: [0xff, 0x80, 0x04, 0x00] });
+  const first = await send([0x01, 0x23, 0x01, 0x11], { ...FULL, ...FAST });
+  assert.deepEqual(first.map(h => h.slice(0, 4)), ['0080', '0070', '0072']);
+  assert.equal(b.driveFrameState?.etag.toString(16).padStart(8, '0'), endEtag(first));
+  const second = await send([0x01, 0x26, 0x01, 0x11], { ...HOLD, ...FAST });
+  assert.equal(claimOf(second[0]), endEtag(first));
 });
 
 test('nothing changed: nothing is sent and the kept frame stays', async () => {

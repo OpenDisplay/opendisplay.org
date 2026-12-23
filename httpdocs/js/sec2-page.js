@@ -53,9 +53,10 @@
   function urlKey() {
     try { return KS.normKey(new URLSearchParams(g.location.search).get('key') || ''); } catch (e) { return null; }
   }
-  async function defaultAsk(ble, again) {
-    const msg = (again ? txt('not_authorised') + '\n\n' : 'This display is claimed. ') + 'Enter its key (32 hex characters):';
-    if (typeof ble.requestKey === 'function') return ble.requestKey(again ? txt('not_authorised') : null);
+  async function defaultAsk(ble, again, problem) {
+    const why = problem || (again ? txt('not_authorised') : null);
+    const msg = (why ? why + '\n\n' : 'This display is claimed. ') + 'Enter its key (32 hex characters):';
+    if (typeof ble.requestKey === 'function') return ble.requestKey(why);
     return typeof g.prompt === 'function' ? g.prompt(msg) : null;
   }
 
@@ -64,7 +65,7 @@
    * (session open), 'open' (SEC2, not claimed: no session needed) or 'failed' (SEC2, but no
    * session: the link stays attached so nothing falls back to v1).
    * @param {object} ble OpenDisplayBLE
-   * @param {{keyStore?, ask?:(again:boolean)=>Promise<string|null>, recover?:()=>Promise<boolean>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
+   * @param {{keyStore?, ask?:(again:boolean, problem?:string)=>Promise<string|null>, recover?:()=>Promise<boolean>, link?, confirmDowngrade?:({name,fw})=>Promise<boolean>}} [o]
    */
   async function secure(ble, o = {}) {
     if (!ble || !ble.isConnected) return 'v1';
@@ -123,13 +124,14 @@
     const k = urlKey();
     if (k) await ks.locked(() => ks.addCandidate(name, k, 'link'));
     if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
-    const ask = o.ask || (again => defaultAsk(ble, again));
+    const ask = o.ask || ((again, problem) => defaultAsk(ble, again, problem));
     let again = false;
     for (let tries = 0; tries < 2; tries++) {
       if (again || !ks.hasAnyKey(name)) {
-        const typed = await ask(again);
-        if (typed == null || (!KS.normKey(typed) && !(again && typed === ''))) { ble.keyDeclined = true; return 'failed'; }
-        if (typed) await ks.locked(() => ks.addCandidate(name, typed, 'user'));
+        let typed = await ask(again);
+        while (typed && !KS.keyFromText(typed)) typed = await ask(again, KS.keyProblem(typed));
+        if (typed == null || (typed === '' && !again)) { ble.keyDeclined = true; return 'failed'; }
+        if (typed) await ks.locked(() => ks.addCandidate(name, KS.keyFromText(typed), 'user'));
       }
       try {
         await link.own(s => s.authenticate({ restart: again }));

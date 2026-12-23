@@ -620,6 +620,7 @@ input[type=file]{background:var(--card-background)!important;border:1.5px solid 
 .page-inner.tool-ui .tb-dialog__field{display:flex;flex-direction:column;gap:6px;margin:0;font-family:var(--font-sans);font-size:.9rem;font-weight:600;color:var(--fg1)}
 .page-inner.tool-ui .tb-dialog__field input{width:100%;box-sizing:border-box;min-height:44px!important;font-family:var(--font-mono)!important;font-size:14px!important}
 .tb-dialog .tb-field__error{min-height:0;margin:6px 0 0}
+.tb-dialog .tb-field__error + .tb-actions{margin-top:12px}
 .page-inner.tool-ui .tb-dialog__remember{margin:14px 0 16px}
 .tb-dialog .tb-actions{grid-template-columns:1fr 1fr}
 .tb-dialog .tb-actions--stack{grid-template-columns:1fr}

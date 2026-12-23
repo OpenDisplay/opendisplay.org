@@ -1296,6 +1296,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         // Not a static list: which modes exist, their pass counts and their
         // colours are per-device, and a multi-pass palette is per-UNIT.
         let deviceDriveModes = { modes: [], codeMap: null };
+        const pickedDriveModes = new Map();   // device id -> the mode the user picked for it
         /**
          * 4-colour panel codes for the connected device: on firmware 3.x the 0xB1 code_map
          * (identity when the device carries none -- it cannot drive without 0xB1 anyway); on
@@ -1435,6 +1436,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }
         }
 
+        /**
+         * Runs on every connect, a reconnect after a lost link included: a display that comes back
+         * keeps the mode the user picked for it.
+         */
         function populateDriveModes(parsedConfig) {
             const sel = document.getElementById('driveModeSelect');
             const note = document.getElementById('driveModeNote');
@@ -1464,9 +1469,19 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             sel.disabled = false;
             const first = deviceDriveModes.modes.find(m => m.uploadable && !m.experimental)
                 || deviceDriveModes.modes.find(m => m.uploadable && m.modeIndex === 0);
-            if (first) sel.value = String(first.modeIndex);
+            const deviceId = bleLib.device && bleLib.device.id;
+            const picked = pickedDriveModes.get(deviceId);
+            const kept = picked && deviceDriveModes.modes.find(m => m.uploadable
+                && m.modeIndex === picked.modeIndex && m.name === picked.name);
+            if (kept || first) sel.value = String((kept || first).modeIndex);
             let confirmedValue = sel.value;
             updateDriveModeNote();
+            if (picked && !kept) {
+                pickedDriveModes.delete(deviceId);
+                const gone = `This display no longer offers the drive mode '${picked.name}'.`;
+                addLog(gone, 'warning');
+                if (note) note.textContent = `${gone} ${note.textContent}`.trim();
+            }
             sel.onchange = () => {
                 // Experimental modes (0xAE tail flag) are used only after a warning.
                 const m = selectedDriveMode();
@@ -1476,6 +1491,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     return;
                 }
                 confirmedValue = sel.value;
+                if (m) pickedDriveModes.set(deviceId, m);
                 updateDriveModeNote();
                 // Auto's palette follows the mode (its own 0xB0), so re-pick and re-dither.
                 if (window.OpenDisplayDither) {
@@ -1502,7 +1518,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
         /** Name and temperature window of a drive mode, for the device's temperature refusals. */
         function driveModeInfo(m) {
-            return { name: m.name, min: m.tempMinC, max: m.tempMaxC };
+            return { name: m.name, min: m.tempMinC, max: m.tempMaxC, ownScheme: m.ownScheme };
         }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
@@ -4258,7 +4274,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function handleError(error) {
             console.error("BLE Error:", error);
             addLog("BLE Error: " + error.message, 'error');
-            setStatus("Connection failed", false, true);
+            setStatus(error.code === 'browser_stuck' ? error.message : "Connection failed", false, true);
             setConnectedUI(false);
         }
         // The Send button mirrors the upload, so feedback is visible without scrolling up to the status bar.
@@ -4458,8 +4474,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             // quantising to the 4 base inks here and then multi-pass encoding
             // the painted canvas threw away 12 of the 16 colours before the
             // encoder ever saw them.
-            const ditherScheme = previewColorScheme();
             const ditherLib = await OpenDisplayBLE.ditherReady();
+            const ditherScheme = previewColorScheme();   // after the wait: it asks the loaded dither.js
             if (extraOptions.storeTarget && !extraOptions.storeConnectionCurrent()) {
                 extraOptions.onComplete(false, new Error('Connection changed before sending the image.'));
                 return;
@@ -4531,7 +4547,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     && (m.tempMinC !== 0 || m.tempMaxC !== 0)),
                 transmissionModes: transmissionModes,
                 panelIcType: displayPanelIcType,
-                ditherIndices: dither.indices,
+                // From an outdated dither.js they are numbers of the base colours, not of the mode's colours.
+                ditherIndices: effectiveScheme === 10 && ditherScheme !== 10 ? null : dither.indices,
                 ditherWireMap: dither.wireMap,
                 codeMap4: deviceCodeMap4(effectiveScheme),
                 frameLayout: deviceFrameLayout(),

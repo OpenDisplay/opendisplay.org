@@ -694,7 +694,9 @@
     // takes and what colours they produce are all per-device, and the 16-colour
     // palette is per-UNIT (two same-part-number panels differ by dE00 6.40).
     let deviceDriveModes = { modes: [], codeMap: null };
+    const pickedDriveModes = new Map();   // device id -> the mode the user picked for it
     let deviceSchemeRefusal = null;   // why nothing can be sent to the connected display
+    let deviceMount = null;   // size and rotation of the display as it hangs there: { width, height, rotation }
 
     /**
      * Fill the Drive Mode selector from a parsed device config.
@@ -703,6 +705,9 @@
      * uploaded to yet -- a multi-pass mode with no measured palette is shown
      * disabled with the reason, rather than hidden, so an uncalibrated panel
      * looks uncalibrated instead of looking like it has fewer modes.
+     *
+     * This runs on every connect, a reconnect after a lost link included: a
+     * display that comes back keeps the mode the user picked for it.
      */
     function populateDriveModes(parsedConfig) {
       const sel = document.getElementById('driveModeSelect');
@@ -736,9 +741,19 @@
       sel.disabled = false;
       const first = deviceDriveModes.modes.find(m => m.uploadable && !m.experimental)
         || deviceDriveModes.modes.find(m => m.uploadable && m.modeIndex === 0);
-      if (first) sel.value = String(first.modeIndex);
+      const deviceId = bleLib.device && bleLib.device.id;
+      const picked = pickedDriveModes.get(deviceId);
+      const kept = picked && deviceDriveModes.modes.find(m => m.uploadable
+        && m.modeIndex === picked.modeIndex && m.name === picked.name);
+      if (kept || first) sel.value = String((kept || first).modeIndex);
       let confirmedValue = sel.value;
       updateDriveModeNote();
+      if (picked && !kept) {
+        pickedDriveModes.delete(deviceId);
+        const gone = `This display no longer offers the drive mode '${picked.name}'.`;
+        addBLELog(gone, 'warning');
+        note.textContent = `${gone} ${note.textContent}`.trim();
+      }
       sel.onchange = () => {
         // Experimental modes (0xAE tail flag) are used only after a warning.
         const m = selectedDriveMode();
@@ -748,6 +763,7 @@
           return;
         }
         confirmedValue = sel.value;
+        if (m) pickedDriveModes.set(deviceId, m);
         updateDriveModeNote();
       };
     }
@@ -924,11 +940,21 @@
         const data = {
           elements: elements,
           displayConfig: displayConfig,
+          deviceMount: deviceMount,
           selectedElementIndex: selectedElementIndex
         };
         localStorage.setItem('opendisplay_designer', JSON.stringify(data));
+        // After "Share Design" the address holds an older design, and a reload would show that one.
+        removeDesignFromURL();
       } catch (e) {
       }
+    }
+
+    function removeDesignFromURL() {
+      const url = new URL(window.location);
+      if (!url.searchParams.has('design')) return;
+      url.searchParams.delete('design');
+      window.history.replaceState({}, '', url);
     }
 
     function loadFromLocalStorage() {
@@ -941,6 +967,7 @@
             if (data.displayConfig) {
               // The panel type and frame layout belong to the display that was connected then.
               displayConfig = { ...displayConfig, ...data.displayConfig, panelIcType: null, frameLayout: null };
+              deviceMount = data.deviceMount || null;   // stays with the size, which is right only with it
               if (data.displayConfig.width && data.displayConfig.height) {
                 canvas.width = data.displayConfig.width;
                 canvas.height = data.displayConfig.height;
@@ -1095,6 +1122,8 @@
         canvas.style.cursor = 'default';
 
         if (selectedElementIndex >= 0) {
+          // The form writes all of its fields back with every key: it must not keep the old place.
+          renderElementEditor(elements[selectedElementIndex]);
           updateYAML();
           updateElementList();
           saveToLocalStorage();
@@ -3907,9 +3936,7 @@
         renderPreview();
         updateYAML();
 
-        const url = new URL(window.location);
-        url.searchParams.delete('design');
-        window.history.replaceState({}, '', url);
+        removeDesignFromURL();
         return true;
       } catch (e) {
         alert('Failed to load design from URL: ' + e.message);
@@ -3951,6 +3978,7 @@
         if (!window.OpenDisplayBrowser || !(await window.OpenDisplayBrowser.ensureWebBluetoothAvailable())) {
           return;
         }
+        if (bleLib && bleLib.isConnected) return;   // connected again by itself meanwhile
         const deviceFilter = document.getElementById('bleDeviceFilter').value.trim();
         if (!deviceFilter) {
           addBLELog("Error: Device filter needed.", 'error');
@@ -3958,7 +3986,8 @@
           return;
         }
         
-        bleLib = new OpenDisplayBLE({
+        // One object for the page: a second one would leave the previous display connected.
+        bleLib = bleLib || new OpenDisplayBLE({
           deviceNamePrefix: deviceFilter,
           maxReconnectAttempts: 5,
           reconnectDelay: 2000,
@@ -4041,9 +4070,14 @@
             return;
           }
           
-          // Apply display config to UI
-          displayConfig.width = displayCfg.pixelWidth;
-          displayConfig.height = displayCfg.pixelHeight;
+          // Apply display config to UI. A display mounted at 90 or 270 degrees has its sides swapped.
+          const rotation = displayCfg.rotation || 0;
+          const [width, height] = rotation === 1 || rotation === 3
+            ? [displayCfg.pixelHeight, displayCfg.pixelWidth]
+            : [displayCfg.pixelWidth, displayCfg.pixelHeight];
+          deviceMount = { width, height, rotation };
+          displayConfig.width = width;
+          displayConfig.height = height;
           // bwry16 (10) names a drive MODE, not a pixel format: the panel is
           // still BWRY and single-pass frames still pack as BWRY. The 16-colour
           // path is reached through the Drive Mode selector below, never
@@ -4059,8 +4093,8 @@
           designerFirmwareVersion = null;
           readDesignerFirmwareVersion();
 
-          document.getElementById('displayWidth').value = displayCfg.pixelWidth;
-          document.getElementById('displayHeight').value = displayCfg.pixelHeight;
+          document.getElementById('displayWidth').value = width;
+          document.getElementById('displayHeight').value = height;
           const schemeSelect = document.getElementById('colorSchemeSelect');
           schemeSelect.value = displayConfig.colorScheme;
           // The select has an option for every scheme this page can draw, and is empty for the others.
@@ -4070,8 +4104,8 @@
             addBLELog(deviceSchemeRefusal, 'error');
           }
           
-          canvas.width = displayCfg.pixelWidth;
-          canvas.height = displayCfg.pixelHeight;
+          canvas.width = width;
+          canvas.height = height;
           
           applyDisplayConfig();
           populateDriveModes(parsedConfig);
@@ -4079,7 +4113,7 @@
             ? `, ${deviceDriveModes.modes.length} drive mode(s): `
               + deviceDriveModes.modes.map(m => `${m.name}(${m.colours ?? '?'}c)`).join(', ')
             : '';
-          addBLELog(`Loaded: ${displayCfg.pixelWidth}x${displayCfg.pixelHeight}, color scheme ${displayCfg.colorScheme}${modeSummary}`, 'success');
+          addBLELog(`Loaded: ${width}x${height}, rotation ${rotation * 90}°, color scheme ${displayCfg.colorScheme}${modeSummary}`, 'success');
           setBLEStatus("Config loaded", false);
         } catch (error) {
           addBLELog("Error parsing config: " + error.message, 'error');
@@ -4112,7 +4146,7 @@
       const driveMode = selectedDriveMode();
       const extra = {};
       // Name and temperature window, for the message when the device refuses the mode at its temperature.
-      if (driveMode) extra.driveModeInfo = { name: driveMode.name, min: driveMode.tempMinC, max: driveMode.tempMaxC };
+      if (driveMode) extra.driveModeInfo = { name: driveMode.name, min: driveMode.tempMinC, max: driveMode.tempMaxC, ownScheme: driveMode.ownScheme };
       if (driveMode && driveMode.passes > 1) {
         if (!driveMode.palette) {
           addBLELog(`Mode '${driveMode.name}' has no measured palette on this `
@@ -4158,9 +4192,11 @@
         + '...', 'info');
       setBLEStatus("Sending to display...", false);
       
+      // Turned as the display is mounted; a design in another size goes out as it is.
+      const mounted = deviceMount && canvas.width === deviceMount.width && canvas.height === deviceMount.height;
       try {
         bleLib.sendCanvasToDisplay(designImage(), colorScheme, {
-          rotation: 0,
+          rotation: mounted ? deviceMount.rotation : 0,
           useFastRefresh: false,
           panelIcType: displayConfig.panelIcType,
           codeMap4: deviceCodeMap4(colorScheme),

@@ -41,7 +41,14 @@
     }
 
     function stateName(info) {
+        // The firmware also reports a card absent when it cannot use its format.
+        if (info.state === STATE.ABSENT && info.backend === BACKEND.SD) return 'No card, or not formatted as FAT32';
         return mediaStates[info.state] || 'Media state unknown';
+    }
+
+    function cardHint(info) {
+        return info.backend === BACKEND.SD && (info.state === STATE.ABSENT || info.state === STATE.FOREIGN)
+            ? 'Use a card formatted as FAT32 (MBR). New cards from 64 GB up usually come as exFAT.' : '';
     }
 
     function sameMedium(a, b) {
@@ -368,7 +375,8 @@
             ui.slot.value = slot ? String(slot.slot) : '';
             ui.info.textContent = info ? [
                 info.slots ? info.slots + ' slots' : '',
-                (info.flags & FLAG.LEGACY) ? 'Default store for older clients' : ''
+                (info.flags & FLAG.LEGACY) ? 'Default store for older clients' : '',
+                cardHint(info)
             ].filter(Boolean).join(' · ') : '';
             ui.risk.hidden = !canChange || session.client.owner || !inventory.length;
             ui.message.textContent = session.message || (!busy && !inventory.length ? 'No image stores found.' : '');

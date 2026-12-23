@@ -1,8 +1,10 @@
 // Connecting while the display redraws its panel (about 30 s on a colour panel). Measured on an
 // EN04 with a 7.3" Spectra 6 panel: it takes commands meanwhile, answers none, and answers them all
 // in order once it is done. The page must not take that silence for old firmware, and must not ask
-// anything before the late answers are in. Runs the real ble-common.js and sec2-page.js against the
-// reference device. Host-tested only: no Bluetooth here.
+// anything before the late answers are in. After a claim, BG22 and Telink firmware puts its picture
+// back without holding the commands of a new connection: it drops them, and answers only the security
+// status (shared/core/od_ble_claim_service.c, od_bc_route). Runs the real ble-common.js and
+// sec2-page.js against the reference device. Host-tested only: no Bluetooth here.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,18 +20,28 @@ const SCRIPTS = ['ble-common', 'od-v3', 'od-sec2', 'od-sec2-policy', 'od-keystor
   'sec2-downgrade', 'sec2-page'].map(f => fs.readFileSync(path.join(__dirname, '..', 'httpdocs', 'js', f + '.js'), 'utf8'));
 const SPEED = 100;   // the pages' fixed waits, divided by this
 const wait = ms => new Promise(r => setTimeout(r, ms / SPEED));
+const until = async done => { for (const end = Date.now() + 10000; !done() && Date.now() < end;) await wait(1000); };
+// The encryption on both sides is not faster, and on a busy computer it would lose against such a
+// short wait. So no wait of a page ends while a command or an answer is being worked on.
+let atWork = 0;
+const working = async job => { atWork++; try { return await job; } finally { atWork--; } };
+const pageCrypto = {
+  subtle: new Proxy(globalThis.crypto.subtle, { get: (real, op) => (...args) => working(real[op](...args)) }),
+  getRandomValues: a => globalThis.crypto.getRandomValues(a), randomUUID: () => globalThis.crypto.randomUUID()
+};
+const pageTimeout = (fn, ms) => { const t = setTimeout(() => (atWork ? t.refresh() : fn()), ms / SPEED); return t; };
 const UID = S.hexToBytes('0102030405060708');
 const KEY = new Uint8Array(16).fill(0x42);
-const VERSION = '0043', CONFIG = '0040';
+const VERSION = '0043', CONFIG = '0040', STATUS = '0054';
 const WAITING = /probably redrawing/;
 
 /** A display as Web Bluetooth shows it; `firmware.receive(frame)` gives its answers. */
 function display(name, firmware) {
   const lost = new Set(), listeners = new Set(), held = [];
-  const d = { id: name, name, sent: [], redrawing: false,
+  const d = { id: name, name, sent: [], redrawing: false, restoring: false,
     addEventListener: (type, fn) => lost.add(fn), removeEventListener: (type, fn) => lost.delete(fn) };
   const answer = async frame => {
-    for (const reply of await firmware.receive(frame)) {
+    for (const reply of await working(firmware.receive(frame))) {
       characteristic.value = new DataView(Uint8Array.from(reply).buffer);
       for (const fn of [...listeners]) fn({ target: characteristic });
     }
@@ -41,6 +53,7 @@ function display(name, firmware) {
     async writeValueWithoutResponse(data) {
       const frame = Uint8Array.from(data);
       d.sent.push(Buffer.from(frame).toString('hex'));
+      if (d.restoring && frame[1] !== 0x54) return;
       if (d.redrawing) held.push(frame); else await answer(frame);
     }
   };
@@ -75,8 +88,8 @@ const oldFirmware = ({ version = null, bytes = 250 } = {}) => ({
 function page({ keys = [] } = {}) {
   const bluetooth = { async requestDevice() { return this.next; } };
   const ctx = { console, document: {}, navigator: { bluetooth, locks: { request: (_, fn) => fn() } },
-    crypto: globalThis.crypto, performance, URL, URLSearchParams,
-    setTimeout: (fn, ms) => setTimeout(fn, ms / SPEED), clearTimeout };
+    crypto: pageCrypto, performance, URL, URLSearchParams,
+    setTimeout: pageTimeout, clearTimeout };
   ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
   for (const script of SCRIPTS) vm.runInContext(script, ctx);
@@ -114,7 +127,7 @@ test('a claimed display known to this browser: the page waits for the redraw, th
   d.redrawing = true;
   const connecting = p.connect(d);
   await wait(30000);
-  assert.deepEqual(d.sent, [VERSION, CONFIG], 'nothing else is asked meanwhile');
+  assert.deepEqual(d.sent, [VERSION, CONFIG, STATUS], 'nothing else is asked meanwhile');
   assert.deepEqual(p.seen, []);
   assert.match(p.status.at(-1), WAITING);
   await d.done();
@@ -146,6 +159,39 @@ test('the page starts only after the last chunk of the late config', async () =>
   assert.deepEqual(p.stray, []);
 });
 
+test('a display that drops the questions while it puts its picture back after a claim is asked again', async () => {
+  for (const [firmware, keys, login] of [[new RefDevice({ uid: UID }), [], 'open'], [claimed(), [KEY], 'sec2']]) {
+    const p = page({ keys }), d = display('OD1', firmware);
+    d.restoring = true;
+    const connecting = p.connect(d);
+    await wait(25000);
+    assert.match(p.status.at(-1), WAITING);
+    assert.deepEqual(p.seen, []);
+    d.restoring = false;
+    const asked = d.sent.length;
+    assert.equal(await connecting, true);
+    assert.equal(d.sent[asked], VERSION, 'asked again soon, not given up minutes later');
+    assert.deepEqual(p.seen, ['connect ' + login]);
+    assert.equal(p.status.at(-1), 'Connected');
+    assert.deepEqual(p.stray, []);
+  }
+});
+
+test('the late security status may come between two chunks of the late config', async () => {
+  const old = oldFirmware({ version: [3, 5, 0], bytes: 250 }), chunks = await old.receive([0x00, 0x40]);
+  const p = page(), d = display('OD1', { async receive(f) {
+    if (f[1] === 0x54) return [[0x00, 0x54, ...new Array(17).fill(0)], ...chunks.slice(1)];
+    return f[1] === 0x40 ? chunks.slice(0, 1) : old.receive(f);
+  } });
+  p.ble.constructor.secureOnConnect = null;   // no login here
+  d.redrawing = true;
+  const connecting = p.connect(d);
+  await wait(30000);
+  await d.done();
+  assert.equal(await connecting, true);
+  assert.deepEqual(p.stray, []);
+});
+
 test('firmware without the version command answers the config read, and no redraw is reported', async () => {
   for (const bytes of [250, 40, 0]) {
     const p = page(), d = display('OD1', oldFirmware({ bytes }));
@@ -172,7 +218,7 @@ test('the link drops during the redraw: the page is told once and connects again
   assert.equal(await connecting, false);
   assert.deepEqual(p.seen, ['disconnect']);
   d.redrawing = false;
-  await wait(12000);
+  await until(() => p.seen.length > 1);
   assert.deepEqual(p.seen, ['disconnect', 'connect sec2']);
 });
 
@@ -180,6 +226,7 @@ test('disconnecting during the redraw ends the wait, and another display can be 
   const p = page(), a = display('OD1', oldFirmware({ version: [2, 7, 0] })), b = display('OD2', oldFirmware({ version: [2, 7, 0] }));
   a.redrawing = true;
   const connecting = p.connect(a);
+  await until(() => a.sent.length > 1);
   await wait(10000);
   a.gatt.disconnect = () => { a.gatt.connected = false; setTimeout(a.drop, 30); };   // the browser reports it later
   await p.ble.disconnect();
@@ -190,7 +237,7 @@ test('disconnecting during the redraw ends the wait, and another display can be 
   await wait(5000);
   assert.deepEqual(p.seen, ['disconnect', 'connect v1']);
   assert.equal(p.ble.device, b);
-  assert.deepEqual(a.sent, [VERSION, CONFIG]);
+  assert.deepEqual(a.sent, [VERSION, CONFIG, STATUS]);
 });
 
 test('inside a secure session only the version is asked: an unsealed config read would be refused', async () => {
@@ -249,7 +296,7 @@ test('settings are read once the tag has drawn: "busy" is neither an error nor "
   tag._execute = (execute => async (cmd, pt) => {
     const reply = await execute(cmd, pt);
     if (cmd === 0x40 && !tag.drawing) {   // two chunks, as a real display sends them
-      setTimeout(async () => d.notify(await tag._seal(S.concat(Uint8Array.of(0x00, 0x40, 1, 0), settings.subarray(200)))), 1);
+      working(wait(100).then(async () => d.notify(await tag._seal(S.concat(Uint8Array.of(0x00, 0x40, 1, 0), settings.subarray(200))))));
     }
     return reply;
   })(tag._execute);

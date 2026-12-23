@@ -13,6 +13,14 @@
   <title>Upgrading to Firmware 3 - OpenDisplay</title>
 <style>
 /* Page-specific styles */
+/* The page is never wider than the screen: long names break, and long commands scroll inside themselves. */
+main {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+pre {
+  overflow-x: auto;
+}
 h4 {
   color: var(--foreground);
   font-size: 1rem;
@@ -236,7 +244,7 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
         Step 1 removes the SoftDevice that 2.x used and returns to the bootloader; step 2 installs MCUboot and the app. Step 1 is only for a board that still runs 2.x.</li>
       <li>Connect in the Toolbox and press <strong>Restore settings from a file</strong>. It rebuilds the settings from the current preset (recommended) or adds only the drive data, reads the configuration back and checks it. Then send an image and look at the panel.</li>
     </ol>
-    <p>Later 3.x updates are made over Bluetooth with <code>opendisplay-xiao_nrf52840-ota.bin</code> or <code>-dfu.zip</code> (nRF Connect Device Manager or Home Assistant), or over USB with step 2 alone (whether the settings survive step 2 on a board already on 3.x has not been tested yet: save them first). The <code>-dfu.zip</code> (MCUboot) and the <code>-usb-*.zip</code> (serial DFU) packages are different formats and are not interchangeable.</p>
+    <p>Later 3.x updates are made over Bluetooth with Home Assistant or the <a href="https://github.com/OpenDisplay/py-opendisplay/blob/main/docs/cli.md#firmware-3x-updates" target="_blank">opendisplay command</a>, or over USB with step 2 alone (whether the settings survive step 2 on a board already on 3.x has not been tested yet: save them first). The app nRF Connect Device Manager (with <code>opendisplay-xiao_nrf52840-ota.bin</code> or <code>-dfu.zip</code>) can only update a display that has no key and runs 3.4 or older: from 3.5 a display takes updates only from its owner, and the app can't use the display's key. The <code>-dfu.zip</code> (MCUboot) and the <code>-usb-*.zip</code> (serial DFU) packages are different formats and are not interchangeable.</p>
   </div>
 
   <div class="col panel">
@@ -263,7 +271,7 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
       <li>Install the 3.x image (<code>opendisplay-xiao_nrf54l15-merged.hex</code> / <code>opendisplay-xiao_nrf54lm20a-merged.hex</code>) over USB from the Toolbox.</li>
       <li>Connect and restore the saved settings, or set the display up again. Drive data is added as for the other boards.</li>
     </ol>
-    <p>Updates over Bluetooth with the <code>-ota.bin</code> / <code>-dfu.zip</code> from the release (nRF Connect Device Manager or Home Assistant) keep the settings. A Bluetooth update from Firmware_NRF54 1.1.x has not been tested on hardware yet.</p>
+    <p>Updates over Bluetooth with Home Assistant or the <a href="https://github.com/OpenDisplay/py-opendisplay/blob/main/docs/cli.md#firmware-3x-updates" target="_blank">opendisplay command</a> keep the settings. The app nRF Connect Device Manager (with the <code>-ota.bin</code> or <code>-dfu.zip</code> from the release) can only update a display that has no key and runs 3.4 or older. A Bluetooth update from Firmware_NRF54 1.1.x has not been tested on hardware yet.</p>
   </div>
 
   <div class="col panel">

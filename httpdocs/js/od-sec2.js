@@ -522,8 +522,15 @@
       this.openedAt = now();
       this.closed = false;
     }
-    /** True once 90 % of the session lifetime has passed (§ 9.7 rule 5). */
-    renewalDue() { return (this._now() - this.openedAt) >= this.timeoutS * 900; }
+    /**
+     * Time to log in again (§ 9.7 rule 5)? After 90 % of the session lifetime. A short one already
+     * when less than five minutes are left, but not before half of it: an image started now still
+     * has to be sent and drawn within this session.
+     */
+    renewalDue() {
+      const life = this.timeoutS * 1000, left = this.openedAt + life - this._now();
+      return left <= Math.max(life / 10, Math.min(300000, life / 2));
+    }
     expired() { return (this._now() - this.openedAt) >= this.timeoutS * 1000; }
     /** Seal [cmd_hi][cmd_lo][payload]; the caller checks the size against its frame limit. */
     async seal(frame) {

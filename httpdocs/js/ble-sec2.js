@@ -88,6 +88,36 @@
       try { return await fn(this.session); } finally { this.tapActive--; this.authSub = null; this.queue = []; }
     }
 
+    /** Must a login come before `cmd`, or before anything new? Not for a command that is never sealed. */
+    loginDue(cmd = null) {
+      return this.session.loginDue && !(cmd && S.isPlaintextOpcode((cmd[0] << 8) | cmd[1]));
+    }
+    /**
+     * Log in again on this connection, with the stored key. Calls at the same time share one login.
+     * As long as the old session runs, a login that does not work out (the display is drawing) is no
+     * failure: the old session goes on. Without one, a display that stays busy may be waiting for the
+     * rest of an image whose session is over, and it gives that up only with the connection. So close
+     * it: the page connects and logs in again by itself.
+     * patient: wait for a busy display; by default only if there is no session to go on with.
+     */
+    renew({ patient } = {}) {
+      if (this.renewing) return this.renewing;
+      const s = this.session;
+      if (this.sealed && s.rl.expired()) s.sessionGone();
+      this.renewing = this.own(() => s.authenticate({ patient: patient ?? !this.sealed }))
+        .then(() => { s.log('Secure session renewed', 'info'); })
+        .catch(e => {
+          if (this.sealed) return;
+          if (e.code === 'busy') {
+            s.log('The display takes no login on this connection: connecting again', 'warning');
+            this.ble.device?.gatt?.disconnect?.();
+          }
+          throw e;
+        })
+        .finally(() => { this.renewing = null; });
+      return this.renewing;
+    }
+
     async outgoing(cmd) {
       if (this.tapActive) throw new Error('Secure operation already in progress');
       return this.session.sealOutgoing(cmd);
@@ -98,6 +128,9 @@
       if (this.tapActive > 0) {
         if ((b[0] === 0 || b[0] === 0xff) && b[1] === S.OP.AUTH && b[2] !== this.authSub) return null;
         if (this._feedWaiters(b)) return null;
+        // The page asked for the version, the ident or the sensor values just before this login, which
+        // itself waits for other answers only.
+        if (this.renewing && (b[0] === 0 || b[0] === 0xff) && [0x43, 0x44, 0x46].includes(b[1])) return b;
         // Not for a waiter yet: keep raw frames briefly for the next receive() call.
         this.queue.push(Uint8Array.from(b));
         if (this.queue.length > 64) this.queue.shift();

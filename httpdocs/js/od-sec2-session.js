@@ -143,6 +143,7 @@
       this.keyLegacy = false;
       this.gatedWithoutSession = 0;
       this.feSeen = 0;
+      this.ended = false;        // the session is over, the link is still up
       this._inflight = new Set();
     }
 
@@ -216,7 +217,8 @@
       if (this.t.canWrite === false) fail('unsupported', 'secure_browser_unsupported', 'No Bluetooth write with response');
     }
 
-    async authenticate({ restart = false, selection = null } = {}) {
+    /** patient: false = do not wait for a display that is drawing. */
+    async authenticate({ restart = false, selection = null, patient = true } = {}) {
       const generation = this.generation;
       const check = () => {
         selection?.check();
@@ -242,7 +244,7 @@
         // must wait for a new connection if the last refusal spent the limit.
         if (this.loginFailures >= KS.MAX_TRY) fail('recovery_paused', null, 'Ownership unconfirmed. Reconnect to continue.');
         try {
-          const r = await this._authOnce(st.uid, ticket.key, { check, selection });
+          const r = await this._authOnce(st.uid, ticket.key, { check, selection, patient });
           await store.locked(() => { check(); store.settle(ticket, 'verified', this.t.deviceId); });
           check();
           return this._activate(r, ticket.key);
@@ -273,6 +275,7 @@
       this._openRecordLayer(r.keys, r.timeoutS);
       this.key = key; this.keyLegacy = r.keyLegacy;
       this.gatedWithoutSession = this.feSeen = 0;
+      this.ended = false;
       return { key, keyLegacy: r.keyLegacy, timeoutS: r.timeoutS, rotationSuggested: !!this.status.rotationSuggested };
     }
     async _authOnce(uid, keyHex, op) {
@@ -280,6 +283,8 @@
       const hello = await ac.hello();
       const reply = op.ticket ? await this._handshake(0x56, 1, hello, op) :
         await this._handshakeWithBusy(0x56, 1, hello, uid, op);
+      // For this HELLO the display dropped the session before it (§ 9.6), whatever comes of the login.
+      if (this.hasSession) { this.rl.destroy(); this.ended = true; }
       const finish = await ac.onHelloReply(reply);
       let fin;
       try { fin = await this._handshake(0x56, 2, finish, op); } catch (e) {
@@ -299,8 +304,16 @@
       this.rl = new S.ClientRecordLayer({ kH2d: keys.kH2d, kD2h: keys.kD2h, sid: keys.sid, timeoutS, now: this.now });
     }
     get hasSession() { return !!(this.rl && !this.rl.closed); }
+    /** Must a login come before anything new? The session is over, or nearly (§ 9.7 rules 4 and 5). */
+    get loginDue() { return this.ended || (this.hasSession && this.rl.renewalDue()); }
     /** The link went away: the session is gone (§ 9.7 rule 1). Keys are kept. */
-    onDisconnect() { this.generation++; this.selection?.cancel('Disconnected'); if (this.rl) this.rl.destroy(); this.rl = null; }
+    onDisconnect() { this.generation++; this.ended = false; this.selection?.cancel('Disconnected'); if (this.rl) this.rl.destroy(); this.rl = null; }
+    /** The time of the session is up; the link and the key are still good. Returns the error for what it hit. */
+    sessionGone() {
+      this.onDisconnect();
+      this.ended = true;
+      return new Sec2SessionError('session_gone', null, 'the display ended the session');
+    }
 
     async claim(ui, selection) {
       if (!selection || this.selection || this.started) fail('new_selection_required');
@@ -502,9 +515,9 @@
         if (c === 'oversize') fail('frame_too_long', 'frame_too_long', 'oversize refusal (plaintext form)');
         if (c === 'hard_nack') fail('hard_nack', null, 'the display refused 0x' + cmd.toString(16) + ' (plaintext NACK: it could not seal its reply)');
         if (c === 'session_gone') {
-          this.onDisconnect();
+          const gone = this.sessionGone();
           if (idempotent && this.store) { await this.authenticate(); return this.request(f, { timeoutMs, idempotent: false }); }
-          fail('session_gone', 'not_authorised', 'the display ended the session');
+          throw gone;
         }
         const o = await this.rl.open(r);
         if (!o.ok) {
@@ -563,10 +576,8 @@
       }
       const c = S.classifyInbound(b, { cmdLos: los });
       if (c === 'oversize') return { error: new Sec2SessionError('frame_too_long', 'frame_too_long', 'oversize refusal (plaintext form)'), fatal: true };
-      if (c === 'session_gone') {
-        this.onDisconnect();
-        return { error: new Sec2SessionError('session_gone', 'not_authorised', 'the display ended the session'), fatal: true };
-      }
+      // The frame goes on as well: a waiting command ends as "needs a login", not by its timeout.
+      if (c === 'session_gone') return { error: this.sessionGone(), fatal: true, frame: b };
       // A hard NACK goes to the command layer as the NACK it is: it can only fail the command.
       if (c === 'plaintext' || c === 'sec_error' || c === 'hard_nack') return { deliver: b };
       if (c !== 'sealed') return { drop: true };
@@ -650,7 +661,7 @@
         try { return await this._handshake(cmdLo, sub, body, op); } catch (e) {
           const se = e instanceof S.Sec2Error ? e.err : null;
           if (se === S.SEC_ERR.RATE_LIMITED) b.forgetLast(uid);
-          if (se !== S.SEC_ERR.BUSY || i >= BUSY_RETRIES) throw e;
+          if (se !== S.SEC_ERR.BUSY || i >= BUSY_RETRIES || op.patient === false) throw e;
           if (b.used(uid) + 1 > RATE_RING - BUSY_RETRY_RESERVE) {
             this.log('display busy; not retrying, ' + b.used(uid) + ' of ' + RATE_RING + ' handshake starts used in the last 60 s', 'info');
             throw e;

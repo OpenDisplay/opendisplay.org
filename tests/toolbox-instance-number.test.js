@@ -11,7 +11,7 @@ const { makeToolbox, schemaOf, cut, storageSource } = require('./helpers/toolbox
 function editor(packets) {
   const ctx = { schema: schemaOf(), instances: { packets }, editorOpenCards: new Set(), renderEditor() {}, tbFlash() {} };
   vm.createContext(ctx);
-  vm.runInContext(storageSource() + '\n' + ['editorAddPacket', 'editorRemovePacket', 'parseValueToNumber'].map(cut).join('\n'), ctx);
+  vm.runInContext(storageSource() + '\n' + ['editorAddPacket', 'editorIsPinField', 'editorRemovePacket', 'parseValueToNumber'].map(cut).join('\n'), ctx);
   return ctx;
 }
 const of = (packets, pid) => packets.filter(p => p.pid === pid);

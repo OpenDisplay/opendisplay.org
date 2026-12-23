@@ -117,7 +117,8 @@ function world() {
     'tbSlideshowFacts', 'tbSlideshowEntries', 'tbSlideshowPackets', 'tbPrepareSlideshowCommit', 'tbCommitSlideshow',
     'tbRenderSlideshow', 'tbChangeSlideshow', 'tbStageSlideshow', 'tbReadSlideshowInfo', 'tbRenderSlideshowResult', 'writeConfig',
     'startSimpleAutoInstall', 'writeConfigToDevice', 'editorIsSdCard', 'editorFlashByte', 'importJsonConfig', 'exportJsonConfig',
-    'editorMarkClean', 'editorFieldChanged', 'editorChangeSummary', 'updateEditorChanges', 'ensureToolboxBleLib', 'resetSetupFlow', 'showDone', 'setMode'
+    'editorMarkClean', 'editorFieldChanged', 'editorChangeSummary', 'updateEditorChanges', 'ensureToolboxBleLib', 'resetSetupFlow', 'showDone', 'setMode',
+    'editorOtherDisplay', 'toolboxDeviceName'
   ].map(cut).join('\n'), context);
   return { context, writes, flashes, el: context.document.getElementById, exported: () => exported };
 }
@@ -364,7 +365,7 @@ test('Done shows an unchecked slideshow only for a tag whose support was never c
     bleLib: null, OpenDisplayBLE: function (handlers) { Object.assign(this, linked, handlers); },
     ensureAuthenticatedOnConnect: async () => {}, setStatus() {}, tbRefreshInstallFlow() {}, updateEditorDeviceBar() {}, handleNotification() {},
     tbReadFirmwareVersion: async () => '3.4.0', tbFirmwareVersion: '', tbMode: 'setup', tbRefreshIdent: async () => calls.push('identify'),
-    bleConnectResolve: null, tbAskForKey() {}, tbInstallBurned: false, tbDeviceSec2: () => false,
+    bleConnectResolve: null, tbAskForKey() {}, tbInstallBurned: false, tbDeviceSec2: () => false, tbClaimedName: '',
     tbRenderDoneKey() {}, displayTesterUrlForDevice: () => '', renderDoneName() {}, showScreen: screen => { context.tbScreen = screen; }
   });
   linked.device = { id: 'first-tag' };

@@ -505,6 +505,33 @@ test('Low: the Security button reports a failure instead of an unhandled rejecti
   assert.ok(w.flashes.some(m => /link lost/.test(m)));
 });
 
+test('a session whose time is up: the next action logs in again, and nobody reads about a lost key', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
+    dlg => { assert.match(dlg.text(), /secure session open/); return { button: 'rotate' }; }
+  ] });
+  await w.connect();
+  const blob = P.buildBlob([sysPkt()]);
+  const timeIsUp = () => { w.ble.sec2Link.session.rl.openedAt -= 3700e3; dev.session = null; };
+  timeIsUp();
+  await w.ble.writeConfig(blob);
+  assert.equal(dev.writes, 1);
+  timeIsUp();
+  await w.ble.reboot();
+  assert.equal(dev.log.at(-1), 0x000f);
+  // The display ended the session by itself: the page logs in and writes once more (isAuthError).
+  dev.session = null;
+  await assert.rejects(w.ble.writeConfig(blob), e => w.ble.constructor.isAuthError(e));
+  await w.ctx.ensureAuthenticatedOnDemand();
+  await w.ble.writeConfig(blob);
+  assert.equal(dev.writes, 2);
+  assert.deepEqual(w.flashes, []);
+  timeIsUp();
+  await w.TbSec2.securityMenu();
+  assert.deepEqual(w.flashes, ['Key replaced.']);
+});
+
 test('a binding save goes through the sealed config writer with the live security read view', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const sec = { number: 12, type: 0x27, body: new Uint8Array(64) };
@@ -678,6 +705,46 @@ test('Security offers Claim for an eligible display, and its refused START expla
   assert.equal(ble.isConnected, false);
 });
 
+test('the copied key backup opens a claimed display in another browser', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  let copied = '';
+  const first = world({ dev: new RefDevice({ kDev }), answers: [() => ({ button: 'show' }), dlg => { copied = dlg.all().find(x => x.tag === 'pre').textContent; return { button: 'ok' }; }] });
+  first.TbSec2.keyStore().promote(NAME, S.bytesToHex(kDev));
+  await first.connect();
+  await first.ctx.document.getElementById('tbHomeSecurity').onclick();
+  assert.match(copied, /^OpenDisplay key backup\n/);
+
+  const other = world({ dev: new RefDevice({ kDev }), answers: [() => ({ button: 'ok', value: copied.replace(/\n/g, ' ') })] });   // a text field has one line
+  await other.connect();
+  assert.equal(other.shown.length, 1);
+  assert.equal(other.ble.sec2Link.sealed, true);
+  assert.equal(other.TbSec2.keyStore().get(NAME).confirmed, S.bytesToHex(kDev));
+});
+
+for (const saved of [false, true]) test('a key with a typing mistake leaves the dialog open and says so' + (saved ? ', also for a replacement key' : ''), async () => {
+  const key = '42'.repeat(16);
+  const mistakes = [];
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [dlg => {
+    const find = f => dlg.all().find(f);
+    const field = find(x => x.tag === 'input'), press = () => find(x => x.dataset.id === 'ok').onclick();
+    setImmediate(() => {
+      for (const typed of [key.slice(1), 'O' + key.slice(1)]) {
+        field.value = typed;
+        press();
+        mistakes.push([dlg.open, find(x => x.role === 'alert')?.textContent]);
+      }
+      field.value = key;
+      press();
+    });
+    return { manual: true };
+  }] });
+  if (saved) w.TbSec2.keyStore().addCandidate(NAME, 'ab'.repeat(16));
+  await w.connect();
+  assert.deepEqual(mistakes, [[true, 'A key has 32 characters (0-9, a-f). This one has 31.'], [true, 'A key has 32 characters (0-9, a-f). “O” is not one of them.']]);
+  assert.equal(w.shown.length, 1);
+  assert.equal(w.ble.sec2Link.sealed, true);
+});
+
 test('Toolbox Security recovers an exhausted pass with a replacement key', async () => {
   const key = '42'.repeat(16);
   const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
@@ -693,6 +760,35 @@ test('Toolbox Security recovers an exhausted pass with a replacement key', async
   await w.ctx.document.getElementById('tbHomeSecurity').onclick();
   assert.equal(store.get(NAME).confirmed, key);
   assert.equal(w.ble.sec2Link.sealed, true);
+});
+
+/** Enter in the text field of a dialog, as the browser handles it: it sends the form, which closes the dialog. */
+function pressEnter(dlg, value) {
+  setImmediate(() => {
+    const all = dlg.all(), form = all.find(x => x.tag === 'form');
+    all.find(x => x.tag === 'input' && x.type === 'text').value = value;
+    let closes = form.method === 'dialog';
+    form.onsubmit?.({ preventDefault() { closes = false; } });
+    if (closes) dlg.close();
+  });
+  return { manual: true };
+}
+for (const [what, saved, typed, logins] of [
+  ['the key of a claimed display', [], '42'.repeat(16), 1],
+  ['a replacement for a saved key', ['ab'.repeat(16)], '42'.repeat(16), 2],
+  ['nothing, to try the saved key again', ['ab'.repeat(16)], '', 2]
+]) test('Enter in a key dialog is the same as its main button: ' + what, async () => {
+  const dev = new RefDevice({ kDev: S.u8('42'.repeat(16)) });
+  const w = world({ dev, answers: [dlg => pressEnter(dlg, typed)] });
+  for (const k of saved) w.TbSec2.keyStore().addCandidate(NAME, k);
+  let tried = 0;
+  const receive = dev.receive.bind(dev);
+  dev.receive = f => { if (f[1] === S.OP.AUTH && f[2] === S.AUTH_SUB.HELLO) tried++; return receive(f); };
+  const connected = await Promise.race([w.connect().then(() => true), new Promise(r => setTimeout(r, 500, false))]);
+  assert.equal(connected, true, 'the page still waits for an answer');
+  assert.equal(w.shown.length, 1);
+  assert.equal(tried, logins);
+  assert.equal(w.ble.sec2Link.sealed, !!typed);
 });
 
 test('Toolbox pause cannot bypass the per-link limit or replace the frozen pass', async () => {
@@ -938,6 +1034,20 @@ test('cancel during connect or service lookup drains only the late selected GATT
     assert.equal(ble.isConnected, false);
     assert.equal(lookups, phase === 'connect' ? 0 : 1);
     assert.equal(connects, 1);
+  }
+});
+
+test('a browser that is stuck while connecting ends the claim with its advice; other failures are tried again', async () => {
+  for (const [code, attempts] of [['browser_stuck', 1], [undefined, 3]]) {
+    const w = world({ dev: new RefDevice({}), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    let connects = 0;
+    Object.assign(ble, { isConnected: false, maxReconnectAttempts: 2, reconnectDelay: 1 });
+    ble.connectToGATT = async () => { connects++; throw Object.assign(new Error('Restart the browser.'), { code }); };
+    ctx.navigator.bluetooth = { requestDevice: async () => gattDevice(ble) };
+    assert.equal(await ctx.document.getElementById('tbDoneClaim').onclick(), false);
+    assert.equal(connects, attempts);
+    assert.equal(w.flashes.at(-1), 'Restart the browser.');
   }
 });
 

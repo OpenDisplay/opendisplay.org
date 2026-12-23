@@ -382,7 +382,10 @@
     async discoverCurrent() {
       if (!this.ble.isConnected || this.ble._storeConnection.storeBlocked) return null;
       this.invalidate();
-      const context = this.sessionContext(), serial = this.serial;
+      const serial = this.serial;
+      // What is found here belongs to one session: a login that is due comes first.
+      if (this.ble._loginDue?.()) await this.ble.sec2Link.renew();
+      const context = this.sessionContext();
       const raw = await this.ble.readIdent();
       if (!raw || raw.length < 5 || !this.sameContext(context) || this.serial !== serial ||
           raw.length < 5 + raw[4] * 7) return null;
@@ -607,7 +610,9 @@
       const body = Array.from(startBody, value => range(value, 0, 255));
       const request = encodeStart(info, slot, guard, startCmd, body);
       this.slots.delete(slot);
-      return this.exchange(SUB.WRITE_START, request, b => readStart(b, info, slot, startCmd, body));
+      // The display answers only after it has cleared the whole slot (protocol: 0.4 s per 4 KiB + 20 s).
+      return this.exchange(SUB.WRITE_START, request, b => readStart(b, info, slot, startCmd, body),
+        this.context, 20000 + 400 * Math.ceil(info.strideBytes / 4096));
     }
   }
 

@@ -1,6 +1,7 @@
 // Choosing another display while the previous one is still reconnecting: the timer, an attempt in
 // flight and the events of the previous display must not reach the one chosen now. Runs the real
-// ble-common.js, and the Toolbox page's own connection functions on top of it.
+// ble-common.js, and on top of it the connection functions of the Toolbox page and the whole designer
+// and battery page.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { cut } = require('./helpers/toolbox-compose.js');
+const { loadPage } = require('./helpers/page-dom.js');
 
 const HTTPDOCS = path.join(__dirname, '..', 'httpdocs');
 const LIBRARY = fs.readFileSync(path.join(HTTPDOCS, 'js', 'ble-common.js'), 'utf8') + ';this.OpenDisplayBLE = OpenDisplayBLE;';
@@ -15,10 +17,22 @@ const PAGE = fs.readFileSync(path.join(HTTPDOCS, 'firmware', 'toolbox', 'index.h
 const SPEED = 100;   // the library's fixed waits, divided by this
 const wait = ms => new Promise(r => setTimeout(r, ms / SPEED));
 
-/** A display as Web Bluetooth shows it. While `away`, gatt.connect() stays pending until answer() or refuse(). */
+/**
+ * A display as Web Bluetooth shows it. While `away`, gatt.connect() stays pending until answer() or refuse().
+ * It answers only the version question.
+ */
 function display(name) {
   const listeners = new Set();
-  const characteristic = { owner: name, properties: {}, async startNotifications() {}, addEventListener() {}, removeEventListener() {} };
+  let onFrame = () => {};
+  const characteristic = {
+    owner: name, properties: {}, async startNotifications() {},
+    addEventListener: (type, fn) => { onFrame = fn; }, removeEventListener() {},
+    async writeValueWithResponse(data) {
+      if (data[1] !== 0x43) return;
+      characteristic.value = new DataView(Uint8Array.of(0x00, 0x43, 2, 7, 0, 0).buffer);
+      onFrame({ target: characteristic });
+    }
+  };
   let pending = [];
   const d = {
     id: name, name, away: false, stale: false, broken: false,
@@ -172,6 +186,36 @@ test('closing the list without a choice ends the reconnect', async () => {
   assert.equal(a.gatt.connected, false);
 });
 
+test('what the previous display shows and measured is not taken for the one chosen now', async () => {
+  const { ble, a, b, bluetooth } = await connected();
+  const kept = ble.driveFrameState = { etag: 7, frame: [1], key: 'drive' };
+  ble.partialState.etag = 7;
+  ble.lastPanelTempC = 8;
+  a.drop();
+  await wait(10000);
+  assert.deepEqual([ble.isConnected, ble.driveFrameState, ble.partialState.etag, ble.lastPanelTempC], [true, kept, 7, 8]);
+  await ble.disconnect();
+  bluetooth.choose = () => b;
+  await ble.connect('OD');
+  assert.deepEqual([ble.isConnected, ble.driveFrameState, ble.partialState.etag, ble.lastPanelTempC], [true, null, 0, null]);
+});
+
+test('a display chosen after all attempts for the previous one failed is reconnected as well', async () => {
+  const { ble, a, b, bluetooth } = await connected();
+  a.away = true;
+  a.drop();
+  for (let i = 0; i < 3; i++) { await wait(9000); a.refuse(); }
+  await wait(1000);
+  assert.equal(ble.device, null);
+  bluetooth.choose = () => b;
+  const connect = ble.connect('OD');
+  await wait(500);
+  b.drop();   // while the page is still setting it up
+  await assert.rejects(connect);
+  await wait(9000);
+  assert.deepEqual([ble.isConnected, ble.device], [true, b]);
+});
+
 test('a lost display still reconnects by itself, after failed attempts too', async () => {
   const { ble, a, seen } = await connected();
   a.away = true;
@@ -184,6 +228,28 @@ test('a lost display still reconnects by itself, after failed attempts too', asy
   assert.equal(ble.isConnected, true);
   assert.equal(ble.device, a);
   assert.deepEqual(seen.filter(x => !x.startsWith('error')), ['disconnect', 'connect OD_A on OD_A']);
+});
+
+test('a fast write that failed on the previous display does not slow down the next one', async () => {
+  for (const late of [false, true]) {
+    const { ble, b, bluetooth } = await connected();
+    let fail;
+    // Chrome gives this name to a passing failure too.
+    ble.characteristic.writeValueWithoutResponse = () => new Promise((resolve, reject) => {
+      fail = () => reject(Object.assign(new Error('GATT operation failed for unknown reason.'), { name: 'NotSupportedError' }));
+    });
+    const ask = () => ble.writeCommandValue(Uint8Array.of(0x00, 0x43));
+    const write = ask();
+    if (!late) { fail(); await write; }
+    await ble.disconnect();
+    bluetooth.choose = () => b;
+    await ble.connect('OD');
+    if (late) { fail(); await write; }
+    let fast = 0;
+    ble.characteristic.writeValueWithoutResponse = async () => { fast++; };
+    await ask();
+    assert.equal(fast, 1, late ? 'failed late' : 'failed at once');
+  }
 });
 
 test('disconnect() also ends an attempt in flight, and the device can be connected again', async () => {
@@ -343,3 +409,84 @@ test('the done screen and the editor keep the display through its restart', asyn
     assert.equal(ctx.bleLib.device, a, mode);
   }
 });
+
+/** The designer or the battery page, connected to display A with its own button. */
+async function page(file, buttonId, statusId) {
+  const a = display('OD_A'), b = display('OD_B');
+  const bluetooth = { requestDevice: async () => bluetooth.choose(), choose: () => a };
+  const p = await loadPage(file, { globals: {
+    setTimeout: (fn, ms) => setTimeout(fn, ms / SPEED), clearTimeout, navigator: { userAgent: 'node', bluetooth }
+  } });
+  const button = p.$('#' + buttonId);
+  const press = async (label, next) => {
+    assert.equal(button.textContent, label);
+    button.click();
+    for (let i = 0; i < 400 && button.textContent !== next; i++) await wait(100);
+    assert.equal(button.textContent, next);
+  };
+  await press('Connect', 'Disconnect');
+  return { a, b, bluetooth, press, button, status: () => p.$('#' + statusId).textContent, connected: () => p.run('bleLib.isConnected') };
+}
+
+for (const [name, ...where] of [
+  ['designer', 'designer/index.html', 'bleConnectButton', 'bleStatusText'], ['battery page', 'firmware/battery/index.html', 'connectbutton', 'statusText']
+]) {
+  test(`${name}: Disconnect frees the display that was chosen again while it reconnected`, async () => {
+    for (const restarting of [1000, 4000]) {
+      const { a, press, button, status, connected } = await page(...where);
+      a.away = true;
+      a.drop();
+      await wait(restarting);
+      setTimeout(() => a.answer(), 1000 / SPEED);
+      await press('Connect', 'Disconnect');
+      assert.equal(connected(), true);
+      await wait(6000);
+      await press('Disconnect', 'Connect');
+      await wait(20000);
+      assert.equal(a.gatt.connected, false);
+      assert.deepEqual([button.textContent, status()], ['Connect', 'Disconnected']);
+    }
+  });
+
+  test(`${name}: Connect pressed just before the display is back leaves the page connected`, async () => {
+    const { a, bluetooth, press, button, connected } = await page(...where);
+    let available;
+    bluetooth.getAvailability = () => new Promise(resolve => { available = resolve; });
+    bluetooth.choose = () => assert.fail('no list for a page that is connected');
+    a.drop();
+    await press('Connect', 'Disconnect');   // the display is back before the browser says that it has Bluetooth
+    available(true);
+    await wait(1000);
+    assert.deepEqual([connected(), button.textContent, button.disabled], [true, 'Disconnect', false]);
+    await press('Disconnect', 'Connect');
+    assert.equal(a.gatt.connected, false);
+  });
+
+  test(`${name}: a display that answers only after Connect was pressed again stays connected`, async () => {
+    const { a, press, button, connected } = await page(...where);
+    await press('Disconnect', 'Connect');
+    a.away = true;
+    button.click();
+    await wait(50000);   // longer than a page may wait for a link
+    setTimeout(() => a.answer(), 1000 / SPEED);
+    await press(button.textContent, 'Disconnect');
+    await wait(20000);
+    assert.deepEqual([connected(), a.gatt.connected, button.textContent], [true, true, 'Disconnect']);
+    await press('Disconnect', 'Connect');
+    await wait(20000);
+    assert.equal(a.gatt.connected, false);
+  });
+
+  test(`${name}: another display chosen meanwhile is the only one connected`, async () => {
+    const { a, b, bluetooth, press, connected } = await page(...where);
+    a.drop();
+    await wait(1000);
+    bluetooth.choose = () => b;
+    await press('Connect', 'Disconnect');
+    await wait(20000);
+    assert.deepEqual([a.gatt.connected, b.gatt.connected, connected()], [false, true, true]);
+    await press('Disconnect', 'Connect');
+    await wait(20000);
+    assert.deepEqual([a.gatt.connected, b.gatt.connected], [false, false]);
+  });
+}

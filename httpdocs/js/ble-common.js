@@ -21,6 +21,12 @@ const ENCRYPTION_OVERHEAD = 31;
 const MAX_ENCRYPTED_PACKET_SIZE = 185;
 const DIRECT_WRITE_CHUNK_UNENCRYPTED = 230;
 
+// Two steps of connecting can wait for ever in the browser. Opening the link: macOS never gives up
+// on a display that is asleep or out of reach (Linux does after 40 s, Windows and Android sooner).
+// Looking for the services: Chrome gets stuck on a link that a stale page still holds.
+const GATT_CONNECT_TIMEOUT_MS = 45000;
+const GATT_SERVICES_TIMEOUT_MS = 20000;
+
 // Timeout (ms) to wait for each config-write ack (0x41/0x42) from the device.
 // The firmware acks every chunk, so this bounds a dead connection per expected reply.
 const CONFIG_WRITE_ACK_TIMEOUT_MS = 15000;
@@ -759,11 +765,15 @@ class OpenDisplayBLE {
     }
 
     try {
-      // The choice replaces the previous display: stop reconnecting to it before the list opens.
+      // The choice replaces the previous display: stop reconnecting to it before the list opens,
+      // and forget what it shows and what it measured.
       this.autoReconnectEnabled = false;
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+      this.reconnectAttempts = 0;
       this.device?.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      this.resetPartialState();
+      this.lastPanelTempC = null;
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);
@@ -928,6 +938,16 @@ class OpenDisplayBLE {
     return connecting;
   }
 
+  /** What a step of connecting resolves to, or an error with advice once the browser took longer than ms. */
+  static unlessStuck(step, ms) {
+    const error = new Error('The browser did not get through to the display. Make sure it is on and nearby, '
+      + 'and close other tabs that use it. If that does not help, restart the browser.');
+    Object.assign(error, { code: 'browser_stuck', tbFriendly: true });   // the Toolbox shows it as it is
+    let timer;
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(error), ms); });
+    return Promise.race([step, limit]).finally(() => clearTimeout(timer));
+  }
+
   /**
    * @returns {Promise<boolean>} false when another device or disconnect() took over meanwhile, or
    *   the link dropped before the display answered
@@ -939,6 +959,14 @@ class OpenDisplayBLE {
     const generation = this._storeConnection;
     // A pending gatt.connect() can't be aborted: it may answer long after the user moved on.
     const superseded = () => this._gattAttempt !== own || !this.autoReconnectEnabled;
+    // Nobody waits for this link any more: cancel or close it, without telling the page, which may use
+    // another display by now. Not if a newer attempt with the same display is under way or connected.
+    const letGo = () => {
+      const newer = this._gattAttempt !== own && this._gattAttempt.device.id === device.id;
+      if (newer && (this._gattConnecting || this.isConnected)) return;
+      device.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      try { device.gatt.disconnect(); } catch (_) { /* nothing to close */ }
+    };
     const check = () => {
       if (!selection) {
         if (superseded()) throw new Error('Connection changed');
@@ -949,12 +977,20 @@ class OpenDisplayBLE {
     };
     const connect = async () => {
       check();
-      const server = await device.gatt.connect();
+      const link = device.gatt.connect();
+      const server = await OpenDisplayBLE.unlessStuck(link, GATT_CONNECT_TIMEOUT_MS).catch(error => {
+        if (error.code === 'browser_stuck') {
+          letGo();
+          link.then(letGo, () => {});   // a browser that cannot cancel it may still open it
+        }
+        throw error;
+      });
       check();
       return server;
     };
     try {
       if (selection) check();
+      else device.addEventListener('gattserverdisconnected', this._onDisconnect);   // letGo() removes it
       this.autoReconnectEnabled = !selection;
       this.keyDeclined = false;
 
@@ -984,15 +1020,18 @@ class OpenDisplayBLE {
       // reconnect re-discovers. Bounded, because a genuinely absent service must
       // still fail rather than loop.
       this.service = null;
+      let stuckBefore = false;   // a search that gets stuck is tried once more, on top of the three
       for (let attempt = 1; attempt <= 3 && !this.service; attempt++) {
         try {
           check();
-          const service = await this.gattServer.getPrimaryService(this.serviceUUID);
+          const service = await OpenDisplayBLE.unlessStuck(
+            this.gattServer.getPrimaryService(this.serviceUUID), GATT_SERVICES_TIMEOUT_MS);
           check();
           this.service = service;
         } catch (svcError) {
           check();
-          if (svcError.name !== 'NotFoundError' || attempt === 3) {
+          const stuck = svcError.code === 'browser_stuck';
+          if (!stuck && (svcError.name !== 'NotFoundError' || attempt === 3)) {
             if (svcError.name === 'NotFoundError') {
               this.log(
                 `Service ${bluetoothUuidShortLabel(this.serviceUUID)} not found after `
@@ -1003,8 +1042,9 @@ class OpenDisplayBLE {
             }
             throw svcError;
           }
-          this.log(
-            `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
+          this.log(stuck
+            ? 'The browser does not finish looking for the services; closing the link...'
+            : `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
             + `reconnecting to force re-discovery...`, 'warning');
           // Our own disconnect: handleDisconnect must not reset state or schedule a reconnect
           // that would race this one.
@@ -1012,7 +1052,9 @@ class OpenDisplayBLE {
           try {
             try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
             await new Promise(r => setTimeout(r, 600));
+            if (stuck && stuckBefore) throw svcError;
             this.gattServer = await connect();
+            if (stuck) { stuckBefore = true; attempt--; }
           } finally {
             this._gattRetrying = null;
           }
@@ -1112,11 +1154,7 @@ class OpenDisplayBLE {
       return true;
     } catch (error) {
       if (!selection && superseded()) {
-        // Close the late link, unless a newer attempt already uses it.
-        if (this._gattAttempt === own || this._gattAttempt.device.id !== device.id) {
-          device.removeEventListener('gattserverdisconnected', this._onDisconnect);
-          if (device.gatt.connected) device.gatt.disconnect();
-        }
+        letGo();
         return false;
       }
       if (selection) {
@@ -1152,6 +1190,7 @@ class OpenDisplayBLE {
     let wake = null, stopped = false;
     const own = this._firstAnswer = {
       device,
+      takes: [0x43, 0x40],
       take: bytes => { answers.push(Uint8Array.from(bytes)); wake?.(); },
       stop: () => { stopped = true; wake?.(); }
     };
@@ -1162,6 +1201,13 @@ class OpenDisplayBLE {
       if (answers.length || stopped) wake();
     });
     const ask = command => this.writeCommandValue(Uint8Array.of(0x00, command));
+    /** It dropped the questions: ask for the version until it answers. */
+    const askAgain = async () => {
+      for (let left = DIRECT_WRITE_REFRESH_TIMEOUT_MS; left > 0 && !stopped; left -= FIRST_ANSWER_TIMEOUT_MS) {
+        await ask(0x43);
+        if (await next(FIRST_ANSWER_TIMEOUT_MS)) return;
+      }
+    };
     const work = async () => {
       await ask(0x43);
       let answer = await next(FIRST_ANSWER_TIMEOUT_MS);
@@ -1177,21 +1223,34 @@ class OpenDisplayBLE {
         const why = 'The display does not answer yet. It is probably redrawing, which can take a minute.';
         this.log(why, 'info');
         this.setStatus(why, true);
+        // After a claim, BG22 and Telink firmware puts its picture back and drops what a new
+        // connection asks meanwhile, except the security status. That answer then comes first.
+        if (askConfig) {
+          own.takes.push(0x54);
+          await ask(0x54);
+        }
         answer = await next(DIRECT_WRITE_REFRESH_TIMEOUT_MS);
+        const dropped = answer?.[1] === 0x54;
+        if (dropped) await askAgain();
         if (!stopped) this.setStatus('Connected', true);
+        if (dropped) return;
       }
       if (!askConfig) {
         if (answer) await this._untilNotBusy(() => stopped);
         return;
       }
       // Nobody uses this config, but its last chunk must be in before the page asks anything.
+      let owed = own.takes.includes(0x54);                      // the security status is still to come
       for (let left = 0; answer; answer = await next(CONFIG_READ_CHUNK_TIMEOUT_MS)) {
+        if (answer[1] === 0x54) owed = false;
         if (answer[1] !== 0x40) continue;                       // the version, answered late
-        if (answer[0] !== 0x00 || answer.length < 5) return;   // refused, or none stored
+        if (answer[0] !== 0x00 || answer.length < 5) break;    // refused, or none stored
         if (answer[2] === 0 && answer[3] === 0) left = (answer[4] | (answer[5] << 8)) - (answer.length - 6);
         else left -= answer.length - 4;
-        if (left <= 0) return;
+        if (left <= 0) break;
       }
+      // It was asked last. Firmware before 3.0 does not know it.
+      if (answer && owed) await next(FIRST_ANSWER_TIMEOUT_MS / 2);
     };
     device.addEventListener('gattserverdisconnected', own.stop);
     own.promise = work()
@@ -1300,7 +1359,7 @@ class OpenDisplayBLE {
             if (this.isConnected || !this.autoReconnectEnabled) return;
             if (this.device && this.reconnectAttempts < this.maxReconnectAttempts) { attempt(); return; }
             this.log('Reconnection failed after max attempts', 'error');
-            this.setStatus('Connection failed', false);
+            if (error.code !== 'browser_stuck') this.setStatus('Connection failed', false);   // else its advice stays
             this.device = null;
           });
         }, delay);
@@ -1400,8 +1459,38 @@ class OpenDisplayBLE {
   /** A refusal that must end what is in flight at once (oversize, session gone, ...). */
   _onSec2Error(err, { fatal } = {}) {
     this.log('SEC2: ' + err.message, fatal ? 'error' : 'warning');
+    if (err.code === 'session_gone') this._resendInNewSession(err);
     if (fatal) this.abortInFlightOperations(err);
     if (this.onSec2Error) this.onSec2Error(err, { fatal });
+  }
+  /**
+   * SEC2: must a login come first? The display ends a session a fixed time after the login (one hour
+   * by default), however busy the link is. Not while a transfer runs or a sealed reply is awaited: a
+   * new session would break that off. So ask before a reply timer starts.
+   */
+  _loginDue(cmd = null) {
+    return !!this.sec2Link?.loginDue?.(cmd) && !this._stores?.pending && !this.actionInfoRead
+      && ![this.directWriteState, this.pipeWriteState, this.dfuState, this.configReadState, this.configWriteState,
+        this.commandResponseState].some(s => s?.active);
+  }
+  /**
+   * SEC2: the session ended under an upload. Log in and send the image once more, from its start. That
+   * works if the display refused the start itself. With an image half sent it answers every login on
+   * this connection with "busy": the upload fails, and the page connects again (Sec2Link.renew()).
+   */
+  _resendInNewSession(err) {
+    const state = this.pipeWriteState || this.directWriteState;
+    const prepared = state?.active && (state.legacyPrepared || state.prepared || state.fullFallback);
+    if (!prepared || prepared.storeTarget || prepared.resent) return;
+    prepared.resent = true;
+    prepared.statusMessage = 'Secure connection renewed, sending the image again...';
+    this._clearDirectWriteAckTimer();
+    this._clearPipeTimer();
+    state.active = false;
+    this.directWriteState = this.pipeWriteState = null;
+    this.sec2Link.renew({ patient: false }).then(
+      () => this._startFullUpload(prepared).catch(e => this._abortDirectWrite(e)),
+      () => prepared.onComplete?.(false, err));
   }
   /** Data bytes per direct-write frame for the current link (SEC2, v1 or open). */
   _directWriteChunkSize() {
@@ -1497,6 +1586,12 @@ class OpenDisplayBLE {
     // Check if command should be encrypted
     let commandToSend = cmd;
     if (this.sec2Link) {
+      // A storage command belongs to its session: that one stays.
+      if (!storeContext && this._loginDue(cmd)) await this.sec2Link.renew();
+      else if (this.sec2Link.renewing) {   // a command that needs no login lets a running one finish
+        await this.sec2Link.renewing.catch(() => {});
+        if (!this.isConnected) throw new Error('Not connected');
+      }
       // SEC2: sealed inside a session, size-checked before anything is written.
       commandToSend = await this.sec2Link.outgoing(cmd);
     } else if (this.encryptionSession.authenticated && cmd.length >= 2) {
@@ -1560,7 +1655,7 @@ class OpenDisplayBLE {
     const characteristic = this.characteristic;
     const props = characteristic.properties;
     const canWriteWithout =
-      !this._writeWithoutResponseUnsupported &&
+      this._writeWithoutResponseUnsupported !== characteristic &&
       typeof characteristic.writeValueWithoutResponse === 'function' &&
       (!props || props.writeWithoutResponse !== false);
 
@@ -1573,7 +1668,7 @@ class OpenDisplayBLE {
         // (e.g. NetworkError) so the caller's retry loop can handle them.
         const canFallback = typeof characteristic.writeValueWithResponse === 'function';
         if (error && error.name === 'NotSupportedError' && canFallback) {
-          this._writeWithoutResponseUnsupported = true;
+          this._writeWithoutResponseUnsupported = characteristic;   // the next display may take it
           this.log('writeValueWithoutResponse unsupported; using writeValueWithResponse', 'warning');
         } else {
           throw error;
@@ -1619,6 +1714,8 @@ class OpenDisplayBLE {
     const msg = (error && error.message ? String(error.message) : String(error || '')).toLowerCase();
     const name = (error && error.name ? String(error.name) : '').toLowerCase();
     return (
+      // SEC2: the session is over, and no stored key has opened a new one yet.
+      ['session_gone', 'no_key', 'exhausted'].includes(error && error.code) ||
       name.includes('security') ||
       msg.includes('auth') ||
       msg.includes('encrypt') ||
@@ -2659,7 +2756,7 @@ class OpenDisplayBLE {
     if (!value || value.byteLength === 0) return;
     
     let bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    if (this._firstAnswer && (bytes[0] === 0x00 || bytes[0] === 0xFF) && (bytes[1] === 0x43 || bytes[1] === 0x40)) {
+    if (this._firstAnswer && (bytes[0] === 0x00 || bytes[0] === 0xFF) && this._firstAnswer.takes.includes(bytes[1])) {
       this._firstAnswer.take(bytes);
       return;
     }
@@ -3465,6 +3562,12 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) {
+      try { await this.sec2Link.renew(); } catch (error) {
+        if (onComplete) onComplete(null, error);
+        return;
+      }
+    }
     
     this._clearConfigReadTimer();
     this.configReadState = {
@@ -3851,6 +3954,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) await this.sec2Link.renew();
 
     this._stores?.invalidate();
     if (configBytes.length > 200) {
@@ -3899,9 +4003,10 @@ class OpenDisplayBLE {
   }
 
   // Return the reply as sent so the caller can distinguish a refusal from a missing reply.
-  readActionInfo(timeoutMs = READ_IDENT_TIMEOUT_MS) {
+  readActionInfo(timeoutMs = READ_IDENT_TIMEOUT_MS, login = this._loginDue()) {
     if (!this.isConnected) return Promise.resolve(null);
     if (this.actionInfoRead) return this.actionInfoRead.promise;
+    if (login) return this.sec2Link.renew().then(() => this.readActionInfo(timeoutMs, false), () => null);
     const read = {};
     read.promise = new Promise(resolve => {
       const timer = setTimeout(() => read.finish(null), timeoutMs);
@@ -4164,6 +4269,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     this._stores?.invalidate();
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x0F, 3000);
     await this.sendHexCommand('000F');
     await responsePromise;
@@ -4177,6 +4283,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     this._stores?.invalidate();
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x45, 8000, { fireAndForget: false });
     await this.sendHexCommand('0045');
     await responsePromise;
@@ -4190,6 +4297,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x52, 2000);
     await this.sendHexCommand('0052');
     await responsePromise;
@@ -4540,6 +4648,7 @@ class OpenDisplayBLE {
   async sendRawMultipass(payload, driveModeIndex, options = {}) {
     const passes = Math.max(1, options.passes || 1);
     if (!this.isConnected) throw new Error('Not connected');
+    if (this._loginDue()) await this.sec2Link.renew();
     if (this.directWriteState && this.directWriteState.active) {
       throw new Error('Direct write already in progress');
     }
@@ -4695,6 +4804,12 @@ class OpenDisplayBLE {
           : (cal ? cal.codeBits + '-bit codes (not supported here yet)' : 'needs calibration')
       });
     }
+    // The display's standard mode cannot draw the frame of a mode with a colour scheme of its own
+    // ("gray4" on a black and white display).
+    const display = this.extractDisplayConfig(parsedConfig);
+    for (const m of out.modes) {
+      m.ownScheme = !!display && m.colorScheme !== 0xFF && m.colorScheme !== this.baseColorScheme(display.colorScheme);
+    }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
     return out;
   }
@@ -4708,7 +4823,7 @@ class OpenDisplayBLE {
     return lib;
   }
 
-  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null) {
+  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null, ditherIndices = null) {
     if (!palette || !Array.isArray(palette.codes) || !palette.codes.length) {
       throw new Error(
         'bwry16 needs the measured palette from the device (config packet 0xB0). ' +
@@ -4732,41 +4847,35 @@ class OpenDisplayBLE {
         `measurements -- they index the same palette and must match`
       );
     }
+    // The page has already chosen the entry of every pixel: send what it shows.
+    if (ditherIndices && ditherIndices.length === canvas.width * canvas.height) {
+      return this.packMultipassFrames(ditherIndices, canvas.width, canvas.height, palette, codeMap, rotation, frameLayout, frameScheme);
+    }
     const passes = palette.codes[0].length;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const w = img.width, h = img.height;
     const px = img.data;
 
-    // Nearest entry in CIELAB with Floyd-Steinberg diffusion. Diffusion is not
-    // optional in practice: every chromatic entry of this palette lies between
-    // red and yellow (BWRY has no green or blue pigment), so smooth areas have
-    // no nearby entry and band badly without it.
+    // Flat graphics (the designer): the nearest entry in CIELAB, nothing is spread
+    // to the neighbours. White and black of the panel are never exactly those of
+    // the canvas, so the difference would add up to dots on the paper and shadows
+    // beside dark areas. A photo needs dithering: dither.js, then ditherIndices.
     const labPal = palette.lab && palette.lab.length
       ? palette.lab
       : palette.codes.map(() => [50, 0, 0]);
-    const err = new Float32Array(w * h * 3);
     const idx = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x, o = i * 4;
         const lab = this._srgbToLabTriple(px[o], px[o + 1], px[o + 2]);
-        const L = lab[0] + err[i * 3], A = lab[1] + err[i * 3 + 1], B = lab[2] + err[i * 3 + 2];
         let best = 0, bestD = Infinity;
         for (let k = 0; k < labPal.length; k++) {
-          const dL = L - labPal[k][0], dA = A - labPal[k][1], dB = B - labPal[k][2];
+          const dL = lab[0] - labPal[k][0], dA = lab[1] - labPal[k][1], dB = lab[2] - labPal[k][2];
           const d = dL * dL + dA * dA + dB * dB;
           if (d < bestD) { bestD = d; best = k; }
         }
         idx[i] = best;
-        const eL = L - labPal[best][0], eA = A - labPal[best][1], eB = B - labPal[best][2];
-        const spread = (nx, ny, f) => {
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
-          const j = (ny * w + nx) * 3;
-          err[j] += eL * f; err[j + 1] += eA * f; err[j + 2] += eB * f;
-        };
-        spread(x + 1, y, 7 / 16); spread(x - 1, y + 1, 3 / 16);
-        spread(x, y + 1, 5 / 16); spread(x + 1, y + 1, 1 / 16);
       }
     }
 
@@ -5695,6 +5804,16 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+
+    // First of all: the chunk sizes below depend on the session.
+    if (!options.storeTarget && this._loginDue()) {
+      try {
+        await this.sec2Link.renew();
+      } catch (error) {
+        if (options.onComplete) options.onComplete(false, error);
+        throw error;
+      }
+    }
     
     if (this.directWriteState && this.directWriteState.active) {
       throw new Error('Direct write already in progress');
@@ -5737,11 +5856,13 @@ class OpenDisplayBLE {
       // The device checks a drive-write etag claim (READ_IDENT proto_minor >= 5): single-pass
       // drive writes then name their frame in END, and the next one can claim it.
       driveEtag = false,
-      // Send mode 0 through 0x0085 as well (a single-pass drive write that names its frame), so
-      // the first update in a hold-code mode after it already sends only what changed.
+      // Name the frame of a mode 0 write as well (in the END of a compressed PIPE upload, else
+      // through 0x0085), so the first update in a hold-code mode after it already sends only
+      // what changed.
       keepDriveFrame = false,
       // The selected mode's temperature window ({ min, max } in °C, from its 0xAE packet) and
-      // name, for the message when the device refuses the write at its current temperature.
+      // name, for the message when the device refuses the write at its current temperature, and
+      // ownScheme (extractDriveModes), for when it switches to its standard mode instead.
       driveModeInfo = null,
       // Internal: the encoded frame of a held write the device refused (etag mismatch), sent again
       // whole without a claim.
@@ -5814,7 +5935,7 @@ class OpenDisplayBLE {
       }
       const fullFrame = _frameOverride ? Array.from(_frameOverride) : (isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
-                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme)
+                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme, ditherIndices)
         : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout));
       const driveKey = keepsDriveFrame ? OpenDisplayBLE.driveFrameKey(colorScheme, canvas, frameLayout) : null;
       let byteData = fullFrame;
@@ -5894,7 +6015,11 @@ class OpenDisplayBLE {
       // A single-pass mode other than 0 needs 0x0085 too: 0x0070 (and PIPE 0x0080) cannot name a
       // mode, so the device would draw mode 0 in the display's own colour scheme (an IT8951
       // panel's "gray16" sent that way came out as mode 0 "full", monochrome).
-      const useDriveWrite = isMultipass || namedMode || keepsDriveFrame;
+      // A mode 0 frame that only has to be named takes PIPE where it can: its END (0x0082) names
+      // the frame too, while a 0x0085 write waits for an answer after every chunk. An
+      // uncompressed PIPE upload ends by itself, without that END.
+      const pipeNamesFrame = !!useCompressed && this._pipeEligible({ transmissionModes });
+      const useDriveWrite = isMultipass || sendMode !== 0 || (keepsDriveFrame && !pipeNamesFrame);
       let startPrefixHex = '0070';
       let requestedDriveMode = null;
       if (useDriveWrite) {
@@ -5960,7 +6085,7 @@ class OpenDisplayBLE {
         pipelineSize: DIRECT_WRITE_PIPELINE_SIZE,
         trackPartial,
         newEtag,
-        // A single-pass drive write that names its frame in END; on success the client keeps
+        // A single-pass write that names its frame in END; on success the client keeps
         // the frame (whole, before hold codes) as the prior of the next one.
         keepsDriveFrame,
         driveFrame: keepsDriveFrame ? new Uint8Array(fullFrame) : null,
@@ -6469,7 +6594,10 @@ class OpenDisplayBLE {
           // Firmware_Unified docs/CONFIG_DRIVEN_DISPLAY.md "Fallback to mode 0"), not the
           // multi-pass frames prepared here. Streaming them on would overrun what it adopted.
           // A held frame is no frame for the standard mode either: it would draw the hold codes.
-          if (passes !== (this.directWriteState.passes || 1) || this.directWriteState.heldCodes) {
+          // Nor is one in the mode's own colour scheme: of a gray4 frame it would draw the first
+          // plane, as a black and white negative.
+          if (passes !== (this.directWriteState.passes || 1) || this.directWriteState.heldCodes
+              || this.directWriteState.driveModeInfo?.ownScheme) {
             const err = new Error(`The display is outside this drive mode's temperature range and switched to its standard mode (${mode}). ` +
               'Nothing more was sent. Choose the standard drive mode and send the image again.');
             err.code = 'drive_temp_substituted';
@@ -6764,6 +6892,9 @@ class OpenDisplayBLE {
       onStatusChange: prepared.onStatusChange,
       useFastRefresh: prepared.useFastRefresh,
       trackPartial: partial ? true : prepared.trackPartial,
+      keepsDriveFrame: !!prepared.keepsDriveFrame,
+      driveFrame: prepared.driveFrame || null,
+      driveKey: prepared.driveKey || null,
       newEtag,
       paletteBuffer,
       paletteWidth,
@@ -7029,7 +7160,7 @@ class OpenDisplayBLE {
           state.legacyPrepared.partialCompressed = false;
           state.legacyPrepared.partialStreamBytes = state.legacyPrepared.partialLogicalStream;
         } else {
-          state.payload = state.legacyPrepared.rawUncompressed;
+          state.payload = state.legacyPrepared.rawData = state.legacyPrepared.rawUncompressed;
           state.legacyPrepared.useCompressed = false;
         }
         this._clearPipeTimer();
@@ -7346,11 +7477,11 @@ class OpenDisplayBLE {
     if (!state.uploadEndTime) state.uploadEndTime = Date.now();
     if (state.partial || state.compressed) {
       // Partial: always REFRESH_PARTIAL (2) + new_etag (required for etag commit).
-      // Compressed full-frame: fast/full refresh + optional etag when tracking.
+      // Compressed full-frame: fast/full refresh + optional etag when tracking or keeping the frame.
       const refreshMode = state.partial ? REFRESH_PARTIAL : (state.useFastRefresh ? 1 : 0);
       const etag = state.partial
         ? state.newEtag
-        : (state.trackPartial ? state.newEtag : null);
+        : (state.trackPartial || state.keepsDriveFrame ? state.newEtag : null);
       if (state.partial && (etag == null || etag === 0)) {
         this._abortPipeWrite(new Error('PIPE_WRITE partial transfer requires a new_etag for the END commit'));
         return;
@@ -7438,6 +7569,10 @@ class OpenDisplayBLE {
       } else {
         this.resetPartialState();
       }
+    }
+    // The frame a hold-code mode builds on: only an END that went out named it.
+    if (state.keepsDriveFrame && state.compressed) {
+      this.driveFrameState = { etag: state.newEtag, frame: state.driveFrame, key: state.driveKey };
     }
 
     const onComplete = state.onComplete;

@@ -288,7 +288,7 @@
           <details class="tb-fold" id="tbSlideshow" hidden>
             <summary>On-device slideshow</summary>
             <div class="tb-fold__body">
-              <p class="tb-field__hint">First, put images on the tag or its SD card.</p>
+              <p class="tb-field__hint">First, put images on the tag or its SD card. Use an SD card formatted as FAT32 (MBR).</p>
               <p id="tbSlideshowCurrent" hidden></p>
               <fieldset class="tb-slideshow-controls" id="tbSlideshowControls" aria-label="Slideshow settings">
                 <div class="tb-fields">
@@ -708,6 +708,7 @@ let lastAutoInstallRedirectKeyHex = null;
 // Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
 // screen; never put in a link (the BLE Tester reads it from this browser's key store).
 let tbClaimedKeyHex = null;
+let tbClaimedName = '';   // the display that key belongs to
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -813,7 +814,7 @@ function updateEditorDeviceBar() {
   if (readBtn) readBtn.disabled = !connected;
   const statusEl = document.getElementById('statusText');
   if (connected && statusEl && /^Connect/.test(statusEl.textContent)) {
-    statusEl.textContent = editorBaseline ? 'Configuration read from the device.' : '';
+    statusEl.textContent = editorBaseline && !editorOtherDisplay() ? 'Configuration read from the device.' : '';
   }
   if (!connected) {
     const nc = document.getElementById('editorNotConfigured');
@@ -1031,6 +1032,14 @@ async function editorReadConfig() {
   });
   tbDeviceBusy(false);
   tbClearBusy(readBtn, result === 'ok' ? { ok: true, label: 'Read' } : { ok: false, label: 'Failed' });
+  // The settings of the display before must not stay under the name of this one, nor its hardware: the editor
+  // would make new settings of it. Unsaved work stays; writing it asks.
+  if (result !== 'ok' && editorOtherDisplay() && !editorChangeSummary().count) {
+    clearBuilder();
+    document.getElementById('powerSelect').value = '';
+    handlePowerChange();
+    applySimpleSelection({});
+  }
   if (notConfigured) notConfigured.hidden = result !== 'empty';
   if (result === 'ok' && typeof tbMigrateIfNeeded === 'function') void tbMigrateIfNeeded();
   if (status) {
@@ -1164,7 +1173,7 @@ function calculatePacketLength(inst) {
   }
   return length;
 }
-function updateConditionalEnum(sel, fieldDef, inst, dependencyValue) {
+function updateConditionalEnum(sel, fieldDef, inst, dependencyValue, keepUnknown) {
   while(sel.children.length > 1) {
     sel.removeChild(sel.lastChild);
   }
@@ -1277,6 +1286,13 @@ function updateConditionalEnum(sel, fieldDef, inst, dependencyValue) {
       sel.value = matchingOption.value;
       inst.fields[fieldDef.name] = matchingOption.value; // Update instance to normalized value
       console.log(`Dropdown value after setting:`, sel.value);
+    } else if(keepUnknown && parseValueToNumber(currentValue) != null) {
+      // A number config.yaml has no name for yet: shown as it is, and written back as it is.
+      const o = document.createElement('option');
+      o.value = normalizedCurrentValue;
+      o.textContent = `Unknown (${normalizedCurrentValue})`;
+      sel.appendChild(o);
+      sel.value = o.value;
     } else {
       console.log(`Current value ${currentValue} (normalized: ${normalizedCurrentValue}) not found in options, clearing`);
       inst.fields[fieldDef.name] = '';
@@ -1533,7 +1549,7 @@ const EDITOR_FIELD_HELP = {
   led_type: 'How the LED is wired.',
   input_type: 'What kind of input this is.',
   display_as: 'How other systems, such as Home Assistant, show it.',
-  ssid: 'The network the device joins.',
+  ssid: 'The network the device joins. Only boards with an ESP32-S3 and PSRAM can do this.',
   password: 'Leave empty for open networks.',
   encryption_type: 'The network\u2019s security.',
   encryption_enabled: 'Require the key for every connection.',
@@ -1641,7 +1657,15 @@ function editorSnapshot(inst) {
 function editorMarkClean() {
   editorBaseline = new Map();
   if (schema && instances.packets) instances.packets.forEach(inst => editorBaseline.set(inst.uid, { pid: inst.pid, fields: editorSnapshot(inst) }));
+  instances.from = bleLib && bleLib.device && { id: bleLib.device.id, name: toolboxDeviceName() };
   updateEditorChanges();
+}
+/** The display the settings on the page were read from or written to, when another one is connected now. */
+function editorOtherDisplay() {
+  const from = instances.from, now = bleLib && bleLib.isConnected && bleLib.device;
+  // Its Bluetooth id tells a display from the next one: names can be missing or the same.
+  if (!from || !now || from.id === now.id) return '';
+  return from.name && from.name !== toolboxDeviceName() ? from.name : 'another display';
 }
 function editorFieldChanged(inst, fieldDef) {
   if (!editorBaseline) return false;
@@ -1677,12 +1701,14 @@ function updateEditorChanges() {
   const storageError = tbStorageConfigError();
   const slideshowError = tbMode === 'edit' ? tbRenderSlideshow() : '';
   const connected = !!(bleLib && bleLib.isConnected);
+  const other = editorOtherDisplay();
   if (storageNotice) {
     storageNotice.textContent = storageError;
     storageNotice.hidden = !storageError;
   }
   if (el) {
     el.textContent = invalid ? invalid + ' field' + (invalid > 1 ? 's need' : ' needs') + ' fixing'
+      : other ? 'These are the settings of ' + other + '.'
       : !editorBaseline ? ''
       : count ? count + (count === 1 ? ' change' : ' changes') + ' in ' + groups.join(', ')
       : '';
@@ -1692,8 +1718,8 @@ function updateEditorChanges() {
   // A button that's busy or showing how the last action went keeps its label until that clears.
   if (btn && !btn.classList.contains('is-busy') && !btn.classList.contains('is-done') && !btn.classList.contains('is-failed')) {
     btn.disabled = !connected || !count || !!(storageError || invalid || slideshowError);
-    // Nothing read yet: the whole configuration gets written, so a change count means nothing.
-    btn.textContent = count && editorBaseline ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
+    // Nothing read from this display yet: the whole configuration gets written, so a change count means nothing.
+    btn.textContent = count && editorBaseline && !other ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
     btn.title = connected ? '' : 'Connect a device first';
   }
   if (typeof tbApplyStandardUi === 'function') tbApplyStandardUi();
@@ -1766,6 +1792,10 @@ function editorAddPacket(pid, fields = {}) {
     while (used.includes(number)) number++;
     // Written as the presets write it: mergeSimpleConfigToFull compares the text.
     inst.fields.instance_number = '0x' + number.toString(16);
+  }
+  // 255 means no pin. An empty field would be written as 0, which is a pin (only on an SD card both mean "not wired").
+  if (!editorIsSdCard(pid, fields.flash_ic_type)) {
+    def.fields.filter(f => editorIsPinField(f) && !/^reserved/i.test(f.name)).forEach(f => { inst.fields[f.name] = '255'; });
   }
   instances.packets.push(inst);
   editorOpenCards.add(inst.uid);
@@ -1978,7 +2008,7 @@ function renderInputsTable(inst, def, onChange) {
   addBtn.className = 'tb-link tb-card-link';
   addBtn.textContent = '+ Add an input';
   const syncAdd = () => { addBtn.hidden = !rows.some(r => r.hidden); };
-  addBtn.onclick = () => { const next = rows.find(r => r.hidden); if (next) { next.hidden = false; const i = next.querySelector('input'); if (i) i.focus(); } syncAdd(); };
+  addBtn.onclick = () => { const next = rows.find(r => r.hidden); if (next) { next.hidden = false; const i = next.querySelector('input'); if (i) { i.focus(); i.select(); } } syncAdd(); };
   syncAdd();
   wrap.appendChild(addBtn);
   return wrap;
@@ -2101,11 +2131,11 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       if (n != null) control.value = String(n);
     } else {
       const dep = f.conditional_enum.depends_on;
-      const refresh = () => updateConditionalEnum(control, f, inst, inst.fields[dep]);
-      refresh();
+      const refresh = (stored) => updateConditionalEnum(control, f, inst, inst.fields[dep], stored);
+      refresh(true);
       body.addEventListener('change', (e) => {
         const r = e.target.closest('.tb-field');
-        if (r && r.dataset.fieldName === dep) refresh();
+        if (r && r.dataset.fieldName === dep) refresh(false);
       });
     }
     control.onchange = () => commit(control.value);
@@ -2131,7 +2161,8 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       const n = parseValueToNumber(raw);
       control.value = n == null ? (raw || '') : String(n);
     }
-    control.oninput = () => commit(control.value);
+    // An emptied pin field means no pin, not pin 0.
+    control.oninput = () => commit(!control.value.trim() && editorIsPinField(f) ? '255' : control.value);
   }
   control.id = id;
   if (opts.compact && f.description) control.title = editorFieldHelp(f);
@@ -3139,9 +3170,12 @@ function isEsp32DriverBoard(board) {
   return !!(board && board.installConfig && board.installConfig.type === 'esp32');
 }
 
-/** ESP32 boards support WiFi transfer (OD_COMM_MODE_WIFI). */
+/**
+ * WiFi transfer (OD_COMM_MODE_WIFI) needs extra memory (PSRAM): of the ESP32 builds, only those for
+ * an S3 with it have WiFi. Their name says so: the "r8" in s3-n16r8.
+ */
 function boardSupportsWifi(board) {
-  return isEsp32DriverBoard(board);
+  return isEsp32DriverBoard(board) && /^s3-n\d+r\d/.test(board.installConfig.board);
 }
 
 const OD_COMM_MODE_WIFI = 0x4;
@@ -4248,10 +4282,13 @@ async function startSimpleAutoInstall() {
       mergeSimpleConfigToFull();
     }
     tbAssertStorageConfig();
+    const connected = !!(bleLib && bleLib.isConnected);   // named on the button, or picked and asked about before
     step(8, 'Choose your display in the list\u2026');
     await connectToBleDevice();
+    if (!connected && typeof tbConfirmPickedDisplay === 'function') await tbConfirmPickedDisplay();
     tbConnectTarget = null;
-    step(30, 'Connected to ' + (toolboxDeviceName() || 'the device') + '\u2026');
+    const name = toolboxDeviceName();   // after the restart the page may no longer know it
+    step(30, 'Connected to ' + (name || 'the device') + '\u2026');
     if (!tbSharedConfig) {
       // Now the firmware version is known: rebuild so a 3.x device gets drive packets and a 2.x one doesn't.
       const avail = tbDisplayAvailability(simpleConfigSelections.display);
@@ -4275,6 +4312,8 @@ async function startSimpleAutoInstall() {
     step(55, 'Writing the settings\u2026');
     const applied = await writeConfigToDevice();
     if (shared && applied) tbSharedSlideshow = { config: shared, model: instances, packets: applied.packets };
+    // As after a write from the editor: nothing of it is unsaved. The editor reads a shared link anew.
+    if (!shared && typeof editorMarkClean === 'function') editorMarkClean();
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
@@ -4286,7 +4325,7 @@ async function startSimpleAutoInstall() {
     configureRunning = false;
     updateLeaveWarning();
     addLog('Setup finished', 'success');
-    showDone('setup');
+    showDone('setup', name);
   } catch (error) {
     configureRunning = false;
     updateProgressBar(0);
@@ -4331,6 +4370,7 @@ function tbWantsKey() {
 /** toolbox-sec2.js: the display was claimed with `keyHex` (already in the key store). */
 function tbOnClaimed(name, keyHex) {
   tbClaimedKeyHex = keyHex || null;
+  tbClaimedName = name;
   lastAutoInstallRedirectKeyHex = null;
   tbRenderDoneKey();
 }
@@ -4354,7 +4394,8 @@ function newSetupKey() {
   crypto.getRandomValues(keyBytes);
   setupKeyHex = Array.from(keyBytes, b => b.toString(16).padStart(2, '0')).join('');
 }
-function showDone(kind) {
+/** The last page. `name`: the display a setup over Bluetooth was made for. */
+function showDone(kind, name) {
   const done = document.getElementById('toolboxDone');
   const title = document.getElementById('tbDoneTitle');
   const text = document.getElementById('tbDoneText');
@@ -4373,6 +4414,8 @@ function showDone(kind) {
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
+    // A shared link sets up one display after the other: never show the key of the one before.
+    if (tbClaimedName !== name) tbClaimedKeyHex = null;
     text.textContent = tbInstallBurned && !tbClaimedKeyHex
       ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.'
       : !tbDeviceSec2() || tbClaimedKeyHex
@@ -4407,7 +4450,8 @@ function resetSetupFlow() {
   if (tbSharedConfig) parseRawBytes(tbSharedConfig);
   resetInstallState();
   updateProgressBar(0);
-  if (bleLib) bleLib.disconnect();
+  // The library keeps the last display, connected or not; its name would be taken for that of the next one.
+  if (bleLib) { bleLib.disconnect(); bleLib.device = null; }
   tbPath = 'usb';
   tbDeviceFromLink = tbLinkDeviceKnown;
   updateSimpleConfigStatus();
@@ -4542,6 +4586,8 @@ function tbPresetFlashPackets(board) {
 
 function mergeSimpleConfigToFull(opts) {
   opts = opts || {};
+  // The options of the setup page may be set for another display: a hardware-only merge leaves them out.
+  const options = !opts.hardwareOnly;
   if (!schema) {
     tbFlash('The configuration schema is still loading.');
     return;
@@ -4561,7 +4607,7 @@ function mergeSimpleConfigToFull(opts) {
   // Add system_config packet if driver board is selected
   if (simpleConfigSelections.driverBoard) {
     const systemFields = { ...simpleConfigSelections.driverBoard.systemConfig };
-    if (isWifiEnabledInUi()) {
+    if (options && isWifiEnabledInUi()) {
       const modesRaw = systemFields.communication_modes;
       let modes = 0x1;
       if (typeof modesRaw === 'number') modes = modesRaw;
@@ -4653,7 +4699,7 @@ function mergeSimpleConfigToFull(opts) {
       }
     }
     if (isEsp32DriverBoard(simpleConfigSelections.driverBoard)) {
-      powerOptionFields.deep_sleep_time_seconds = String(getEspDeepSleepSeconds());
+      powerOptionFields.deep_sleep_time_seconds = String(options ? getEspDeepSleepSeconds() : 0);
     }
     
     const existingPowerOption = instances.packets.find(p => p.pid === '4');
@@ -4696,7 +4742,7 @@ function mergeSimpleConfigToFull(opts) {
     ledFields.led_flags = withFlagBit(
       ledFields.led_flags,
       OD_LED_FLAG_BUTTON_PRESS,
-      isLedButtonPressEnabledInUi()
+      options && isLedButtonPressEnabledInUi()
     );
     const existingLed = instances.packets.find(p => p.pid === '33' && p.fields.instance_number === '0x0');
     if (existingLed) {
@@ -4800,7 +4846,7 @@ function mergeSimpleConfigToFull(opts) {
     buzzerFields.flags = withFlagBit(
       buzzerFields.flags,
       OD_BUZZER_FLAG_BUTTON_PRESS,
-      isBuzzerButtonPressEnabledInUi()
+      options && isBuzzerButtonPressEnabledInUi()
     );
     const existingBuzzer = instances.packets.find(p => p.pid === '41' && p.fields.instance_number === '0x0');
     if (existingBuzzer) {
@@ -5130,6 +5176,12 @@ function showScreen(name, opts) {
   document.body.dataset.tbScreen = name;
   document.querySelectorAll('#simpleConfigPanel .tb-screen').forEach(sec => { sec.hidden = sec.dataset.screen !== name; });
   if (name === 'start' && bleLib && (bleLib.isConnected || bleLib.autoReconnectEnabled) && !configureRunning) bleLib.disconnect();
+  // The setup installs on the display on the cable: let go of one that Bluetooth still knows, connected or not,
+  // and of one that was updated before.
+  if (name === 'firmware' && tbMode === 'setup') {
+    if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
+    if (bleLib && bleLib.device) { bleLib.disconnect(); bleLib.device = null; }
+  }
   const order = tbScreenOrder();
   const current = order.indexOf(name === 'parts' ? 'device' : name);
   // Done is the end state, not a step to count.
@@ -5625,7 +5677,7 @@ async function tbConnectBluetooth() {
     // Running OpenDisplay but never set up: all that's missing is the hardware.
     instances = { packets: [] };
     editorBaseline = null;
-    showScreen(tbDeviceFromLink ? 'settings' : 'device');
+    showScreen(tbDeviceFromLink && simpleConfigSelections.driverBoard ? 'settings' : 'device');
   } else {
     say(result === 'locked' ? 'This display is locked with an encryption key. Connect again and enter the key when asked.' : 'Couldn\u2019t read its settings. Keep it close and try again.', 'error');
     if (bleLib && bleLib.isConnected) bleLib.disconnect();
@@ -5971,7 +6023,9 @@ function renderDeviceHome() {
     });
   }
   renderFacts(document.getElementById('tbHomeFacts'), tbConfigFacts());
-  const key = configKeyHex();
+  // Only firmware 2.x needs its key in the link: the BLE Tester reads a firmware 3 key from this
+  // browser's key store.
+  const key = tbDeviceGeneration() === 'v2' ? configKeyHex() : '';
   const params = new URLSearchParams();
   params.set('device', name || 'OD');
   if (key) params.set('key', key);
@@ -5995,13 +6049,17 @@ function populateEditorPresetSelect() {
     if (!t) return;
     applySimpleSelection(t);
     // Replace only what a board/display/power preset owns; keep everything else the user has
-    // (Wi-Fi, security, Find My, action table, unknown packets). Drive packets are replaced by
+    // (Wi-Fi, security, Find My, action table, unknown packets), and put the user's own values
+    // into the new packets (name, Wi-Fi on, deep sleep). Drive packets are replaced by
     // mergeSimpleConfigToFull itself.
     const presetOwned = new Set(['1', '2', '4', '32', '33', '35', '36', '37', '40', '41', '42', '43', '44']);
     const before = instances.packets;
+    const was = OpenDisplayV3.identifyPreset(before, simpleConfigPresets);
+    const same = was.driverBoard === simpleConfigSelections.driverBoard && was.display === simpleConfigSelections.display;
     instances.packets = before.filter(p => !presetOwned.has(String(p.pid))).map(p => ({ ...p, fields: { ...p.fields } }));
     try {
       mergeSimpleConfigToFull({ hardwareOnly: true });
+      tbKeepUserChoices(before, same);
       tbAssertStorageConfig();
     } catch (e) {
       instances.packets = before;
@@ -6025,7 +6083,7 @@ function initToolboxUi() {
     tbPath = 'usb';
     // Settings read from another display are not for this one; a draft made without a display stays.
     if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
-    showScreen(tbDeviceFromLink ? 'firmware' : 'device');
+    showScreen(tbDeviceFromLink && simpleConfigSelections.driverBoard ? 'firmware' : 'device');
   };
   document.getElementById('tbHomeEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('tbHomeDisconnectBtn').onclick = () => showScreen('start');
@@ -6033,6 +6091,8 @@ function initToolboxUi() {
   document.getElementById('tbHomeUpdateBtn').onclick = () => {
     // Stay connected: Back returns to this page. The install restarts the device, which ends the connection anyway.
     tbPath = 'usb';
+    // Its name can be lost during the install: drop settings saved from another display while it is known.
+    if (typeof tbBackupForConnected === 'function') tbLastBackup = tbBackupForConnected();
     tbDeviceFromLink = !!simpleConfigSelections.driverBoard;
     setMode('update', { push: true });
     // One history entry for this detour, so Back returns straight to the device's page.
@@ -6045,7 +6105,15 @@ function initToolboxUi() {
     showScreen('device');
   };
   document.getElementById('tbNoUsbContinueBtn').onclick = () => showScreen('settings');
-  document.getElementById('tbGoUpdateBtn').onclick = () => setMode('update', { push: true });
+  document.getElementById('tbGoUpdateBtn').onclick = () => {
+    // This can be another display than the last one: neither its saved settings nor its name count here.
+    if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
+    if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
+    // Nor the settings that were read from it: an update that erases would set this one up with them.
+    if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
+    if (bleLib) { bleLib.disconnect(); bleLib.device = null; }
+    setMode('update', { push: true });
+  };
   document.getElementById('tbGoSetupBtn').onclick = () => setMode('setup', { push: true });
   document.getElementById('tbGoEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('editorBackBtn').onclick = () => {
@@ -6075,6 +6143,12 @@ function initToolboxUi() {
   document.getElementById('editorReadBtn').onclick = () => editorReadConfig();
   document.getElementById('editorWriteBtn').onclick = async () => {
     const btn = document.getElementById('editorWriteBtn');
+    const other = editorOtherDisplay(), name = toolboxDeviceName() || 'this display';
+    if (other && !(await tbAskMigration({
+      title: 'Replace the settings of ' + name + '?',
+      text: 'The settings on this page are from ' + other + '. If you write them, the settings of ' + name + ' are lost.',
+      okLabel: 'Replace them'
+    })).ok) return;
     tbSetBusy(btn, 'Writing\u2026');
     tbRenderSlideshow();
     tbDeviceBusy(true);
