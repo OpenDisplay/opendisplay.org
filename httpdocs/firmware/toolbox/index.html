@@ -708,6 +708,7 @@ let lastAutoInstallRedirectKeyHex = null;
 // Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
 // screen; never put in a link (the BLE Tester reads it from this browser's key store).
 let tbClaimedKeyHex = null;
+let tbClaimedName = '';   // the display that key belongs to
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -4251,7 +4252,8 @@ async function startSimpleAutoInstall() {
     step(8, 'Choose your display in the list\u2026');
     await connectToBleDevice();
     tbConnectTarget = null;
-    step(30, 'Connected to ' + (toolboxDeviceName() || 'the device') + '\u2026');
+    const name = toolboxDeviceName();   // after the restart the page may no longer know it
+    step(30, 'Connected to ' + (name || 'the device') + '\u2026');
     if (!tbSharedConfig) {
       // Now the firmware version is known: rebuild so a 3.x device gets drive packets and a 2.x one doesn't.
       const avail = tbDisplayAvailability(simpleConfigSelections.display);
@@ -4286,7 +4288,7 @@ async function startSimpleAutoInstall() {
     configureRunning = false;
     updateLeaveWarning();
     addLog('Setup finished', 'success');
-    showDone('setup');
+    showDone('setup', name);
   } catch (error) {
     configureRunning = false;
     updateProgressBar(0);
@@ -4331,6 +4333,7 @@ function tbWantsKey() {
 /** toolbox-sec2.js: the display was claimed with `keyHex` (already in the key store). */
 function tbOnClaimed(name, keyHex) {
   tbClaimedKeyHex = keyHex || null;
+  tbClaimedName = name;
   lastAutoInstallRedirectKeyHex = null;
   tbRenderDoneKey();
 }
@@ -4354,7 +4357,8 @@ function newSetupKey() {
   crypto.getRandomValues(keyBytes);
   setupKeyHex = Array.from(keyBytes, b => b.toString(16).padStart(2, '0')).join('');
 }
-function showDone(kind) {
+/** The last page. `name`: the display a setup over Bluetooth was made for. */
+function showDone(kind, name) {
   const done = document.getElementById('toolboxDone');
   const title = document.getElementById('tbDoneTitle');
   const text = document.getElementById('tbDoneText');
@@ -4373,6 +4377,8 @@ function showDone(kind) {
     if (typeof tbRenderUpdateRestoreStep === 'function') tbRenderUpdateRestoreStep();
   } else {
     title.textContent = tbSharedConfig ? 'Configuration applied' : 'Your display is set up';
+    // A shared link sets up one display after the other: never show the key of the one before.
+    if (tbClaimedName !== name) tbClaimedKeyHex = null;
     text.textContent = tbInstallBurned && !tbClaimedKeyHex
       ? 'The settings were installed with the firmware and apply when it starts. It has no key, so anyone nearby can change it. To claim it later, choose Claim a display.'
       : !tbDeviceSec2() || tbClaimedKeyHex
