@@ -942,8 +942,17 @@
           selectedElementIndex: selectedElementIndex
         };
         localStorage.setItem('opendisplay_designer', JSON.stringify(data));
+        // After "Share Design" the address holds an older design, and a reload would show that one.
+        removeDesignFromURL();
       } catch (e) {
       }
+    }
+
+    function removeDesignFromURL() {
+      const url = new URL(window.location);
+      if (!url.searchParams.has('design')) return;
+      url.searchParams.delete('design');
+      window.history.replaceState({}, '', url);
     }
 
     function loadFromLocalStorage() {
@@ -3924,9 +3933,7 @@
         renderPreview();
         updateYAML();
 
-        const url = new URL(window.location);
-        url.searchParams.delete('design');
-        window.history.replaceState({}, '', url);
+        removeDesignFromURL();
         return true;
       } catch (e) {
         alert('Failed to load design from URL: ' + e.message);
