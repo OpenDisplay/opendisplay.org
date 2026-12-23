@@ -82,8 +82,10 @@ test('keyFromText finds the key in what people paste, keyProblem says what is wr
   const s = mk();
   s.promote('OD1', A, { uid: '0102030405060708' }); s.addCandidate('OD1', B);
   const backup = s.exportText('OD1');
-  for (const text of [A, ' ' + A.toUpperCase() + ' ', A.replace(/(..)/g, '$1:'), A.replace(/(.{8})/g, '$1-'), '0x' + A, '"' + A + '"', 'Key: ' + A, 'key:' + A, 'Key: ' + A.replace(/(.{4})/g, '$1 '),
-    backup, backup.replace(/\n/g, ' '), 'Key: ' + A + '\nPossible key: ' + B, 'https://opendisplay.org/firmware/toolbox/?device=OD1&key=' + A + '&x=1']) {
+  const inFours = key => key.replace(/(.{4})/g, '$1 ');
+  for (const text of [A, ' ' + A.toUpperCase() + ' ', A.replace(/(..)/g, '$1:'), A.replace(/(.{8})/g, '$1-'), '0x' + A, '"' + A + '"', 'Key: ' + A, 'key:' + A, 'Key: ' + inFours(A),
+    backup, backup.replace(/\n/g, ' '), 'Key: ' + A + '\nPossible key: ' + B,
+    'Key: ' + inFours(A) + '\nPossible key: ' + B, 'Key: ' + inFours(A) + '\nPossible key: ' + inFours(B), 'https://opendisplay.org/firmware/toolbox/?device=OD1&key=' + A + '&x=1']) {
     assert.equal(KS.keyFromText(text), A, text);
     assert.equal(KS.keyProblem(text), '', text);
   }

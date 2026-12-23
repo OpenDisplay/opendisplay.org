@@ -46,7 +46,7 @@
   const afterLabel = text => String(text || '').replace(/^.*key:/is, '');   // 'Key: ab12' -> ' ab12'
   /** The key in a text somebody typed or pasted: the key alone, or a longer text with it (a key backup: its first key). Else null. */
   function keyFromText(text) {
-    const m = /(?:^|[^0-9a-z])(?:0x)?([0-9a-f]{32})(?![0-9a-z])/i.exec(String(text || ''));
+    const m = /(?:^|[^0-9a-z])(?:0x)?((?:[0-9a-f]{2}[\s:-]*){15}[0-9a-f]{2})(?![0-9a-z])/i.exec(String(text || ''));
     return normKey(m && m[1]) || normKey(afterLabel(text));
   }
   /** What to tell the user about a text without a key; '' when it has one. */
