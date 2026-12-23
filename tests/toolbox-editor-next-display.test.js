@@ -30,10 +30,11 @@ tbAskMigration = async question => { radio.asked.push(question); return { ok: ra
 /** The editor and two displays: OD111111 is set up as "Kitchen", OD222222 as "Office". */
 async function openEditor() {
   const radio = { next: '', stored: {}, writes: [], asked: [], answer: true };
-  const page = await loadPage('firmware/toolbox/index.html', { globals: { fetch, radio,
+  const page = await loadPage('firmware/toolbox/index.html', { globals: { fetch, radio, history: { replaceState() {}, pushState() {} },
     navigator: { userAgent: 'node', bluetooth: { getAvailability: async () => true, addEventListener() {}, requestDevice() {} } } } });
   const settled = async () => { for (let i = 0; i < 10; i++) await page.settled(); };
   await settled();
+  page.$('#tbStartOptions').prepend = () => {};   // the start page puts its first choice on top; the stand-in DOM cannot
   page.run(LIBRARY);
   const settingsOf = (board, name) => page.run(`applySimpleSelection({ driverBoardId: '${board}', displayId: 'ep75-800x480', powerId: 'battery-2000' });
     instances = { packets: [] }; mergeSimpleConfigToFull();
@@ -73,6 +74,27 @@ test('the settings of one display are gone when the next one has none or cannot 
     e.radio.stored.OD222222 = office;
     await e.press('editorReadBtn');
     assert.equal(e.shown(), 'Office');
+  }
+});
+
+test('nor does the editor make new settings of its hardware for the next one', async () => {
+  for (const [says, answer] of Object.entries(UNREADABLE)) {
+    const e = await openEditor();
+    e.radio.stored.OD222222 = answer;
+    await e.connect('OD111111');
+    e.page.run('renderDeviceHome()');   // the page of a display takes over its hardware
+    assert.equal(e.page.$('#driverBoardSelect').value, 'ee04');
+    await e.disconnect();
+    await e.connect('OD222222');
+    e.page.run("setMode('setup', { fromHistory: true }); setMode('edit', { fromHistory: true })");   // Back, and forward again
+    assert.deepEqual([e.cards(), e.writeButton()], [0, 'off'], says);
+    assert.deepEqual(['driverBoardSelect', 'displaySelect', 'powerSelect'].map(id => e.page.$('#' + id).value), ['', '', ''], says);
+    // Back on the start page it has to ask which device it is, also if the link of the page had said it.
+    for (const start of answer.noConfig ? ['tbStartUsbBtn', 'tbStartBleBtn'] : ['tbStartUsbBtn']) {
+      e.page.run("tbDeviceFromLink = true; setMode('setup', { fromHistory: true })");
+      await e.press(start);
+      assert.equal(e.page.run('tbScreen'), 'device', start);
+    }
   }
 });
 
