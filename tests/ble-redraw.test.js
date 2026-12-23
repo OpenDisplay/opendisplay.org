@@ -1,8 +1,10 @@
 // Connecting while the display redraws its panel (about 30 s on a colour panel). Measured on an
 // EN04 with a 7.3" Spectra 6 panel: it takes commands meanwhile, answers none, and answers them all
 // in order once it is done. The page must not take that silence for old firmware, and must not ask
-// anything before the late answers are in. Runs the real ble-common.js and sec2-page.js against the
-// reference device. Host-tested only: no Bluetooth here.
+// anything before the late answers are in. After a claim, BG22 and Telink firmware puts its picture
+// back without holding the commands of a new connection: it drops them, and answers only the security
+// status (shared/core/od_ble_claim_service.c, od_bc_route). Runs the real ble-common.js and
+// sec2-page.js against the reference device. Host-tested only: no Bluetooth here.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,13 +22,13 @@ const SPEED = 100;   // the pages' fixed waits, divided by this
 const wait = ms => new Promise(r => setTimeout(r, ms / SPEED));
 const UID = S.hexToBytes('0102030405060708');
 const KEY = new Uint8Array(16).fill(0x42);
-const VERSION = '0043', CONFIG = '0040';
+const VERSION = '0043', CONFIG = '0040', STATUS = '0054';
 const WAITING = /probably redrawing/;
 
 /** A display as Web Bluetooth shows it; `firmware.receive(frame)` gives its answers. */
 function display(name, firmware) {
   const lost = new Set(), listeners = new Set(), held = [];
-  const d = { id: name, name, sent: [], redrawing: false,
+  const d = { id: name, name, sent: [], redrawing: false, restoring: false,
     addEventListener: (type, fn) => lost.add(fn), removeEventListener: (type, fn) => lost.delete(fn) };
   const answer = async frame => {
     for (const reply of await firmware.receive(frame)) {
@@ -41,6 +43,7 @@ function display(name, firmware) {
     async writeValueWithoutResponse(data) {
       const frame = Uint8Array.from(data);
       d.sent.push(Buffer.from(frame).toString('hex'));
+      if (d.restoring && frame[1] !== 0x54) return;
       if (d.redrawing) held.push(frame); else await answer(frame);
     }
   };
@@ -110,7 +113,7 @@ test('a claimed display known to this browser: the page waits for the redraw, th
   d.redrawing = true;
   const connecting = p.connect(d);
   await wait(30000);
-  assert.deepEqual(d.sent, [VERSION, CONFIG], 'nothing else is asked meanwhile');
+  assert.deepEqual(d.sent, [VERSION, CONFIG, STATUS], 'nothing else is asked meanwhile');
   assert.deepEqual(p.seen, []);
   assert.match(p.status.at(-1), WAITING);
   await d.done();
@@ -139,6 +142,39 @@ test('the page starts only after the last chunk of the late config', async () =>
   await d.done();
   await connecting;
   assert.deepEqual(p.seen, ['connect v1']);
+  assert.deepEqual(p.stray, []);
+});
+
+test('a display that drops the questions while it puts its picture back after a claim is asked again', async () => {
+  for (const [firmware, keys, login] of [[new RefDevice({ uid: UID }), [], 'open'], [claimed(), [KEY], 'sec2']]) {
+    const p = page({ keys }), d = display('OD1', firmware);
+    d.restoring = true;
+    const connecting = p.connect(d);
+    await wait(25000);
+    assert.match(p.status.at(-1), WAITING);
+    assert.deepEqual(p.seen, []);
+    d.restoring = false;
+    const asked = d.sent.length;
+    assert.equal(await connecting, true);
+    assert.equal(d.sent[asked], VERSION, 'asked again soon, not given up minutes later');
+    assert.deepEqual(p.seen, ['connect ' + login]);
+    assert.equal(p.status.at(-1), 'Connected');
+    assert.deepEqual(p.stray, []);
+  }
+});
+
+test('the late security status may come between two chunks of the late config', async () => {
+  const old = oldFirmware({ version: [3, 5, 0], bytes: 250 }), chunks = await old.receive([0x00, 0x40]);
+  const p = page(), d = display('OD1', { async receive(f) {
+    if (f[1] === 0x54) return [[0x00, 0x54, ...new Array(17).fill(0)], ...chunks.slice(1)];
+    return f[1] === 0x40 ? chunks.slice(0, 1) : old.receive(f);
+  } });
+  p.ble.constructor.secureOnConnect = null;   // no login here
+  d.redrawing = true;
+  const connecting = p.connect(d);
+  await wait(30000);
+  await d.done();
+  assert.equal(await connecting, true);
   assert.deepEqual(p.stray, []);
 });
 
@@ -186,7 +222,7 @@ test('disconnecting during the redraw ends the wait, and another display can be 
   await wait(5000);
   assert.deepEqual(p.seen, ['disconnect', 'connect v1']);
   assert.equal(p.ble.device, b);
-  assert.deepEqual(a.sent, [VERSION, CONFIG]);
+  assert.deepEqual(a.sent, [VERSION, CONFIG, STATUS]);
 });
 
 test('inside a secure session only the version is asked: an unsealed config read would be refused', async () => {

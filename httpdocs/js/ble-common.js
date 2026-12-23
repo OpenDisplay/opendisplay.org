@@ -1126,6 +1126,7 @@ class OpenDisplayBLE {
     let wake = null, stopped = false;
     const own = this._firstAnswer = {
       device,
+      takes: [0x43, 0x40],
       take: bytes => { answers.push(Uint8Array.from(bytes)); wake?.(); },
       stop: () => { stopped = true; wake?.(); }
     };
@@ -1136,6 +1137,13 @@ class OpenDisplayBLE {
       if (answers.length || stopped) wake();
     });
     const ask = command => this.writeCommandValue(Uint8Array.of(0x00, command));
+    /** It dropped the questions: ask for the version until it answers. */
+    const askAgain = async () => {
+      for (let left = DIRECT_WRITE_REFRESH_TIMEOUT_MS; left > 0 && !stopped; left -= FIRST_ANSWER_TIMEOUT_MS) {
+        await ask(0x43);
+        if (await next(FIRST_ANSWER_TIMEOUT_MS)) return;
+      }
+    };
     const work = async () => {
       await ask(0x43);
       let answer = await next(FIRST_ANSWER_TIMEOUT_MS);
@@ -1150,18 +1158,31 @@ class OpenDisplayBLE {
         const why = 'The display does not answer yet. It is probably redrawing, which can take a minute.';
         this.log(why, 'info');
         this.setStatus(why, true);
+        // After a claim, BG22 and Telink firmware puts its picture back and drops what a new
+        // connection asks meanwhile, except the security status. That answer then comes first.
+        if (askConfig) {
+          own.takes.push(0x54);
+          await ask(0x54);
+        }
         answer = await next(DIRECT_WRITE_REFRESH_TIMEOUT_MS);
+        const dropped = answer?.[1] === 0x54;
+        if (dropped) await askAgain();
         if (!stopped) this.setStatus('Connected', true);
+        if (dropped) return;
       }
       if (!askConfig) return;
       // Nobody uses this config, but its last chunk must be in before the page asks anything.
+      let owed = own.takes.includes(0x54);                      // the security status is still to come
       for (let left = 0; answer; answer = await next(CONFIG_READ_CHUNK_TIMEOUT_MS)) {
+        if (answer[1] === 0x54) owed = false;
         if (answer[1] !== 0x40) continue;                       // the version, answered late
-        if (answer[0] !== 0x00 || answer.length < 5) return;   // refused, or none stored
+        if (answer[0] !== 0x00 || answer.length < 5) break;    // refused, or none stored
         if (answer[2] === 0 && answer[3] === 0) left = (answer[4] | (answer[5] << 8)) - (answer.length - 6);
         else left -= answer.length - 4;
-        if (left <= 0) return;
+        if (left <= 0) break;
       }
+      // It was asked last. Firmware before 3.0 does not know it.
+      if (answer && owed) await next(FIRST_ANSWER_TIMEOUT_MS / 2);
     };
     device.addEventListener('gattserverdisconnected', own.stop);
     own.promise = work()
@@ -2593,7 +2614,7 @@ class OpenDisplayBLE {
     if (!value || value.byteLength === 0) return;
     
     let bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    if (this._firstAnswer && (bytes[0] === 0x00 || bytes[0] === 0xFF) && (bytes[1] === 0x43 || bytes[1] === 0x40)) {
+    if (this._firstAnswer && (bytes[0] === 0x00 || bytes[0] === 0xFF) && this._firstAnswer.takes.includes(bytes[1])) {
       this._firstAnswer.take(bytes);
       return;
     }
