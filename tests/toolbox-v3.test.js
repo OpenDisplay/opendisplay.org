@@ -955,7 +955,7 @@ function makeStorageWorld(page = {}, driveDoc = drive) {
     'crc16ccitt', 'crc16ccittOpenDisplayOuter', 'bytesToHex', 'hexPad',
     'collectPacketBytes', 'writeConfig', 'writeConfigToDevice', 'exportJsonConfig', 'shareEditorConfig',
     'tbSlideshowPackets', 'tbPrepareSlideshowCommit', 'tbCommitSlideshow',
-    'editorAddPacket', 'editorRemovePacket', 'renderEditorField', 'editorValidate', 'updateEditorChanges',
+    'editorAddPacket', 'editorIsPinField', 'editorRemovePacket', 'renderEditorField', 'editorValidate', 'updateEditorChanges',
     'importJsonConfig', 'parseRawBytes', 'renderBuilderFromInstances', 'readDeviceConfig', 'refreshEditorBytes',
     'populateEditorPresetSelect', 'startSimpleAutoInstall', 'shareSimpleConfig', 'renderEditor',
     'editorPacketLabel', 'schemaPacketDef', 'schemaFieldDef', 'updateEditorDeviceBar',
