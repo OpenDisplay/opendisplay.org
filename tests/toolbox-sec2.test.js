@@ -695,6 +695,35 @@ test('Toolbox Security recovers an exhausted pass with a replacement key', async
   assert.equal(w.ble.sec2Link.sealed, true);
 });
 
+/** Enter in the text field of a dialog, as the browser handles it: it sends the form, which closes the dialog. */
+function pressEnter(dlg, value) {
+  setImmediate(() => {
+    const all = dlg.all(), form = all.find(x => x.tag === 'form');
+    all.find(x => x.tag === 'input' && x.type === 'text').value = value;
+    let closes = form.method === 'dialog';
+    form.onsubmit?.({ preventDefault() { closes = false; } });
+    if (closes) dlg.close();
+  });
+  return { manual: true };
+}
+for (const [what, saved, typed, logins] of [
+  ['the key of a claimed display', [], '42'.repeat(16), 1],
+  ['a replacement for a saved key', ['ab'.repeat(16)], '42'.repeat(16), 2],
+  ['nothing, to try the saved key again', ['ab'.repeat(16)], '', 2]
+]) test('Enter in a key dialog is the same as its main button: ' + what, async () => {
+  const dev = new RefDevice({ kDev: S.u8('42'.repeat(16)) });
+  const w = world({ dev, answers: [dlg => pressEnter(dlg, typed)] });
+  for (const k of saved) w.TbSec2.keyStore().addCandidate(NAME, k);
+  let tried = 0;
+  const receive = dev.receive.bind(dev);
+  dev.receive = f => { if (f[1] === S.OP.AUTH && f[2] === S.AUTH_SUB.HELLO) tried++; return receive(f); };
+  const connected = await Promise.race([w.connect().then(() => true), new Promise(r => setTimeout(r, 500, false))]);
+  assert.equal(connected, true, 'the page still waits for an answer');
+  assert.equal(w.shown.length, 1);
+  assert.equal(tried, logins);
+  assert.equal(w.ble.sec2Link.sealed, !!typed);
+});
+
 test('Toolbox pause cannot bypass the per-link limit or replace the frozen pass', async () => {
   const key = '42'.repeat(16);
   const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ button: 'recover' })] });
