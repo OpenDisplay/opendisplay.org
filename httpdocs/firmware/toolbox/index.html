@@ -813,7 +813,7 @@ function updateEditorDeviceBar() {
   if (readBtn) readBtn.disabled = !connected;
   const statusEl = document.getElementById('statusText');
   if (connected && statusEl && /^Connect/.test(statusEl.textContent)) {
-    statusEl.textContent = editorBaseline ? 'Configuration read from the device.' : '';
+    statusEl.textContent = editorBaseline && !editorOtherDisplay() ? 'Configuration read from the device.' : '';
   }
   if (!connected) {
     const nc = document.getElementById('editorNotConfigured');
@@ -1031,6 +1031,8 @@ async function editorReadConfig() {
   });
   tbDeviceBusy(false);
   tbClearBusy(readBtn, result === 'ok' ? { ok: true, label: 'Read' } : { ok: false, label: 'Failed' });
+  // The settings of the display before must not stay under the name of this one. Unsaved work stays; writing it asks.
+  if (result !== 'ok' && editorOtherDisplay() && !editorChangeSummary().count) clearBuilder();
   if (notConfigured) notConfigured.hidden = result !== 'empty';
   if (result === 'ok' && typeof tbMigrateIfNeeded === 'function') void tbMigrateIfNeeded();
   if (status) {
@@ -1641,7 +1643,12 @@ function editorSnapshot(inst) {
 function editorMarkClean() {
   editorBaseline = new Map();
   if (schema && instances.packets) instances.packets.forEach(inst => editorBaseline.set(inst.uid, { pid: inst.pid, fields: editorSnapshot(inst) }));
+  instances.from = toolboxDeviceName();
   updateEditorChanges();
+}
+/** The display the settings on the page were read from or written to, when another one is connected now. */
+function editorOtherDisplay() {
+  return bleLib && bleLib.isConnected && instances.from && instances.from !== toolboxDeviceName() ? instances.from : '';
 }
 function editorFieldChanged(inst, fieldDef) {
   if (!editorBaseline) return false;
@@ -1677,12 +1684,14 @@ function updateEditorChanges() {
   const storageError = tbStorageConfigError();
   const slideshowError = tbMode === 'edit' ? tbRenderSlideshow() : '';
   const connected = !!(bleLib && bleLib.isConnected);
+  const other = editorOtherDisplay();
   if (storageNotice) {
     storageNotice.textContent = storageError;
     storageNotice.hidden = !storageError;
   }
   if (el) {
     el.textContent = invalid ? invalid + ' field' + (invalid > 1 ? 's need' : ' needs') + ' fixing'
+      : other ? 'These are the settings of ' + other + '.'
       : !editorBaseline ? ''
       : count ? count + (count === 1 ? ' change' : ' changes') + ' in ' + groups.join(', ')
       : '';
@@ -1692,8 +1701,8 @@ function updateEditorChanges() {
   // A button that's busy or showing how the last action went keeps its label until that clears.
   if (btn && !btn.classList.contains('is-busy') && !btn.classList.contains('is-done') && !btn.classList.contains('is-failed')) {
     btn.disabled = !connected || !count || !!(storageError || invalid || slideshowError);
-    // Nothing read yet: the whole configuration gets written, so a change count means nothing.
-    btn.textContent = count && editorBaseline ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
+    // Nothing read from this display yet: the whole configuration gets written, so a change count means nothing.
+    btn.textContent = count && editorBaseline && !other ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
     btn.title = connected ? '' : 'Connect a device first';
   }
   if (typeof tbApplyStandardUi === 'function') tbApplyStandardUi();
@@ -6075,6 +6084,12 @@ function initToolboxUi() {
   document.getElementById('editorReadBtn').onclick = () => editorReadConfig();
   document.getElementById('editorWriteBtn').onclick = async () => {
     const btn = document.getElementById('editorWriteBtn');
+    const other = editorOtherDisplay(), name = toolboxDeviceName() || 'this display';
+    if (other && !(await tbAskMigration({
+      title: 'Replace the settings of ' + name + '?',
+      text: 'The settings on this page are from ' + other + '. If you write them, the settings of ' + name + ' are lost.',
+      okLabel: 'Replace them'
+    })).ok) return;
     tbSetBusy(btn, 'Writing\u2026');
     tbRenderSlideshow();
     tbDeviceBusy(true);

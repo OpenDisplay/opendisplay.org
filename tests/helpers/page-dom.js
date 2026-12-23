@@ -14,7 +14,7 @@ const MAX_OPS = 200000;
 class El {
   constructor(page, tag) {
     Object.assign(this, { page, tag, childNodes: [], parentNode: null, attrs: {}, listeners: {}, dataset: {}, ops: [] });
-    this.style = { setProperty(k, v) { this[k] = v; } };
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     this.checked = this.disabled = this.hidden = false;
   }
 
@@ -49,6 +49,8 @@ class El {
     return c;
   }
   appendChild(c) { return this.insertBefore(c, null); }
+  append(...nodes) { nodes.forEach(n => (n instanceof El ? this.appendChild(n) : this.childNodes.push(String(n)))); }
+  replaceChildren(...nodes) { this.childNodes = []; this.append(...nodes); }
   removeChild(c) { this.childNodes = this.childNodes.filter(n => n !== c); return c; }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); this.parentNode = null; }
 
@@ -64,8 +66,15 @@ class El {
     return found;
   }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  closest(sel) {
+    const all = this.page.$$(sel);
+    let e = this;
+    while (e && !all.includes(e)) e = e.parentNode;
+    return e;
+  }
 
   get options() { return this.querySelectorAll('option'); }
+  get selectedOptions() { return this.options.filter(o => o.value === this.value).slice(0, 1); }
   get value() {
     if (this.tag === 'option') return this.attrs.value ?? this.textContent;
     if (this.tag !== 'select') return this.typed ?? this.attrs.value ?? '';
@@ -154,8 +163,9 @@ async function loadPage(file, { search = '', saved = {}, globals = {} } = {}) {
     console: { log() {}, info() {}, warn() {}, error() {} }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
     navigator: { userAgent: 'node' }, location: new URL('https://opendisplay.org/' + file + search), history: { replaceState() {} },
     alert: text => { page.alerts.push(String(text)); }, fetch: () => Promise.reject(new Error('offline')), CanvasRenderingContext2D: class {},
+    Option: function (text, value) { return Object.assign(new El(page, 'option'), { textContent: text, value }); },
     localStorage: { getItem: k => page.storage.get(k) ?? null, setItem: (k, v) => { page.storage.set(k, String(v)); }, removeItem: k => { page.storage.delete(k); } },
-    document: { addEventListener, body, documentElement: body, getElementById: id => body.querySelector('#' + id), createElement: tag => new El(page, tag),
+    document: { addEventListener, body, head: new El(page, 'head'), documentElement: body, getElementById: id => body.querySelector('#' + id), createElement: tag => new El(page, tag),
       querySelector: sel => body.querySelector(sel), querySelectorAll: sel => body.querySelectorAll(sel) },
     ...globals
   });

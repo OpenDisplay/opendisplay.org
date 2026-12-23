@@ -39,7 +39,7 @@ function world() {
   vm.createContext(ctx);
   vm.runInContext([storageSource(), compositionSource(), usbButton].concat([
     'resetSetupFlow', 'readDeviceConfig', 'parseRawBytes', 'crc16ccittOpenDisplayOuter', 'hexPad', 'bytesToHex',
-    'editorMarkClean', 'editorSnapshot', 'editorNormalize'
+    'editorMarkClean', 'editorSnapshot', 'editorNormalize', 'toolboxDeviceName'
   ].map(cut)).join('\n'), ctx);
   return Object.assign(ctx, {
     /** Pick the board and build its settings, as the install and the Set up button do. */
