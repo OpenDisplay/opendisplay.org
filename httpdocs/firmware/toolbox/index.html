@@ -288,7 +288,7 @@
           <details class="tb-fold" id="tbSlideshow" hidden>
             <summary>On-device slideshow</summary>
             <div class="tb-fold__body">
-              <p class="tb-field__hint">First, put images on the tag or its SD card. Use an SD card formatted as FAT32 (MBR).</p>
+              <p class="tb-field__hint" id="tbSlideshowImages">First, put images on the tag or its SD card. Use an SD card formatted as FAT32 (MBR).</p>
               <p id="tbSlideshowCurrent" hidden></p>
               <fieldset class="tb-slideshow-controls" id="tbSlideshowControls" aria-label="Slideshow settings">
                 <div class="tb-fields">
@@ -5414,7 +5414,9 @@ function tbSlideshowFacts(packets, preview) {
   const storedPower = packets.find(p => String(p.pid) === '4' && p.fields)?.fields;
   const powerFields = preview && power ? { ...power.powerOption, ...(target === 'esp32'
     ? { deep_sleep_time_seconds: getEspDeepSleepSeconds() } : {}) } : storedPower;
-  return { target, buttons: OpenDisplaySlideshow.configuredButtons(inputs, target), power: powerFields };
+  const storage = preview ? tbPresetFlashPackets(driverBoard) : packets;
+  const cardSlot = storage.some(p => editorIsSdCard(p.pid, p.fields?.flash_ic_type));
+  return { target, buttons: OpenDisplaySlideshow.configuredButtons(inputs, target), power: powerFields, cardSlot };
 }
 
 function tbSlideshowEntries(entries, draft, buttons) {
@@ -5503,6 +5505,7 @@ function tbRenderSlideshow() {
   const facts = tbSlideshowFacts(packets, preview);
   const draft = instances.slideshow;
   const settings = draft || view.settings;
+  el('tbSlideshowImages').textContent = S.imagesHint(facts);
   el('tbSlideshowControls').disabled = !!table.error || tbSlideshowInfo === null || configureRunning || (editing &&
     (!tbStandardPermissions().configWrite || el('editorWriteBtn').classList.contains('is-busy')));
   const current = el('tbSlideshowCurrent');
