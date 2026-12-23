@@ -4458,8 +4458,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             // quantising to the 4 base inks here and then multi-pass encoding
             // the painted canvas threw away 12 of the 16 colours before the
             // encoder ever saw them.
-            const ditherScheme = previewColorScheme();
             const ditherLib = await OpenDisplayBLE.ditherReady();
+            const ditherScheme = previewColorScheme();   // after the wait: it asks the loaded dither.js
             if (extraOptions.storeTarget && !extraOptions.storeConnectionCurrent()) {
                 extraOptions.onComplete(false, new Error('Connection changed before sending the image.'));
                 return;

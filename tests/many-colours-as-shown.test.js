@@ -37,8 +37,8 @@ async function connected(file, globals = {}) {
 /** How many pixels got another colour than they should. */
 const wrong = (sent, wanted) => sent.filter((colour, i) => colour !== wanted[i]).length;
 
-/** The BLE Tester with a stand-in for dither.js that chooses the colour choose(i) for pixel i. */
-async function tester(choose, dither = { BWRY16: 10, devicePaletteToPalette() {} }) {
+/** The BLE Tester with a stand-in for dither.js that chooses the colour choose(i) for pixel i. `late`: it has loaded only when the upload waits for it. */
+async function tester(choose, dither = { BWRY16: 10, devicePaletteToPalette() {} }, late = false) {
   const page = await connected('firmware/display/index.html', { OpenDisplayDither: { MODES: [], MEASURED: [],
     paletteForPanel: () => null, canonicalScheme: s => s, idealPalette() { throw new Error('no ink readout'); }, paint() {},
     dither: ({ width, height }) => ({ indices: Uint8Array.from({ length: width * height }, (_, i) => choose(i)),
@@ -46,6 +46,7 @@ async function tester(choose, dither = { BWRY16: 10, devicePaletteToPalette() {}
   page.run('applyParsedConfig')(page.settings);
   await page.settled();
   assert.equal(page.run('selectedDriveMode().name'), 'colour16');
+  if (late) page.run('(lib => { delete globalThis.OpenDisplayDither; OpenDisplayBLE.ditherReady = async () => (globalThis.OpenDisplayDither = lib); })(OpenDisplayDither)');
   await page.run('sendDirectWriteAuto()');
   return page;
 }
@@ -53,6 +54,13 @@ async function tester(choose, dither = { BWRY16: 10, devicePaletteToPalette() {}
 test('the BLE Tester sends the colours it has chosen for its preview', async () => {
   const chosen = Array.from({ length: W * H }, (_, i) => i % LAB.length);
   assert.equal(wrong((await tester(i => chosen[i])).sent(), chosen), 0);
+});
+
+test('the same when the picture is sent before dither.js has loaded', async () => {
+  const chosen = Array.from({ length: W * H }, (_, i) => i % LAB.length);
+  const page = await tester(i => chosen[i], undefined, true);
+  assert.equal(wrong(page.sent(), chosen), 0);
+  assert.doesNotMatch(page.$('#logDisplay').textContent, /dither\.js predates/);
 });
 
 test('colours chosen by an outdated dither.js, which knows only the four inks, are not taken as numbers of the mode\'s colours', async () => {
