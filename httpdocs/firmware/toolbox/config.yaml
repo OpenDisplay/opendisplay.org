@@ -1615,7 +1615,8 @@ ble_proto:
           of encryption_enabled flag
       - name: session_timeout_seconds
         size: 2
-        description: Session timeout in seconds (0 = no timeout, session persists until disconnect)
+        description: 'Session timeout in seconds. Firmware 3.0 and newer: 0 = one hour, 1 to 59 count
+          as 60. Firmware 2.x: 0 = no timeout, session persists until disconnect'
       - name: flags
         size: 1
         description: Security flags bitfield

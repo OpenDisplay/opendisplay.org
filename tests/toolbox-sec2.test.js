@@ -505,6 +505,33 @@ test('Low: the Security button reports a failure instead of an unhandled rejecti
   assert.ok(w.flashes.some(m => /link lost/.test(m)));
 });
 
+test('a session whose time is up: the next action logs in again, and nobody reads about a lost key', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+  const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
+    dlg => { assert.match(dlg.text(), /secure session open/); return { button: 'rotate' }; }
+  ] });
+  await w.connect();
+  const blob = P.buildBlob([sysPkt()]);
+  const timeIsUp = () => { w.ble.sec2Link.session.rl.openedAt -= 3700e3; dev.session = null; };
+  timeIsUp();
+  await w.ble.writeConfig(blob);
+  assert.equal(dev.writes, 1);
+  timeIsUp();
+  await w.ble.reboot();
+  assert.equal(dev.log.at(-1), 0x000f);
+  // The display ended the session by itself: the page logs in and writes once more (isAuthError).
+  dev.session = null;
+  await assert.rejects(w.ble.writeConfig(blob), e => w.ble.constructor.isAuthError(e));
+  await w.ctx.ensureAuthenticatedOnDemand();
+  await w.ble.writeConfig(blob);
+  assert.equal(dev.writes, 2);
+  assert.deepEqual(w.flashes, []);
+  timeIsUp();
+  await w.TbSec2.securityMenu();
+  assert.deepEqual(w.flashes, ['Key replaced.']);
+});
+
 test('a binding save goes through the sealed config writer with the live security read view', async () => {
   const kDev = new Uint8Array(16).fill(0x42);
   const sec = { number: 12, type: 0x27, body: new Uint8Array(64) };
