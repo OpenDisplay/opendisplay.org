@@ -88,7 +88,8 @@
   // ---- dialog ------------------------------------------------------------------------------
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
-   * typed value for `input`), null on cancel.
+   * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
+   * value ('' = nothing); the dialog then stays open.
    */
   function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null, code = null }) {
     const doc = root.document;
@@ -105,13 +106,14 @@
       const pre = doc.createElement('pre'); pre.className = 'tb-mono tb-dialog__code'; pre.textContent = code;
       form.appendChild(pre);
     }
-    let inp = null, cb = null;
+    let inp = null, cb = null, err = null;
     if (input) {
       const lab = doc.createElement('label'); lab.className = 'tb-dialog__field'; lab.textContent = input.label || '';
       inp = doc.createElement('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.className = 'tb-mono';
       if (input.inputmode) inp.setAttribute('inputmode', input.inputmode);
       if (input.placeholder) inp.placeholder = input.placeholder;
       lab.appendChild(inp); form.appendChild(lab);
+      err = doc.createElement('p'); err.className = 'tb-field__error'; err.setAttribute('role', 'alert'); form.appendChild(err);
     }
     if (checkbox) {
       const lab = doc.createElement('label'); lab.className = 'tb-switch';
@@ -133,7 +135,10 @@
         el.dataset.id = b.id;
         // A button with run() acts and keeps the dialog open (Copy, Download).
         if (b.run) { el.onclick = () => b.run(el); acts.appendChild(el); continue; }
-        el.onclick = () => done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
+        el.onclick = () => {
+          if (inp && b.primary && (err.textContent = input.check(inp.value))) { inp.focus(); return; }
+          done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
+        };
         acts.appendChild(el);
       }
       dlg.oncancel = e => { if (e && e.preventDefault) e.preventDefault(); done(null); };
@@ -164,11 +169,11 @@
     const name = deviceName();
     const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
       lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
-      input: { label: 'Key', placeholder: '32 hex characters' },
+      input: { label: 'Key', placeholder: '32 hex characters', check: text => (again && !text.trim() ? '' : KS.keyProblem(text)) },
       buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
-    if (again && v && !v.value.trim()) return true;
-    if (!v || !KS.normKey(v.value)) return false;
-    await keyStore().locked(() => keyStore().addCandidate(name, v.value, 'user'));
+    if (!v) return false;
+    const key = KS.keyFromText(v.value);
+    if (key) await keyStore().locked(() => keyStore().addCandidate(name, key, 'user'));
     return true;
   }
 

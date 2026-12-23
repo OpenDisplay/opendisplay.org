@@ -78,6 +78,23 @@ test('a damaged store reads as empty; export text names the device and its keys'
   assert.equal(s.exportText('nope'), null);
 });
 
+test('keyFromText finds the key in what people paste, keyProblem says what is wrong with the rest', () => {
+  const s = mk();
+  s.promote('OD1', A, { uid: '0102030405060708' }); s.addCandidate('OD1', B);
+  const backup = s.exportText('OD1');
+  for (const text of [A, ' ' + A.toUpperCase() + ' ', A.replace(/(..)/g, '$1:'), A.replace(/(.{8})/g, '$1-'), '0x' + A, '"' + A + '"', 'Key: ' + A, 'key:' + A, 'Key: ' + A.replace(/(.{4})/g, '$1 '),
+    backup, backup.replace(/\n/g, ' '), 'Key: ' + A + '\nPossible key: ' + B, 'https://opendisplay.org/firmware/toolbox/?device=OD1&key=' + A + '&x=1']) {
+    assert.equal(KS.keyFromText(text), A, text);
+    assert.equal(KS.keyProblem(text), '', text);
+  }
+  const rule = 'A key has 32 characters (0-9, a-f).';
+  for (const [text, problem] of [['', rule], ['  ', rule], [null, rule], [A.slice(1), rule + ' This one has 31.'], [A + '0', rule + ' This one has 33.'],
+    ['Key: ' + A.slice(1), rule + ' This one has 31.'], ['0x' + A.slice(1), rule + ' This one has 31.'], [A.replace('0', 'O'), rule + ' “O” is not one of them.'], ['OD111111', rule + ' “O” is not one of them.']]) {
+    assert.equal(KS.keyFromText(text), null, text);
+    assert.equal(KS.keyProblem(text), problem, text);
+  }
+});
+
 test('H1: a typed key is tried even when three older candidates exist', () => {
   const s = new KS.KeyStore({ storage: KS.memoryStorage() });
   const n = 'OD1A2B3C';

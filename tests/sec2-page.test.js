@@ -40,12 +40,12 @@ function setup(devOpts, { keys = [], ask = null, recover = null, confirmDowngrad
   };
   const keyStore = new KS.KeyStore({ storage: KS.memoryStorage() });
   for (const k of keys) keyStore.addCandidate(NAME, k);
-  const asked = [];
-  const opts = { keyStore, recover, ask: async again => { asked.push(again); return ask ? ask(again) : null; } };
+  const asked = [], problems = [];
+  const opts = { keyStore, recover, ask: async (again, problem) => { asked.push(again); problems.push(problem); return ask ? ask(again, problem) : null; } };
   if (confirmDowngrade) opts.confirmDowngrade = confirmDowngrade;
   ctx.OD.secureOnConnect = b => Page.secure(b, opts);
   const v1Login = () => written.some(f => f[0] === 0x00 && f[1] === 0x50);
-  return { dev, ble, keyStore, written, logs, asked, v1Login, secure: () => Page.secure(ble, opts) };
+  return { dev, ble, keyStore, written, logs, asked, problems, v1Login, secure: () => Page.secure(ble, opts) };
 }
 
 test('H4: a claimed 3.x device gets a sealed session with the stored key; no v1 login', async () => {
@@ -72,6 +72,26 @@ test('H4: no stored key: the page asks; a wrong key offers explicit recovery, a 
   assert.ok(wrong.ble.sec2Link, 'the link stays attached: nothing speaks v1 to it');
   await assert.rejects(wrong.ble.ensureAuthenticated(() => KEY), /Encryption key required/);
   assert.equal(wrong.v1Login(), false);
+});
+
+test('a pasted key backup is taken as the key; a text that is no key is asked for again, with the reason', async () => {
+  const key = S.bytesToHex(KEY);
+  const backup = setup({ kDev: KEY }, { ask: () => ['OpenDisplay key backup', 'Device: ' + NAME, 'Key: ' + key, 'Anyone with this key can control the display.'].join(' ') });
+  assert.equal(await backup.secure(), 'sec2');
+  assert.deepEqual(backup.asked, [false]);
+
+  const typo = setup({ kDev: KEY }, { ask: (again, problem) => (problem ? key : key.slice(1)) });
+  assert.equal(await typo.secure(), 'sec2');
+  assert.deepEqual(typo.problems, [undefined, 'A key has 32 characters (0-9, a-f). This one has 31.']);
+
+  const given = setup({ kDev: KEY }, { ask: (again, problem) => (problem ? null : 'no idea') });
+  assert.equal(await given.secure(), 'failed');
+  assert.equal(given.asked.length, 2);
+  assert.equal(given.keyStore.hasAnyKey(NAME), false);
+
+  const nothing = setup({ kDev: KEY }, { ask: () => '' });
+  assert.equal(await nothing.secure(), 'failed');
+  assert.equal(nothing.asked.length, 1, 'an empty answer is a no');
 });
 
 test('a refused secure session is explained, without asking for another key', async () => {

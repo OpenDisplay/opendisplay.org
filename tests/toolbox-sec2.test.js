@@ -678,6 +678,46 @@ test('Security offers Claim for an eligible display, and its refused START expla
   assert.equal(ble.isConnected, false);
 });
 
+test('the copied key backup opens a claimed display in another browser', async () => {
+  const kDev = new Uint8Array(16).fill(0x42);
+  let copied = '';
+  const first = world({ dev: new RefDevice({ kDev }), answers: [() => ({ button: 'show' }), dlg => { copied = dlg.all().find(x => x.tag === 'pre').textContent; return { button: 'ok' }; }] });
+  first.TbSec2.keyStore().promote(NAME, S.bytesToHex(kDev));
+  await first.connect();
+  await first.ctx.document.getElementById('tbHomeSecurity').onclick();
+  assert.match(copied, /^OpenDisplay key backup\n/);
+
+  const other = world({ dev: new RefDevice({ kDev }), answers: [() => ({ button: 'ok', value: copied.replace(/\n/g, ' ') })] });   // a text field has one line
+  await other.connect();
+  assert.equal(other.shown.length, 1);
+  assert.equal(other.ble.sec2Link.sealed, true);
+  assert.equal(other.TbSec2.keyStore().get(NAME).confirmed, S.bytesToHex(kDev));
+});
+
+for (const saved of [false, true]) test('a key with a typing mistake leaves the dialog open and says so' + (saved ? ', also for a replacement key' : ''), async () => {
+  const key = '42'.repeat(16);
+  const mistakes = [];
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [dlg => {
+    const find = f => dlg.all().find(f);
+    const field = find(x => x.tag === 'input'), press = () => find(x => x.dataset.id === 'ok').onclick();
+    setImmediate(() => {
+      for (const typed of [key.slice(1), 'O' + key.slice(1)]) {
+        field.value = typed;
+        press();
+        mistakes.push([dlg.open, find(x => x.role === 'alert')?.textContent]);
+      }
+      field.value = key;
+      press();
+    });
+    return { manual: true };
+  }] });
+  if (saved) w.TbSec2.keyStore().addCandidate(NAME, 'ab'.repeat(16));
+  await w.connect();
+  assert.deepEqual(mistakes, [[true, 'A key has 32 characters (0-9, a-f). This one has 31.'], [true, 'A key has 32 characters (0-9, a-f). “O” is not one of them.']]);
+  assert.equal(w.shown.length, 1);
+  assert.equal(w.ble.sec2Link.sealed, true);
+});
+
 test('Toolbox Security recovers an exhausted pass with a replacement key', async () => {
   const key = '42'.repeat(16);
   const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
