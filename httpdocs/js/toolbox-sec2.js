@@ -528,13 +528,29 @@
   root.tbLeaveSetupModeWithoutKey = leaveSetupModeWithoutKey;
 
   async function writeSecretsAfterClaim() {
-    const blob = pendingSecrets;
     const a = await ask({ title: 'Secrets', lines: ['Write the WiFi password and FindMy keys now, encrypted?'],
       buttons: [{ id: 'later', label: 'Later' }, { id: 'ok', label: 'Write them', primary: true }] });
     if (a !== 'ok') return;
     await bleLib.untilAnswering();   // after a claim the display draws its start screen first
-    try { await bleLib.writeConfig(blob); pendingSecrets = null; lastStored = blob; addLog('Secrets written.', 'success'); } catch (e) {
+    let blob = pendingSecrets;
+    try {
+      const stored = await new Promise((resolve, reject) => {
+        bleLib.readConfig((bytes, e) => (e ? reject(e) : resolve(bytes))).catch(reject);
+      });
+      blob = addSecrets(stored, blob);
+    } catch (e) {
+      if (!e.noConfig) {
+        tbFlash('The settings could not be read, so the WiFi password and FindMy keys were not written. Enter them again under Change settings.');
+        return;
+      }
+    }
+    try { await bleLib.writeConfig(blob); pendingSecrets = null; addLog('Secrets written.', 'success'); } catch (e) {
       tbFlash(e.textKey ? txt(e.textKey) : e.message);
+      return;
+    }
+    // The page has the settings from before the claim: its next write would remove the secrets again.
+    if (typeof editorChangeSummary === 'function' && !editorChangeSummary().count) {
+      parseRawBytes(blob); editorMarkClean(); renderEditor();
     }
   }
 
@@ -545,6 +561,27 @@
     if (!w.ok) return null;
     const kept = w.packets.filter(p => p.type !== P.PKT_WIFI && p.type !== P.PKT_FINDMY);
     return P.zeroKeyField(P.buildBlob(kept, { version: blob[2], header: blob.subarray(0, 2) }));
+  }
+  /**
+   * The config the display has now with the WiFi / FindMy packets of `full`, which had to wait for
+   * the claim: the rest of `full` may be out of date. A display without settings gets all of it.
+   */
+  function addSecrets(stored, full) {
+    const now = P.walk(stored), was = P.walk(full);
+    if (!now.ok) throw new Error(now.error);
+    const system = now.packets.find(p => p.type === 0x01), systemWas = was.packets.find(p => p.type === 0x01);
+    if (!system) return full;
+    const late = was.packets.filter(p => p.type === P.PKT_WIFI || p.type === P.PKT_FINDMY);
+    // communication_modes: bit 2 switches WiFi on.
+    if (systemWas && late.some(p => p.type === P.PKT_WIFI)) system.body[2] |= systemWas.body[2] & 0x04;
+    const packets = now.packets.filter(p => !late.some(l => l.type === p.type));
+    for (const p of late) {
+      const at = packets.findIndex(x => x.type > p.type);
+      packets.splice(at < 0 ? packets.length : at, 0, p);
+    }
+    const out = P.buildBlob(packets, { version: stored[2] });
+    out.set(S.u16le(out.length));   // the CRC does not cover the length
+    return out;
   }
   /**
    * Called by the wrapped bleLib.writeConfig before anything is sent. Throws a friendly error

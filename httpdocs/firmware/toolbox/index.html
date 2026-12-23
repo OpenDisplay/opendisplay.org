@@ -4304,6 +4304,8 @@ async function startSimpleAutoInstall() {
     step(55, 'Writing the settings\u2026');
     const applied = await writeConfigToDevice();
     if (shared && applied) tbSharedSlideshow = { config: shared, model: instances, packets: applied.packets };
+    // As after a write from the editor: nothing of it is unsaved. The editor reads a shared link anew.
+    if (!shared && typeof editorMarkClean === 'function') editorMarkClean();
     tbSyncKeyAfterWrite();
     await bleLib.delay(3000);
     step(85, 'Restarting the device\u2026');
