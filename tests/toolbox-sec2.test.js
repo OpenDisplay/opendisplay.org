@@ -860,6 +860,20 @@ test('cancel during connect or service lookup drains only the late selected GATT
   }
 });
 
+test('a browser that is stuck while connecting ends the claim with its advice; other failures are tried again', async () => {
+  for (const [code, attempts] of [['browser_stuck', 1], [undefined, 3]]) {
+    const w = world({ dev: new RefDevice({}), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    let connects = 0;
+    Object.assign(ble, { isConnected: false, maxReconnectAttempts: 2, reconnectDelay: 1 });
+    ble.connectToGATT = async () => { connects++; throw Object.assign(new Error('Restart the browser.'), { code }); };
+    ctx.navigator.bluetooth = { requestDevice: async () => gattDevice(ble) };
+    assert.equal(await ctx.document.getElementById('tbDoneClaim').onclick(), false);
+    assert.equal(connects, attempts);
+    assert.equal(w.flashes.at(-1), 'Restart the browser.');
+  }
+});
+
 test('Start Bluetooth recovers before a gated read, including the third refusal and explicit cancellation', async () => {
   const html = fs.readFileSync(path.join(JS, '../firmware/toolbox/index.html'), 'utf8');
   for (const count of [1, 3, 4]) {

@@ -21,6 +21,12 @@ const ENCRYPTION_OVERHEAD = 31;
 const MAX_ENCRYPTED_PACKET_SIZE = 185;
 const DIRECT_WRITE_CHUNK_UNENCRYPTED = 230;
 
+// Two steps of connecting can wait for ever in the browser. Opening the link: macOS never gives up
+// on a display that is asleep or out of reach (Linux does after 40 s, Windows and Android sooner).
+// Looking for the services: Chrome gets stuck on a link that a stale page still holds.
+const GATT_CONNECT_TIMEOUT_MS = 45000;
+const GATT_SERVICES_TIMEOUT_MS = 20000;
+
 // Timeout (ms) to wait for each config-write ack (0x41/0x42) from the device.
 // The firmware acks every chunk, so this bounds a dead connection per expected reply.
 const CONFIG_WRITE_ACK_TIMEOUT_MS = 15000;
@@ -905,6 +911,16 @@ class OpenDisplayBLE {
     return connecting;
   }
 
+  /** What a step of connecting resolves to, or an error with advice once the browser took longer than ms. */
+  static unlessStuck(step, ms) {
+    const error = new Error('The browser did not get through to the display. Make sure it is on and nearby, '
+      + 'and close other tabs that use it. If that does not help, restart the browser.');
+    Object.assign(error, { code: 'browser_stuck', tbFriendly: true });   // the Toolbox shows it as it is
+    let timer;
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(error), ms); });
+    return Promise.race([step, limit]).finally(() => clearTimeout(timer));
+  }
+
   /**
    * @returns {Promise<boolean>} false when another device or disconnect() took over meanwhile, or
    *   the link dropped before the display answered
@@ -926,7 +942,22 @@ class OpenDisplayBLE {
     };
     const connect = async () => {
       check();
-      const server = await device.gatt.connect();
+      const link = device.gatt.connect();
+      const server = await OpenDisplayBLE.unlessStuck(link, GATT_CONNECT_TIMEOUT_MS).catch(error => {
+        if (error.code === 'browser_stuck') {
+          // Cancel it, and close the link if a browser that cannot cancel still opens it, unless a
+          // newer attempt uses it. Nobody waits for it any more, so handleDisconnect must not reconnect.
+          const cancel = () => {
+            if (this._gattAttempt !== own && this._gattAttempt.device.id === device.id) return;
+            const retrying = this._gattRetrying;
+            this._gattRetrying = own;
+            try { device.gatt.disconnect(); } catch (_) { /* nothing to cancel */ } finally { this._gattRetrying = retrying; }
+          };
+          cancel();
+          link.then(cancel, () => {});
+        }
+        throw error;
+      });
       check();
       return server;
     };
@@ -963,12 +994,14 @@ class OpenDisplayBLE {
       for (let attempt = 1; attempt <= 3 && !this.service; attempt++) {
         try {
           check();
-          const service = await this.gattServer.getPrimaryService(this.serviceUUID);
+          const service = await OpenDisplayBLE.unlessStuck(
+            this.gattServer.getPrimaryService(this.serviceUUID), GATT_SERVICES_TIMEOUT_MS);
           check();
           this.service = service;
         } catch (svcError) {
           check();
-          if (svcError.name !== 'NotFoundError' || attempt === 3) {
+          const stuck = svcError.code === 'browser_stuck';
+          if (!stuck && (svcError.name !== 'NotFoundError' || attempt === 3)) {
             if (svcError.name === 'NotFoundError') {
               this.log(
                 `Service ${bluetoothUuidShortLabel(this.serviceUUID)} not found after `
@@ -979,8 +1012,9 @@ class OpenDisplayBLE {
             }
             throw svcError;
           }
-          this.log(
-            `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
+          this.log(stuck
+            ? 'The browser does not finish looking for the services; closing the link...'
+            : `Service not found (attempt ${attempt}/3) -- likely a stale GATT cache; `
             + `reconnecting to force re-discovery...`, 'warning');
           // Our own disconnect: handleDisconnect must not reset state or schedule a reconnect
           // that would race this one.
@@ -988,6 +1022,7 @@ class OpenDisplayBLE {
           try {
             try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
             await new Promise(r => setTimeout(r, 600));
+            if (stuck && attempt > 1) throw svcError;
             this.gattServer = await connect();
           } finally {
             this._gattRetrying = null;

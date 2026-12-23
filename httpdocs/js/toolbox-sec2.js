@@ -459,7 +459,7 @@
           break;
         } catch (e) {
           selection.check();
-          if (attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
+          if (e.code === 'browser_stuck' || attempt >= ble.maxReconnectAttempts || !Number.isInteger(ble.maxReconnectAttempts)) throw e;
           await selection.wait(ble.delay(ble.reconnectDelay));
         }
       }
