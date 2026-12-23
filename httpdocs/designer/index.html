@@ -1803,11 +1803,14 @@
       return ['rectangle', 'rectangle_pattern', 'polygon', 'circle', 'ellipse', 'arc'].includes(type) ? { outline: 'black' } : {};
     }
 
-    /** The elements of a saved or shared design. Without a version, null is a cleared field. */
+    /** The elements of a saved or shared design. Without a version, null is a cleared field and points in a plot's data are this page's samples. */
     function savedElements({ elements, version }) {
       if (version) return elements;
-      return elements.map(element => Object.fromEntries(Object.entries(element)
-        .filter(([key, value]) => value !== null || key in drawnWithout(element.type))));
+      return elements.map(element => {
+        const kept = Object.fromEntries(Object.entries(element).filter(([key, value]) => value !== null || key in drawnWithout(element.type)));
+        if (kept.type === 'plot' && Array.isArray(kept.data)) kept.data = kept.data.map(({ points, ...series }) => series);
+        return kept;
+      });
     }
 
     function createDefaultElement(type) {
@@ -2774,7 +2777,8 @@
     }
 
     function renderElement(element) {
-      element = { ...drawnWithout(element.type), ...element };
+      const missing = drawnWithout(element.type);
+      if (Object.keys(missing).length) element = { ...missing, ...element };   // not for a QR code: its element is the key to what is made already
       switch(element.type) {
         case 'text':
           renderText(element);
@@ -3289,7 +3293,7 @@
       const data = element.data || [{ entity: 'sensor.temperature', color: 'black', width: 1 }];
       const allPoints = [];
 
-      data.forEach((series, seriesIndex) => {
+      const samples = data.map((series, seriesIndex) => {
         const points = [];
         const pointCount = 50;
         for (let i = 0; i < pointCount; i++) {
@@ -3298,7 +3302,7 @@
           points.push({ time, value });
           allPoints.push(value);
         }
-        series.points = points;
+        return points;
       });
 
       let minV = element.low !== undefined ? Number(element.low) : (allPoints.length > 0 ? Math.min(...allPoints) : 0);
@@ -3508,9 +3512,8 @@
       }
 
       ctx.setLineDash([]);
-      data.forEach((series) => {
-        const points = series.points || [];
-        if (points.length === 0) return;
+      data.forEach((series, seriesIndex) => {
+        const points = samples[seriesIndex];
 
         const lineColor = series.color || 'black';
         const lineWidth = series.width || 1;
@@ -3703,7 +3706,6 @@
 
       const yamlText = elements.map(element => {
         const fields = object => Object.entries(object)
-          .filter(([key]) => !(key === 'points' && element.type === 'plot' && [].concat(element.data).includes(object)))   // renderPlot keeps what it draws there
           .map(([key, value]) => `${yamlName(key)}: ${key === 'entity' ? yamlName(value) : yamlValue(value)}`);
         const lines = [`- type: ${yamlName(element.type)}`];
         Object.entries(element).forEach(([key, value]) => {
@@ -3789,7 +3791,7 @@
         const value = element[field] ?? [];
         if (!Array.isArray(value) || value.includes(null)) throw new Error(`${where}: ${field} must be a list without empty entries.`);
         try {
-          renderElement(element);   // tried out here: in the design it would stop every redraw
+          if (element.type !== 'dlimg') renderElement(element);   // tried out here: in the design it would stop every redraw. An image would only start to load.
         } catch (e) {
           throw new Error(`${where} cannot be drawn: one of its values has the wrong type.`);
         }

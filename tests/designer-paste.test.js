@@ -47,7 +47,7 @@ const FOREIGN = [
   { type: 'icon_sequence', icons: ['mdi:home', "{{ states('sensor.icon') }}"], x: 1, y: 2 },
   { type: 'rectangle', x_start: 0, y_start: 0, x_end: 9, y_end: 9, fill: 'red', outline: null },
   { type: 'chart', series: [{ entity: 'sensor.a', points: 20 }], option: null, on: 'off', no: ['yes'] },
-  { type: 'plot', data: [{ entity: 'sensor.b' }], xlegend: null, metadata: { points: [1, 2], label: 'kept' } },
+  { type: 'plot', data: [{ entity: 'sensor.b', points: [1, 2] }], xlegend: null, metadata: { points: [1, 2], label: 'kept' } },
   { type: 'false', x: 1 },
   { type: 'text', value: '', x: 1, y: 1 }
 ];
@@ -229,4 +229,32 @@ test('in a design that was saved before, a cleared field stays out of the output
   const page = await designer([{ ...text('mine'), color: null }, { type: 'circle', x: 5, y: 5, radius: 2, fill: null, outline: null }]);
   assert.doesNotMatch(page.output(), /color|fill/);
   assert.match(page.output(), /outline: null/);
+});
+
+test('the lines a plot shows here are not part of the design, also not in one that was saved before', async () => {
+  const page = await designer([{ type: 'plot', data: [{ entity: 'sensor.a', points: [{ time: 1, value: 20 }] }] }]);
+  page.run('renderPreview(); updateYAML()');
+  assert.deepEqual(page.elements(), [{ type: 'plot', data: [{ entity: 'sensor.a' }] }]);
+  assert.doesNotMatch(page.output(), /points/);
+});
+
+test('a QR code is made once, not on every redraw', async () => {
+  const page = await designer([{ type: 'qrcode', data: 'https://opendisplay.org', x: 0, y: 0, boxsize: 2 }]);
+  page.run('made = 0; QRCode = new Proxy(QRCode, { construct: (code, args) => { made++; return new code(...args); } })');
+  page.run('renderPreview(); renderPreview(); renderPreview()');
+  assert.equal(page.run('made'), 0);
+});
+
+test('an image is loaded only when its design is taken', async () => {
+  const image = { type: 'dlimg', url: 'https://example.org/a.png', x: 0, y: 0, xsize: 10, ysize: 10 };
+  for (const [name, answer, design, loads] of [
+    ['the question is answered with no', false, [image], false],
+    ['a later element has no type', true, [image, { x: 1 }], false],
+    ['the design is taken', true, [image], true]
+  ]) {
+    const page = await designer([text('old')], answer);
+    page.run('loaded = []; Image = class { set src(url) { loaded.push(url); } }');
+    page.paste(JSON.stringify(design));
+    assert.equal(page.run('loaded.length') > 0, loads, name);
+  }
 });
