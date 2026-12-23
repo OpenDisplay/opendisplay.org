@@ -7,7 +7,8 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const tls = require('node:tls');
+const { execFileSync, spawn } = require('node:child_process');
 
 const GITHUB = path.join(__dirname, '..', '.github');
 const workflow = fs.readFileSync(path.join(GITHUB, 'workflows', 'deploy-ftp.yml'), 'utf8');
@@ -32,6 +33,32 @@ async function plainFtp(t) {
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   t.after(() => server.close());
   return { address: `127.0.0.1:${server.address().port}`, told };
+}
+
+/** A server that offers encryption, with a certificate for `name`. `told` is what it heard once the connection was encrypted. */
+async function tlsFtp(t, dir, name) {
+  const told = [], [key, cert] = ['key.pem', 'cert.pem'].map(file => path.join(dir, file));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
+    '-subj', '/CN=' + name, '-addext', 'subjectAltName=DNS:' + name, '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  const options = { isServer: true, key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+  const server = net.createServer(socket => {
+    socket.on('error', () => {});
+    socket.write('220 ready\r\n');
+    socket.once('data', () => {   // AUTH TLS
+      socket.write('234 go on\r\n');
+      const safe = new tls.TLSSocket(socket, options);
+      safe.on('error', () => {});
+      safe.on('data', chunk => {
+        for (const line of String(chunk).split('\r\n').filter(Boolean)) {
+          told.push(line);
+          safe.write(({ USER: '331 password?', PASS: '230 welcome' }[line.split(' ')[0]] || '502 not here') + '\r\n');
+        }
+      });
+    });
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  return { address: `localhost:${server.address().port}`, told, cert };
 }
 
 /** A copy of the repository with a small site. `curl` stands in for the real one, or passes on to it. */
@@ -70,6 +97,22 @@ for (const script of ['deploy-ftp-curl.sh', 'sync-ftp-from-remote.sh']) {
     neverTold(server);
     assert.equal(server.told.filter(line => line === 'AUTH TLS').length, 1, 'one attempt, not one for each file');
     assert.notEqual(result.code, 0);
+  });
+}
+
+for (const [certificate, name, trusted, login] of [
+  ['a valid certificate', 'localhost', true, ['USER user', 'PASS test']],
+  ['a certificate nobody vouches for', 'localhost', false, []],
+  ['a certificate for another name', 'example.org', true, []],
+]) {
+  test(`the login goes only to a server with a valid certificate: ${certificate}`, async (t) => {
+    for (const script of ['deploy-ftp-curl.sh', 'sync-ftp-from-remote.sh']) {
+      const site = repo(t, REAL_CURL);
+      const server = await tlsFtp(t, site.dir, name);
+      site.file('.curlrc', 'insecure\n');   // a personal setting must not switch the check off
+      await site.run(`.github/scripts/${script}`, { FTP_SERVER: 'ftps://' + server.address, CURL_HOME: site.dir, ...(trusted && { CURL_CA_BUNDLE: server.cert }) });
+      assert.deepEqual(server.told.filter(line => /^(USER|PASS)\b/.test(line)).slice(0, 2), login, script);
+    }
   });
 }
 

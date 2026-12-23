@@ -57,10 +57,12 @@ FTP_HOST="$(normalize_ftp_host "$FTP_SERVER")"
 FTP_BASE_URL="ftp://${FTP_HOST}/${FTP_REMOTE_PATH}/"
 MANIFEST_URL="ftp://${FTP_HOST}/${MANIFEST_NAME}"
 # --ssl-reqd: FTP over TLS or nothing. Without it, curl logs in unencrypted.
+# --no-insecure: with a valid certificate, whatever the .curlrc of this computer says.
 CURL_OPTS=(
   --silent
   --show-error
   --ssl-reqd
+  --no-insecure
   --ftp-pasv
   --ftp-create-dirs
   --max-time "$CURL_MAX_TIME"
