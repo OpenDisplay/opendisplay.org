@@ -6058,6 +6058,8 @@ function initToolboxUi() {
     // This can be another display than the last one: neither its saved settings nor its name count here.
     if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
     if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
+    // Nor the settings that were read from it: an update that erases would set this one up with them.
+    if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
     if (bleLib) { bleLib.disconnect(); bleLib.device = null; }
     setMode('update', { push: true });
   };

@@ -32,14 +32,14 @@ const LIBRARY = `OpenDisplayBLE = class {
   async readActionInfo() { return Uint8Array.of(0xFF, 0x4C); }
   async readFirmwareVersion(done) { done({ major: 3, minor: 4, patch: 0 }); }
   readConfig(done) { const has = radio.stored[this.device.name]; if (has) done(has, null); else done(null, Object.assign(new Error('nothing stored'), { noConfig: true })); }
-  async writeConfig() { radio.writes.push(this.device.name); }
+  async writeConfig(bytes) { radio.writes.push(this.device.name); radio.written = String.fromCharCode(...bytes); }
   async reboot() { this.isConnected = false; this.onDisconnect(); }
   restarted() { this.isConnected = true; this.onConnect(); }
   async delay() {}
 }; ensureAuthenticatedOnConnect = async () => {};`;
 const ESP32 = { board: 'ee04', target: 1 }, NRF52840 = { board: 'en04', target: 5 };
 
-/** The Toolbox on its start page, for displays with this board. */
+/** The Toolbox on its start page, for displays with this board. Their settings have a name and Wi-Fi. */
 async function toolbox({ board, target }) {
   const radio = { next: '', target, stored: {}, writes: [], lists: [] }, visits = [];
   let installer, popstate;
@@ -55,7 +55,9 @@ async function toolbox({ board, target }) {
   page.run("document.querySelector = steps => steps.split(' ').reduce((at, step) => at && at.querySelector(step), document.body)");
   page.run(LIBRARY);
   const settings = page.run(`applySimpleSelection({ driverBoardId: '${board}', displayId: 'ep75-800x480', powerId: 'battery-2000' });
-    mergeSimpleConfigToFull(); const made = Uint8Array.from(collectPacketBytes()); clearBuilder(); instances = { packets: [] }; simpleConfigSelections = {}; made`);
+    mergeSimpleConfigToFull(); instances.packets.find(p => p.pid == 44).fields.friendly_name = 'Kitchen';
+    instances.packets.push({ pid: '38', fields: { ssid: 'HomeNet', password: 'secret', encryption_type: '0x3' } });
+    const made = Uint8Array.from(collectPacketBytes()); clearBuilder(); instances = { packets: [] }; simpleConfigSelections = {}; made`);
   const press = async id => { assert.equal(page.$('#' + id).disabled, false, id); page.$('#' + id).click(); await settled(); };
   const t = {
     page, radio, press, settled,
@@ -175,6 +177,20 @@ test('after the update of another display the Bluetooth list is not limited to t
     assert.equal(await t.installNrf('OD222222'), 'setup', route);
     assert.equal(t.radio.lists.at(-1), 'OD', route);
     assert.deepEqual(t.radio.writes, ['OD222222'], route);
+  }
+});
+
+test('a display that lost its settings in an update is not set up with those of the one before', async () => {
+  for (const board of [ESP32, NRF52840]) {
+    const t = await toolbox(board);
+    await t.connect('OD111111');
+    await t.press('tbHomeDisconnectBtn');
+    await t.press('tbGoUpdateBtn');
+    await t.pickParts();   // the same hardware as the first one
+    t.page.$('#tbUpdateSkipBackup').checked = true;
+    await (board === ESP32 ? t.installEsp32('OD222222') : t.installNrf('OD222222'));
+    assert.deepEqual(t.radio.writes, ['OD222222'], board.board);
+    assert.deepEqual(['Kitchen', 'HomeNet'].filter(text => t.radio.written.includes(text)), [], board.board);
   }
 });
 
