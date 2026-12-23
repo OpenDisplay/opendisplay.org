@@ -43,6 +43,19 @@
     const s = String(k == null ? '' : k).replace(/[\s:-]/g, '').toLowerCase();
     return RE_KEY.test(s) ? s : null;
   }
+  const afterLabel = text => String(text || '').replace(/^.*key:/is, '');   // 'Key: ab12' -> ' ab12'
+  /** The key in a text somebody typed or pasted: the key alone, or a longer text with it (a key backup: its first key). Else null. */
+  function keyFromText(text) {
+    const m = /(?:^|[^0-9a-z])(?:0x)?((?:[0-9a-f]{2}[\s:-]*){15}[0-9a-f]{2})(?![0-9a-z])/i.exec(String(text || ''));
+    return normKey(m && m[1]) || normKey(afterLabel(text));
+  }
+  /** What to tell the user about a text without a key; '' when it has one. */
+  function keyProblem(text) {
+    if (keyFromText(text)) return '';
+    const typed = afterLabel(text).replace(/[\s:-]/g, '').replace(/^0x/i, '');
+    const wrong = /[^0-9a-f]/iu.exec(typed);
+    return 'A key has 32 characters (0-9, a-f).' + (wrong ? ' “' + wrong[0] + '” is not one of them.' : typed ? ' This one has ' + typed.length + '.' : '');
+  }
   function normName(n) { const s = String(n == null ? '' : n).trim(); return s || null; }
 
   /** A Map-backed storage with the localStorage interface (tests, and the fallback when localStorage throws). */
@@ -414,5 +427,5 @@
     }
   }
 
-  return { KeyStore, Sec2StorageError, memoryStorage, normKey, STORE_KEY, V1_STORE_KEY, NO_ROTATE_KEY, MAX_TRY };
+  return { KeyStore, Sec2StorageError, memoryStorage, normKey, keyFromText, keyProblem, STORE_KEY, V1_STORE_KEY, NO_ROTATE_KEY, MAX_TRY };
 });
