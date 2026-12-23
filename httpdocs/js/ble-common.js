@@ -49,6 +49,10 @@ const FIRMWARE_VERSION_TIMEOUT_MS = 5000;
 // After connecting: no answer for this long means the display is busy, or its firmware is very old
 // (untilAnswering).
 const FIRST_ANSWER_TIMEOUT_MS = 2000;
+// After a claim the display draws its start screen. BG22 and Telink firmware answers the version
+// meanwhile, but refuses every other command with FF xx 0C (busy). Ask again this often.
+const BUSY_RETRY_MS = 3000;
+const BUSY_RETRIES = Math.ceil(DIRECT_WRITE_REFRESH_TIMEOUT_MS / BUSY_RETRY_MS);
 // A multi-pass frame boundary blocks the device for a full panel refresh before
 // it can ack. Measured worst case on a 2.9in BWRY colour16 pass 0: 20637 ms.
 const DIRECT_WRITE_PASS_ACK_TIMEOUT_MS = 90000;
@@ -1113,6 +1117,8 @@ class OpenDisplayBLE {
    * late answers then meet its next commands. So ask for the firmware version, which needs no
    * login, and wait for that one answer. Firmware from before November 2025 does not know this
    * command, but every firmware answers a config read, if only with a refusal.
+   * Some firmware answers the version while it draws. Inside a secure session that shows: it
+   * refuses the other commands as busy, so ask one of them until it is taken.
    * Also resolves when the link drops or no answer ever comes: the page's own limits apply then.
    * Call it only while no other command is waiting for its answer.
    * @returns {Promise<void>}
@@ -1139,9 +1145,10 @@ class OpenDisplayBLE {
     const work = async () => {
       await ask(0x43);
       let answer = await next(FIRST_ANSWER_TIMEOUT_MS);
-      if (answer || stopped) return;
       // Firmware with an open secure session knows 0x0043, and would refuse an unsealed 0x0040.
       const askConfig = !this.sec2Link?.session?.hasSession;
+      if (answer && !askConfig) await this._untilNotBusy(() => stopped);
+      if (answer || stopped) return;
       if (askConfig) {
         await ask(0x40);
         answer = await next(FIRST_ANSWER_TIMEOUT_MS / 2);
@@ -1153,7 +1160,10 @@ class OpenDisplayBLE {
         answer = await next(DIRECT_WRITE_REFRESH_TIMEOUT_MS);
         if (!stopped) this.setStatus('Connected', true);
       }
-      if (!askConfig) return;
+      if (!askConfig) {
+        if (answer) await this._untilNotBusy(() => stopped);
+        return;
+      }
       // Nobody uses this config, but its last chunk must be in before the page asks anything.
       for (let left = 0; answer; answer = await next(CONFIG_READ_CHUNK_TIMEOUT_MS)) {
         if (answer[1] !== 0x40) continue;                       // the version, answered late
@@ -1171,6 +1181,25 @@ class OpenDisplayBLE {
         if (this._firstAnswer === own) this._firstAnswer = null;
       });
     return own.promise;
+  }
+
+  /** Inside a secure session: wait while the display refuses commands because it is redrawing. */
+  async _untilNotBusy(stopped) {
+    let tries = 0;
+    while (!stopped() && tries <= BUSY_RETRIES && OpenDisplayBLE.isBusyReply(await this.readActionInfo())) {
+      if (!tries++) this._sayRedrawing();
+      await new Promise(resolve => setTimeout(resolve, BUSY_RETRY_MS));
+    }
+    if (tries && this.isConnected && !stopped()) this.setStatus('Connected', true);
+  }
+  _sayRedrawing() {
+    const why = 'The display is still redrawing, which can take a minute.';
+    this.log(why, 'info');
+    this.setStatus(why, true);
+  }
+  /** FF xx 0C: the display takes no command now, because it is redrawing after a claim. */
+  static isBusyReply(bytes) {
+    return !!bytes && bytes.length === 3 && bytes[0] === 0xFF && bytes[2] === 0x0C;
   }
 
   /**
@@ -2740,6 +2769,15 @@ class OpenDisplayBLE {
       return true;
     }
     
+    if (command === 0x40 && OpenDisplayBLE.isBusyReply(bytes)) {
+      this._retryConfigRead();
+      return true;
+    }
+    if (command === 0x40 && this.configReadState.busy) {   // the redraw is over
+      this.configReadState.busy = 0;
+      this.setStatus('Connected', true);
+    }
+
     // Config read error (0xFF 0x40). FF 40 00 00 = no stored config (OpenDisplay § 11.1 MUST 5).
     if (responseType === 0xFF && command === 0x40) {
       const noConfig = bytes.length === 4 && bytes[2] === 0x00 && bytes[3] === 0x00;
@@ -3419,6 +3457,25 @@ class OpenDisplayBLE {
       this._finishConfigRead(null, new Error('Config read timed out'));
     }, CONFIG_READ_CHUNK_TIMEOUT_MS);
   }
+  /** The display is redrawing and refused the config read: ask again until it is done. */
+  _retryConfigRead() {
+    const st = this.configReadState;
+    if (!st || !st.active) return;
+    this._clearConfigReadTimer();
+    st.busy = (st.busy || 0) + 1;
+    if (st.busy > BUSY_RETRIES) {
+      this._finishConfigRead(null, new Error('The display is still busy redrawing'));
+      return;
+    }
+    if (st.busy === 1) this._sayRedrawing();
+    st.timer = setTimeout(() => {
+      if (this.configReadState !== st || !st.active) return;
+      this._armConfigReadTimer();
+      this.sendHexCommand('0040').catch(e => {
+        if (this.configReadState === st && st.active) this._finishConfigRead(null, e);
+      });
+    }, BUSY_RETRY_MS);
+  }
   _clearConfigReadTimer() {
     const st = this.configReadState;
     if (st && st.timer) { clearTimeout(st.timer); st.timer = null; }
@@ -3428,6 +3485,7 @@ class OpenDisplayBLE {
     this._clearConfigReadTimer();
     const st = this.configReadState;
     st.active = false;
+    if (st.busy && this.isConnected) this.setStatus('Connected', true);
     const cb = st.onComplete;
     st.chunks = {};
     st.receivedLength = 0;
