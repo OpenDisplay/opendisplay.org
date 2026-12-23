@@ -282,17 +282,11 @@ function preConnect() {
       return;
     }
     
-    // Initialize BLE library
-    bleLib = new OpenDisplayBLE({
+    // Initialize BLE library if not already done: a second one would leave the previous display connected
+    bleLib = bleLib || new OpenDisplayBLE({
       deviceNamePrefix: namePrefix,
       maxReconnectAttempts: 5,
       reconnectDelay: 2000,
-      onConnect: () => {
-        addLog("BLE Connection established successfully!", 'success');
-        setStatus("Connected", true);
-        setButtonLoading('connectbutton', false);
-        document.getElementById("connectbutton").innerHTML = 'Disconnect';
-      },
       onDisconnect: () => {
         addLog('Device disconnected.');
         setStatus("Disconnected");
@@ -311,6 +305,13 @@ function preConnect() {
         setStatus(message, isConnected);
       }
     });
+    // Also for a library that connectAndReadConfig() used, which then reads the config
+    bleLib.onConnect = () => {
+      addLog("BLE Connection established successfully!", 'success');
+      setStatus("Connected", true);
+      setButtonLoading('connectbutton', false);
+      document.getElementById("connectbutton").innerHTML = 'Disconnect';
+    };
     
     // Connect
     setButtonLoading('connectbutton', true, 'Scanning...');

@@ -736,11 +736,15 @@ class OpenDisplayBLE {
     }
 
     try {
-      // The choice replaces the previous display: stop reconnecting to it before the list opens.
+      // The choice replaces the previous display: stop reconnecting to it before the list opens,
+      // and forget what it shows and what it measured.
       this.autoReconnectEnabled = false;
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+      this.reconnectAttempts = 0;
       this.device?.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      this.resetPartialState();
+      this.lastPanelTempC = null;
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);

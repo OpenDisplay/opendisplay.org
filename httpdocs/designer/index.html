@@ -3958,7 +3958,8 @@
           return;
         }
         
-        bleLib = new OpenDisplayBLE({
+        // One object for the page: a second one would leave the previous display connected.
+        bleLib = bleLib || new OpenDisplayBLE({
           deviceNamePrefix: deviceFilter,
           maxReconnectAttempts: 5,
           reconnectDelay: 2000,
