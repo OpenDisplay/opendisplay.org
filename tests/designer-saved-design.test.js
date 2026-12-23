@@ -49,6 +49,38 @@ test('a share link that cannot be read leaves the saved design', async () => {
   assert.equal(listed(page), 3);
 });
 
+/** The page in a browser tab: Share puts the design into its address, and reload() starts again from there. */
+async function tab(saved = {}, search = '') {
+  const location = new URL('https://opendisplay.org/designer/' + search);
+  const go = (state, title, url) => { location.href = url; };
+  const page = await loadPage('designer/index.html', { saved, globals: { location, history: { pushState: go, replaceState: go } } });
+  page.reload = () => tab(Object.fromEntries(page.storage), location.search);
+  page.address = () => location.search;
+  return page;
+}
+
+test('after "Share Design" a reload shows the work done since then', async () => {
+  let page = await tab();
+  page.run("addElement('text')");
+  await page.run('shareDesign()');
+  page.run("addElement('circle'); addElement('line')");
+  page = await page.reload();
+  assert.equal(listed(page), 3);
+  page.run("addElement('text')");
+  assert.equal(stored(page).length, 4);
+});
+
+test('until the next change the address is the share link', async () => {
+  let page = await tab({}, link({ elements: [text('shared')] }));
+  await page.run('shareDesign()');   // a design of somebody else, passed on
+  assert.match(page.address(), /^\?design=/);
+  page = await page.reload();
+  assert.match(page.$('#yamlOutput').value, /value: "shared"/);
+  await page.run('shareDesign()');
+  page.run("localStorage.setItem = () => { throw new Error('full'); }; addElement('text')");
+  assert.match(page.address(), /^\?design=/, 'a browser that saves nothing still has the shared design');
+});
+
 for (const [name, saved] of Object.entries({
   'text that is not JSON': '{"elements":[',
   'an element that is not one': '{"elements":[null]}',
