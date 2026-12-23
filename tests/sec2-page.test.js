@@ -86,6 +86,33 @@ test('a refused secure session is explained, without asking for another key', as
   assert.equal(r.v1Login(), false);
 });
 
+test('a display that the user did not unlock is not connected again by itself', async () => {
+  const comesBack = async ble => {
+    let connects = 0;
+    Object.assign(ble, { reconnectDelay: 0, connectToGATT: async () => { connects++; } });
+    ble.handleDisconnect();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return connects > 0;
+  };
+  const noKey = setup({ kDev: KEY });
+  assert.equal(await noKey.secure(), 'failed');
+  assert.equal(await comesBack(noKey.ble), false);
+  const wrongKey = setup({ kDev: KEY }, { keys: ['ab'.repeat(16)], recover: async () => false });
+  assert.equal(await wrongKey.secure(), 'failed');
+  assert.equal(await comesBack(wrongKey.ble), false);
+  // Unlocked later, for example because Send asked once more.
+  let asked = 0;
+  const later = setup({ kDev: KEY }, { ask: () => (asked++ ? S.bytesToHex(KEY) : null) });
+  assert.equal(await later.secure(), 'failed');
+  await later.ble.ensureAuthenticated();
+  assert.equal(await comesBack(later.ble), true);
+  // The display was busy: nobody was asked.
+  const busy = setup({ kDev: KEY }, { keys: [KEY] });
+  busy.dev._auth = async () => [Uint8Array.of(0xff, 0x56, 1, S.SEC_ERR.BUSY)];
+  assert.equal(await busy.secure(), 'failed');
+  assert.equal(await comesBack(busy.ble), true);
+});
+
 test('H4: the session is re-opened through ensureAuthenticated after the device dropped it', async () => {
   const r = setup({ kDev: KEY }, { keys: [KEY] });
   assert.equal(await r.secure(), 'sec2');

@@ -142,6 +142,19 @@ function bluetoothUuidShortLabel(uuid) {
   return m ? ('0x' + m[1]) : n;
 }
 
+// A page that nobody has clicked, touched, scrolled or typed in for this long is open, but not in use.
+const PAGE_UNUSED_MS = 5 * 60000;
+/** The last use of this page, and what waits for the next one: `ble` connects `again` (handleDisconnect). */
+const pageUse = { at: Date.now(), ble: null, again: null };
+for (const type of ['pointerdown', 'click', 'keydown', 'wheel']) {
+  globalThis.addEventListener?.(type, () => {
+    pageUse.at = Date.now();
+    const again = pageUse.again;
+    pageUse.again = null;
+    again?.();
+  }, { capture: true, passive: true });
+}
+
 class OpenDisplayBLE {
   /**
    * Resolve once /js/dither.js (an ES module) has published window.OpenDisplayDither.
@@ -182,6 +195,7 @@ class OpenDisplayBLE {
     this._gattAttempt = null;         // { device } of the attempt that may still set the state here
     this._storeConnection = {};
     this.autoReconnectEnabled = true; // disabled by explicit user disconnect
+    this.keyDeclined = false; // the user was asked for the key of this display and gave none
     // Bound once so add/removeEventListener share the same reference.
     this._onDisconnect = () => this.handleDisconnect();
     // Bound once as well: connectToGATT() re-runs on auto-reconnect against
@@ -719,6 +733,10 @@ class OpenDisplayBLE {
       return true;
     }
 
+    // No display is taken back any more, also not by a previous object of this page.
+    if (pageUse.ble) pageUse.ble.autoReconnectEnabled = false;
+    pageUse.ble = pageUse.again = null;
+
     // Gesture-free reconnect to the device the user already chose.
     if (options.useCachedDevice && this.device) {
       try {
@@ -937,6 +955,7 @@ class OpenDisplayBLE {
     try {
       if (selection) check();
       this.autoReconnectEnabled = !selection;
+      this.keyDeclined = false;
 
       // Browser may still hold an open GATT link while our app state was reset
       // (failed service discovery, mid-reconnect race, etc.). Reuse it and finish
@@ -1211,6 +1230,7 @@ class OpenDisplayBLE {
     // User initiated disconnect; don't attempt auto-reconnect from the ensuing
     // gattserverdisconnected event.
     this.autoReconnectEnabled = false;
+    pageUse.again = null;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -1242,6 +1262,11 @@ class OpenDisplayBLE {
   handleDisconnect() {
     if (this._gattRetrying && this._gattRetrying === this._gattAttempt) return;   // the stale-GATT retry in _doConnectToGATT disconnected on purpose
     this.log('Device disconnected', 'warning');
+    // An upload was under way: somebody waits for it, also without touching the page.
+    const uploading = !!this._stores?.pending || [this.directWriteState, this.pipeWriteState,
+      this.configWriteState, this.dfuState].some(s => s?.active);
+    // The user did not unlock the display: connecting again would only ask for its key again.
+    const locked = this.keyDeclined && !this._linkSealed();
     // SEC2: a disconnect right after refusals is the device closing the link on us.
     if (this.sec2Link && this.sec2Link.session.feSeen > 0 && !this.sec2Link.session.hasSession) {
       this._onSec2Error(this.sec2Link.session.notAuthorisedError(null), { fatal: true });
@@ -1254,7 +1279,7 @@ class OpenDisplayBLE {
     }
 
     // Attempt reconnection unless explicitly disabled by user disconnect
-    if (this.autoReconnectEnabled && this.device && this.reconnectAttempts < this.maxReconnectAttempts) {
+    if (this.autoReconnectEnabled && !locked && this.device && this.reconnectAttempts < this.maxReconnectAttempts) {
       // A failed attempt (the display still restarting) schedules the next one, up to the cap.
       const attempt = () => {
         this.reconnectAttempts++;
@@ -1278,7 +1303,17 @@ class OpenDisplayBLE {
           });
         }, delay);
       };
-      attempt();
+      // Displays end a link that nobody uses, so that others can reach them and they can sleep. A
+      // page that nobody uses must not take the display back at once: it waits until somebody returns.
+      if (!uploading && Date.now() - pageUse.at > PAGE_UNUSED_MS) {
+        const waiting = 'Disconnected while this page was not in use. It connects again when you use it.';
+        this.log(waiting, 'info');
+        this.setStatus(waiting, false);
+        pageUse.ble = this;
+        pageUse.again = attempt;
+      } else {
+        attempt();
+      }
     } else {
       if (this.reconnectAttempts >= this.maxReconnectAttempts) {
         this.log('Max reconnection attempts reached', 'error');

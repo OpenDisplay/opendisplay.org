@@ -747,6 +747,36 @@ test('done and home actions keep ordinary recovery distinct from installation', 
   }
 });
 
+test('a display that the user did not unlock is not connected again by itself, but asks after Connect', async () => {
+  const key = '42'.repeat(16);
+  for (const stored of [null, 'ab'.repeat(16)]) {
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+      () => ({ button: 'cancel' }), () => ({ button: 'ok', value: key })
+    ] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
+    ctx.setTimeout = (fn, ms) => setTimeout(fn, ms === 800 ? 0 : ms);   // a real link needs time to settle
+    let connects = 0, connected;
+    Object.assign(ble, { isConnected: false, device: null, reconnectDelay: 1,
+      onConnect: async () => { connects++; await w.connect(); connected(); } });
+    const link = async how => { const done = new Promise(resolve => { connected = resolve; }); await how(); await done; };
+    if (stored) w.TbSec2.keyStore().addCandidate(NAME, stored);
+    await link(() => ble.connect('OD'));
+    assert.equal(w.shown.length, 1);
+    device.gatt.disconnect();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(connects, 1, 'left alone');
+    assert.equal(w.shown.length, 1, 'not asked again');
+    await link(() => ble.connect('OD'));
+    assert.equal(w.shown.length, 2, 'asked after a press on Connect');
+    assert.equal(ble.sec2Link.sealed, true);
+    await link(() => device.gatt.disconnect());
+    assert.equal(connects, 3, 'unlocked: the link comes back');
+    assert.equal(w.shown.length, 2);
+  }
+});
+
 test('a claim from the device page hands the page its screen once the session is open', async () => {
   for (const fails of [false, true]) {
     const key = '42'.repeat(16);

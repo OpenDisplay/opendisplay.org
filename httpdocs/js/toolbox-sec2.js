@@ -287,8 +287,8 @@
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
     if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
     const pass = s.get(name)?.pass;
-    if (restart && pass && pass.cursor === pass.ids.length && !(await askForKey(true))) return false;
-    if (!s.hasAnyKey(name) && !(await askForKey(false))) return false;
+    if ((restart && pass && pass.cursor === pass.ids.length && !(await askForKey(true)))
+      || (!s.hasAnyKey(name) && !(await askForKey(false)))) { bleLib.keyDeclined = true; return false; }
     try {
       const a = await link.own(ss => ss.authenticate({ restart }));
       addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
