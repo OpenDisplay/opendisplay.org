@@ -78,7 +78,7 @@ test('a damaged settings file is still refused', () => {
 
 /** The page with a connected display, claimed with kDev or not claimed. */
 function world({ claimed = true } = {}) {
-  const writes = [], flashes = [], questions = [];
+  const writes = [], flashes = [], questions = [], session = { status: { claimed }, key: claimed ? V3.bytesToHex(kDev) : null };
   const element = () => ({ hidden: false, textContent: '', innerHTML: '', value: '', dataset: {}, options: [], selectedOptions: [], appendChild() {}, setAttribute() {} });
   const elements = new Map();
   const ctx = {
@@ -87,7 +87,7 @@ function world({ claimed = true } = {}) {
     document: { readyState: 'complete', addEventListener() {}, body: element(), createElement: element,
       getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); } },
     schema: schemaOf(), instances: { packets: [] }, simpleConfigPresets: presets, simpleConfigSelections: { driverBoard: null, display: null, power: null },
-    OpenDisplaySec2Policy: P, TbSec2: { _state: () => ({ link: { mode: 'sec2', session: { status: { claimed }, key: claimed ? V3.bytesToHex(kDev) : null } } }) },
+    OpenDisplaySec2Policy: P, TbSec2: { _state: () => ({ link: { mode: 'sec2', session } }) }, ensureAuthenticatedOnDemand: async () => {},
     tbMode: 'setup', tbScreen: 'home', tbFirmwareVersion: '3.4.0', tbSharedSlideshow: null, tbSlideshowInfo: undefined,
     toolboxDeviceName: () => 'OD123456', isAuthError: () => false, addLog() {}, tbFlash: m => flashes.push(m),
     renderBuilderFromInstances() {}, renderEditor() {}, editorMarkClean() {}, renderDeviceHome() {},
@@ -108,7 +108,7 @@ function world({ claimed = true } = {}) {
     if (!answer.accept) throw new Error(answer.reason);
     await writeConfig(b);
   };
-  return { ctx, writes, flashes, questions };
+  return { ctx, writes, flashes, questions, session };
 }
 
 test('restoring the file after a page reload writes the saved settings and keeps the key', async () => {
@@ -125,8 +125,9 @@ test('restoring the file after a page reload writes the saved settings and keeps
   }
 });
 
+const KEEPS = 'The display keeps its present key, not the one from the file.';
+
 test('a file with another key is restored too: the display keeps its own key, and the question says so', async () => {
-  const KEEPS = 'The display keeps its present key, not the one from the file.';
   const other = new Uint8Array(16).fill(0xa1);
   const noDriveData = blob(P.walk(plain).packets.filter(x => !V3.isDrivePid(x.type)), 0);
   for (const [name, config, firmware, title] of [
@@ -150,5 +151,21 @@ test('a file with another key is restored too: the display keeps its own key, an
     assert.equal(await ctx.tbRestoreConfig(null), 'done', flashes.at(-1));
     assert.equal(questions[0].lines.includes(KEEPS), false);
     assert.deepEqual(P.sec27Of(writes[0]).key, key);
+  }
+});
+
+test('a display that was connected without its key is unlocked before the page compares the keys', async () => {
+  for (const [key, keeps] of [[kDev, false], [new Uint8Array(16).fill(0xa1), true]]) {
+    const { ctx, writes, flashes, questions, session } = world();
+    ctx.tbPickFile = async () => ({ arrayBuffer: async () => new TextEncoder().encode(save(with27(key))) });
+    session.key = null;
+    ctx.ensureAuthenticatedOnDemand = async () => { session.key = V3.bytesToHex(kDev); };
+    assert.equal(await ctx.tbRestoreConfig(null), 'done', flashes.at(-1));
+    assert.equal(questions[0].lines.includes(KEEPS), keeps);
+
+    questions.length = writes.length = 0;
+    ctx.ensureAuthenticatedOnDemand = async () => { throw new Error('No key was entered.'); };
+    await assert.rejects(ctx.tbRestoreConfig(null), { message: 'No key was entered.' });
+    assert.deepEqual([questions.length, writes.length], [0, 0]);
   }
 });

@@ -1327,6 +1327,7 @@ async function tbRestoreConfig(backup) {
   // A claimed display refuses a config with a key that is not its own: a file from before the key
   // was replaced, or from another display. Without the key it takes the config and keeps its own.
   const session = tbSec2Status() && TbSec2._state().link.session;
+  if (session) await ensureAuthenticatedOnDemand();   // the page knows the key of the display after a login only
   let keyLine = '';
   if (session && OpenDisplaySec2Policy.clientWriteCheck(parsed.bytes,
     { sec2: true, claimed: session.status.claimed, kDev: V3.hexToBytes(session.key) }).textKey === 'key_mismatch') {
