@@ -952,6 +952,7 @@
     function saveToLocalStorage() {
       try {
         const data = {
+          version: 2,
           elements: elements,
           displayConfig: displayConfig,
           deviceMount: deviceMount,
@@ -977,7 +978,7 @@
         if (saved) {
           const data = JSON.parse(saved);
           if (data.elements && Array.isArray(data.elements)) {
-            elements = data.elements;
+            elements = savedElements(data);
             if (data.displayConfig) {
               // The panel type and frame layout belong to the display that was connected then.
               displayConfig = { ...displayConfig, ...data.displayConfig, panelIcType: null, frameLayout: null };
@@ -1796,6 +1797,19 @@
       });
     }
 
+    /** What Home Assistant draws for these fields when they are missing. null in one of them is none. */
+    function drawnWithout(type) {
+      if (type === 'progress_bar') return { outline: 'black', background: 'white', fill: 'red' };
+      return ['rectangle', 'rectangle_pattern', 'polygon', 'circle', 'ellipse', 'arc'].includes(type) ? { outline: 'black' } : {};
+    }
+
+    /** The elements of a saved or shared design. Without a version, null is a cleared field. */
+    function savedElements({ elements, version }) {
+      if (version) return elements;
+      return elements.map(element => Object.fromEntries(Object.entries(element)
+        .filter(([key, value]) => value !== null || key in drawnWithout(element.type))));
+    }
+
     function createDefaultElement(type) {
       const base = { type, visible: true };
 
@@ -1807,17 +1821,17 @@
         case 'line':
           return { ...base, x_start: 10, x_end: 100, y_start: 10, y_end: 10, width: 1, fill: 'black' };
         case 'rectangle':
-          return { ...base, x_start: 10, x_end: 100, y_start: 10, y_end: 50, fill: null, outline: 'black', width: 1 };
+          return { ...base, x_start: 10, x_end: 100, y_start: 10, y_end: 50, outline: 'black', width: 1 };
         case 'rectangle_pattern':
           return { ...base, x_start: 5, x_size: 35, x_offset: 10, y_start: 10, y_size: 18, y_offset: 2, x_repeat: 1, y_repeat: 4, fill: 'white', outline: 'red', width: 1 };
         case 'polygon':
           return { ...base, points: [[10, 10], [50, 10], [50, 50], [10, 50]], fill: 'red', outline: 'black', width: 1 };
         case 'circle':
-          return { ...base, x: 50, y: 50, radius: 20, fill: null, outline: 'black', width: 1 };
+          return { ...base, x: 50, y: 50, radius: 20, outline: 'black', width: 1 };
         case 'ellipse':
-          return { ...base, x_start: 50, x_end: 100, y_start: 50, y_end: 100, fill: null, outline: 'black', width: 1 };
+          return { ...base, x_start: 50, x_end: 100, y_start: 50, y_end: 100, outline: 'black', width: 1 };
         case 'arc':
-          return { ...base, x: 100, y: 75, radius: 50, start_angle: 0, end_angle: 90, fill: null, outline: 'black', width: 1 };
+          return { ...base, x: 100, y: 75, radius: 50, start_angle: 0, end_angle: 90, outline: 'black', width: 1 };
         case 'icon':
           return { ...base, value: 'mdi:home', x: 60, y: 120, size: 120, fill: 'black' };
         case 'icon_sequence':
@@ -1887,6 +1901,7 @@
     function renderElementEditor(element) {
       const content = document.getElementById('elementEditorContent');
       content.innerHTML = '';
+      element = { ...drawnWithout(element.type), ...element };
 
       addEditorField(content, 'type', 'Type', 'text', element.type, true);
       addEditorField(content, 'visible', 'Visible', 'checkbox', element.visible ?? true);
@@ -1957,7 +1972,7 @@
           addEditorField(content, 'direction', 'Direction', 'text', element.direction || 'right');
           addEditorField(content, 'fill', 'Fill Color', 'text', element.fill);
           addEditorField(content, 'outline', 'Outline Color', 'text', element.outline);
-          addEditorField(content, 'background', 'Background Color', 'text', element.background || 'white');
+          addEditorField(content, 'background', 'Background Color', 'text', element.background);
           addEditorField(content, 'width', 'Border Width', 'number', element.width || 1);
           break;
         case 'rectangle_pattern':
@@ -2301,18 +2316,22 @@
 
       const element = elements[selectedElementIndex];
       const content = document.getElementById('elementEditorContent');
+      const groupOf = id => (element.type === 'plot' && /^([xy](?:legend|axis))_(.+)$/.exec(id) || []).slice(1);
+      const isGroup = value => value !== null && typeof value === 'object';
       // Not the other fields: the form cannot show every value, a template in a number field for example.
       const has = id => {
-        const [, group, key] = /^([xy](?:legend|axis))_(.+)$/.exec(id) || [];
-        return group ? key in (element[group] || {}) : id in element;
+        const [group, key] = groupOf(id);
+        if (!group || !(group in element)) return id in element;
+        return !isGroup(element[group]) || key in element[group];   // a template or null for the group stays
       };
-      const inputs = [...content.querySelectorAll('input, textarea')].filter(input => input === edited || !has(input.id));
+      const isEmpty = input => input.type !== 'checkbox' && !input.value.trim();
+      const inputs = [...content.querySelectorAll('input, textarea')]
+        .filter(input => input === edited || !(has(input.id) || isEmpty(input)));
 
       if (element.type === 'plot') {
-        element.ylegend = element.ylegend || {};
-        element.yaxis = element.yaxis || {};
-        element.xlegend = element.xlegend || {};
-        element.xaxis = element.xaxis || {};
+        inputs.map(input => groupOf(input.id)[0]).forEach(group => {
+          if (group && !isGroup(element[group])) element[group] = {};
+        });
 
         inputs.forEach(input => {
           const name = input.id;
@@ -2399,7 +2418,7 @@
                 return trimmed && !trimmed.startsWith('mdi:') ? 'mdi:' + trimmed : trimmed;
               }).filter(s => s);
             } else {
-              element[name] = value || null;
+              element[name] = value || undefined;
             }
           }
         });
@@ -2435,7 +2454,7 @@
                 return trimmed && !/[:{]/.test(trimmed) ? 'mdi:' + trimmed : trimmed;
               }).filter(s => s);
           } else {
-            element[name] = value || null;
+            element[name] = value || (name in drawnWithout(element.type) ? null : undefined);
           }
         }
       });
@@ -2755,6 +2774,7 @@
     }
 
     function renderElement(element) {
+      element = { ...drawnWithout(element.type), ...element };
       switch(element.type) {
         case 'text':
           renderText(element);
@@ -3673,7 +3693,8 @@
 
     /** The same, but a plain name such as sensor.outside or mdi:home has no quotes. */
     function yamlName(name) {
-      return /^[a-z][\w-]*([.:][\w-]+)?$/i.test(name) ? name : yamlValue(name);
+      const plain = /^[a-z][\w-]*([.:][\w-]+)?$/i.test(name) && !/^(true|false|yes|no|on|off|null)$/i.test(name);
+      return plain ? name : yamlValue(name);
     }
 
     /** Writes every field, also those this page does not know: a pasted design keeps them. */
@@ -3682,13 +3703,11 @@
 
       const yamlText = elements.map(element => {
         const fields = object => Object.entries(object)
-          .filter(([key]) => !(key === 'points' && element.type === 'plot'))   // renderPlot keeps what it draws there
+          .filter(([key]) => !(key === 'points' && element.type === 'plot' && [].concat(element.data).includes(object)))   // renderPlot keeps what it draws there
           .map(([key, value]) => `${yamlName(key)}: ${key === 'entity' ? yamlName(value) : yamlValue(value)}`);
         const lines = [`- type: ${yamlName(element.type)}`];
         Object.entries(element).forEach(([key, value]) => {
-          // A cleared field is null and left out. Not these two: without them Home Assistant draws its own.
-          const none = value === null && key !== 'outline' && key !== 'background';
-          if (key === 'type' || value === undefined || none) return;
+          if (key === 'type' || value === undefined) return;   // undefined is a cleared field
           const name = `  ${yamlName(key)}:`;
           if (isObject(value)) {
             lines.push(name, ...fields(value).map(field => `    ${field}`));
@@ -3725,8 +3744,12 @@
       let content;
       try {
         content = jsyaml.load(text, {
-          // <<: *name is used in Home Assistant files. A date stays the text it is.
-          schema: jsyaml.CORE_SCHEMA.extend({ implicit: [jsyaml.types.merge] }),
+          // As in Home Assistant: <<: *name, and off is false. But a date stays the text it is.
+          schema: jsyaml.CORE_SCHEMA.extend({ implicit: [jsyaml.types.merge, new jsyaml.Type('tag:yaml.org,2002:bool', {
+            kind: 'scalar',
+            resolve: value => /^(true|false|yes|no|on|off)$/i.test(value),
+            construct: value => /^(true|yes|on)$/i.test(value)
+          })] }),
           listener(event, state) {
             if (event === 'open') { open.push(state.line + 1); return; }
             const line = open.pop();
@@ -3742,15 +3765,20 @@
       const bare = nodes.find(node => '[object Object]' in node);   // what {{ … }} is without quotes
       if (bare) throw unreadable(lineOf.get(bare), 'a template needs quotes around it');
 
-      const calls = nodes.filter(node => Array.isArray(node.payload));
+      // The design is in a drawcustom call. Without one it is the text itself, or the only payload in it.
+      const drawcustom = nodes.filter(node => /\.drawcustom$/.test(node.action ?? node.service));
+      const isElement = element => element && typeof element === 'object' && 'type' in element;
+      const places = drawcustom.length ? drawcustom.map(node => node.data ?? node.data_template ?? {})
+        : [].concat(content).some(isElement) ? [] : nodes;
+      const calls = places.filter(node => Array.isArray(node.payload));
       if (calls.length > 1) {
         throw new Error(`There are ${calls.length} designs in this text (lines ${calls.map(call => lineOf.get(call.payload)).join(', ')}). Paste one of them.`);
       }
-      if (!calls.length && nodes.some(node => typeof node.payload === 'string')) {
+      if (!calls.length && places.some(node => typeof node.payload === 'string')) {
         throw new Error('The payload is a text or a template, not a list of elements. Paste the list that Home Assistant makes of it.');
       }
       const list = calls.length ? calls[0].payload : [].concat(content);
-      if (!list.some(element => element && element.type)) {
+      if (!list.some(isElement)) {
         throw new Error('There is no design in this text. It needs a list of elements, each with a type.');
       }
       const design = JSON.parse(JSON.stringify(list));   // parts that &name and *name share become separate
@@ -3957,6 +3985,7 @@
     async function shareDesign() {
       try {
         const state = {
+          version: 2,
           displayConfig: displayConfig,
           elements: elements,
           showFullColor: showFullColor
@@ -4004,7 +4033,7 @@
         }
 
         if (state.elements && Array.isArray(state.elements) && state.elements.length > 0) {
-          elements = state.elements;
+          elements = savedElements(state);
           selectedElementIndex = -1;
           updateElementList();
         }

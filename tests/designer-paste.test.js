@@ -32,8 +32,7 @@ async function designer(design = [], answer = true) {
 test('the output for every element type reads back as the same design', async () => {
   const page = await designer();
   page.run('elements = elementTypes.map(({ type }) => createDefaultElement(type)); updateYAML()');
-  // A field without a value (fill: null) is not in the output.
-  const made = page.elements().map(element => Object.fromEntries(Object.entries(element).filter(([, value]) => value !== null)));
+  const made = page.elements();
   const next = await designer();
   assert.equal(next.paste(page.output()), '');
   assert.equal(next.output(), page.output());
@@ -47,15 +46,18 @@ const FOREIGN = [
   { type: 'plot', data: [{ entity: "{{ 'sensor.a' }}", smooth_steps: 5, color: 'red' }], ylegend: { position: null, width: 20 }, font: 'rbm.ttf' },
   { type: 'icon_sequence', icons: ['mdi:home', "{{ states('sensor.icon') }}"], x: 1, y: 2 },
   { type: 'rectangle', x_start: 0, y_start: 0, x_end: 9, y_end: 9, fill: 'red', outline: null },
-  { type: 'chart', series: [{ entity: 'sensor.a', points: 20 }] },
+  { type: 'chart', series: [{ entity: 'sensor.a', points: 20 }], option: null, on: 'off', no: ['yes'] },
+  { type: 'plot', data: [{ entity: 'sensor.b' }], xlegend: null, metadata: { points: [1, 2], label: 'kept' } },
+  { type: 'false', x: 1 },
   { type: 'text', value: '', x: 1, y: 1 }
 ];
 
 test('types, fields and templates the designer does not know go out as they came in', async () => {
   const page = await designer();
-  assert.equal(page.paste(JSON.stringify(FOREIGN)), 'Kept, but not shown in the preview: diagram, chart. '
+  assert.equal(page.paste(JSON.stringify(FOREIGN)), 'Kept, but not shown in the preview: diagram, chart, false. '
     + 'The preview leaves out elements with a percentage or a template as position; they are kept too.');
   assert.deepEqual(JSON.parse(page.run("JSON.stringify(jsyaml.load(document.getElementById('yamlOutput').value))")), FOREIGN);
+  assert.deepEqual(JSON.parse(page.run("JSON.stringify(readDesign(document.getElementById('yamlOutput').value).elements)")), FOREIGN);
 });
 
 const LIST = '- type: text\n  value: "Outside: 5"\n  x: 10\n- type: circle\n  x: 50';
@@ -67,6 +69,7 @@ for (const [name, [pasted, note = '']] of Object.entries({
     'Only the elements are taken. Keep the rest in Home Assistant: background, rotate.'],
   'a step of an older script': [`- service: open_epaper_link.drawcustom\n  data:\n    payload:   # the design\n${indented}`, 'Comments are not kept.'],
   'an automation with other steps': [`alias: Display\nactions:\n  - action: mqtt.publish\n    data:\n      payload: "ON"\n  - if: []\n    then:\n  - action: opendisplay.drawcustom\n    data:\n     payload:\n${indented}`],
+  'an automation in which other steps have a list as payload': [`variables:\n  payload: &design\n${indented}\nactions:\n  - action: mqtt.publish\n    data:\n      payload: [1, 2]\n  - action: opendisplay.drawcustom\n    data:\n      payload: *design`],
   'an action in JSON': ['{\n\t"data": { "payload": [\n\t\t{"type": "text", "value": "Outside: 5", "x": 10},\n\t\t{"type": "circle", "x": 50}\n\t] }\n}']
 })) {
   test(`${name} is read`, async () => {
@@ -76,6 +79,21 @@ for (const [name, [pasted, note = '']] of Object.entries({
     assert.ok(page.$('#pasteField').classList.contains('hidden'));
   });
 }
+
+test('an element can have a payload of its own', async () => {
+  for (const payload of [[{ type: 'text' }], 'abc']) {
+    const page = await designer();
+    page.paste(JSON.stringify([{ type: 'custom', payload }]));
+    assert.deepEqual(page.saved(), [{ type: 'custom', payload }]);
+  }
+});
+
+test('yes, no, on and off are true and false, as in Home Assistant', async () => {
+  const page = await designer();
+  page.paste('- type: text\n  value: Hello\n  visible: off\n  bold: Yes\n  note: "no"');
+  assert.deepEqual(page.saved(), [{ type: 'text', value: 'Hello', visible: false, bold: true, note: 'no' }]);
+  assert.ok(!page.$('#previewCanvas').ops.some(({ op }) => op === 'fillText'));
+});
 
 test('a date is the text it was', async () => {
   const page = await designer();
@@ -159,4 +177,56 @@ test('an edited field leaves the others as they were pasted', async () => {
   type(0, 'value', "{{ states('sensor.other') }}");
   type(1, 'value', 'one\nthree');
   assert.deepEqual(page.saved().slice(0, 2).map(element => element.value), ["{{ states('sensor.other') }}", 'one\nthree']);
+});
+
+test('fields the form does not show, or has nothing for, are not added by an edit', async () => {
+  const page = await designer();
+  const pasted = [
+    { type: 'rectangle', x_start: 1, x_end: 9, y_start: 1, y_end: 9, width: 1, visible: true },
+    { type: 'plot', x_start: 1, data: [], ylegend: '{{ legend }}', xlegend: null, visible: true },
+    { type: 'chart', xaxis_color: '{{ color }}', x: 1, visible: true }
+  ];
+  page.paste(JSON.stringify(pasted));
+  const type = (index, id, value) => {
+    page.run(`selectElement(${index})`);
+    const field = page.$('#elementEditorContent').querySelector('#' + id);
+    field.value = value;
+    field.fire('input');
+  };
+  type(0, 'x_start', '2');
+  type(1, 'x_start', '2');
+  type(2, 'x', '2');
+  const [rectangle, plot, chart] = page.saved();
+  assert.deepEqual(rectangle, { ...pasted[0], x_start: 2, outline: 'black' }, 'black is what Home Assistant draws without an outline');
+  assert.deepEqual([plot.x_start, plot.ylegend, plot.xlegend], [2, '{{ legend }}', null]);
+  assert.deepEqual(chart, { ...pasted[2], x: 2 });
+
+  type(1, 'ylegend_width', '30');
+  assert.deepEqual(page.saved()[1].ylegend, { width: 30 });
+});
+
+test('a missing outline is drawn in black, null is none, and so is a cleared one', async () => {
+  const page = await designer();
+  const outlines = () => page.$('#previewCanvas').ops.filter(({ op }) => op === 'strokeRect').length;
+  const box = '- type: rectangle\n  x_start: 1\n  x_end: 9\n  y_start: 1\n  y_end: 9';
+  page.paste(box);
+  assert.equal(outlines(), 1);
+  page.paste(box + '\n  outline: null');
+  assert.equal(outlines(), 0);
+
+  page.paste(box + '\n  outline: red\n  fill: red');
+  page.run('selectElement(0)');
+  for (const id of ['outline', 'fill']) {
+    const field = page.$('#elementEditorContent').querySelector('#' + id);
+    field.value = '';
+    field.fire('input');
+  }
+  assert.match(page.output(), /outline: null/);
+  assert.doesNotMatch(page.output(), /fill/);
+});
+
+test('in a design that was saved before, a cleared field stays out of the output', async () => {
+  const page = await designer([{ ...text('mine'), color: null }, { type: 'circle', x: 5, y: 5, radius: 2, fill: null, outline: null }]);
+  assert.doesNotMatch(page.output(), /color|fill/);
+  assert.match(page.output(), /outline: null/);
 });
