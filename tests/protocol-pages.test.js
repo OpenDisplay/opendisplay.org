@@ -11,6 +11,8 @@ const ROOT = path.join(__dirname, '..', 'httpdocs');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const dataFormat = read('protocol/display-data-format.html');
 const bleFlow = read('protocol/ble-flow.html');
+const standard = read('protocol/standard.html');
+const S = require('../httpdocs/js/od-sec2.js');
 
 const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout };
 vm.createContext(ctx);
@@ -54,4 +56,18 @@ test('the chunked config write example has the chunks the client sends', async (
 test('all pages give the same limit for LAN: a frame of 4096 bytes with its length, 4092 of them data', () => {
   assert.equal(/payload_length must be from 1 to (\d+)/.exec(bleFlow)[1], '4094');
   for (const page of [bleFlow, dataFormat]) assert.equal(/LAN: up to (\S+) bytes per chunk/.exec(page)[1], '4092');
+});
+
+test('the standard page tells claim mode of firmware 3.0 to 3.4 from claiming since 3.5', () => {
+  const items = [...standard.matchAll(/<(li|tr)>([\s\S]*?)<\/\1>/g)].map(([, , html]) =>
+    html.replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim());
+  const item = start => items.find(text => text.startsWith(start)) || '';
+  const hex = (value, digits = 2) => value.toString(16).toUpperCase().padStart(digits, '0');
+  for (const start of ['Be open without a key', 'Detect security']) {
+    assert.match(item(start), /3\.0 to 3\.4/, start);
+    assert.match(item(start), /3\.5/, start);
+  }
+  assert.match(item('Explain refusals'), new RegExp(`FF <cmd> ${hex(S.SEC_ERR.BUSY)} busy`));
+  assert.match(item('Claiming'), new RegExp(`0x${hex(S.OP.CLAIM, 4)}.* 0x${hex(S.STATUS_FLAG.CLAIM_V2)} .*0x${hex(S.OP.STATUS, 4)}`));
+  assert.match(item('Firmware update'), /3\.5.*unclaimed.*FF 51 FC/);
 });
