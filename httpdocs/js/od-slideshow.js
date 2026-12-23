@@ -167,7 +167,7 @@
     const messages = new Set();
     for (const { trigger, arg } of entries.filter(isSlideshowEntry)) {
       if (trigger === WAKE) {
-        if (['bg22', 'nrf54', 'nrf52811', 'nrf52840', 'telink'].includes(target)) {
+        if (['bg22', 'nrf54', 'nrf52811', 'nrf52840', 'telink', 'om6626'].includes(target)) {
           messages.add('This firmware cannot advance the slideshow on wake from deep sleep.');
         } else if (deepSleep === false) {
           messages.add('Deep sleep is off. The slideshow cannot advance on wake.');

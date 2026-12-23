@@ -141,6 +141,32 @@ test('preset drive db: every display with drive data is driveable on its class',
   }
 });
 
+test('presets from firmware 3.5.0 on: the SlideTag is offered its own display, the Telink tags keep theirs', () => {
+  const next = JSON.parse(JSON.stringify(doc));
+  const tag = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'slidetag-presets.json'), 'utf8'));
+  next.targets.om6626 = tag.target;
+  if (!next.boards.some(b => b.id === tag.board.id)) next.boards.push(tag.board);
+  if (!next.displays.some(d => d.id === tag.display.id)) next.displays.push(tag.display);
+  for (const d of next.displays) if (d.drive && d.drive.telink && !d.drive.om6626) d.drive.om6626 = d.drive.telink;
+  const p = SP.toToolboxPresets(next, schema);
+  const db = V3.buildDriveDb({ presets: p });
+  for (const type of ['om6626_isp', 'telink_tlsr']) {
+    const boards = p.driverBoards.filter(b => b.installConfig && b.installConfig.type === type);
+    assert.ok(boards.length, type);
+    for (const b of boards) {
+      assert.equal(V3.targetFromInstallType(b.installConfig.type), b.driveClass, b.id);
+      const shown = SP.boardDisplays(p, b);
+      assert.deepEqual(shown.map(d => d.id).sort(), b.displays3x.slice().sort(), b.id);
+      for (const d of shown) {
+        const a = V3.driveAvailability(d, db, 'v3', b.driveClass);
+        assert.equal(a.selectable, true, d.id + ' on ' + b.id + ': ' + a.reason);
+        // Another kind of board: refused, and the reason names the tags that can drive it.
+        assert.match(V3.driveAvailability(d, db, 'v3', 'default').reason, /^Only on (Telink TLSR825x or OnMicro OM6626|OnMicro OM6626 or Telink TLSR825x) firmware 3\.x\./, d.id);
+      }
+    }
+  }
+});
+
 test('3.x composes the board packets from the presets file', () => {
   const db = V3.buildDriveDb({ presets });
   for (const b of doc.boards) {

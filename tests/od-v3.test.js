@@ -113,7 +113,7 @@ test('drive db from simple_config_presets.json alone: every class view, Telink a
   for (const t of [0xF001, 0xF002]) {
     const e = dbFallback.get(t);
     assert.equal(e.usable, false, 'Telink panel ' + t + ' is not usable outside its class');
-    assert.equal(e.onlyClass, 'telink');
+    assert.match(e.blockedReason, /^Only on (OnMicro OM6626 or )?Telink TLSR825x firmware 3\.x\.$/);
     assert.equal(V3.driveEntryFor(dbFallback, t, 'telink').usable, true, 'usable on telink');
     assert.equal(V3.driveEntryFor(dbFallback, t, 'default').usable, false, 'not on default');
     assert.equal(V3.driveEntryFor(dbFallback, t, 'bg22').usable, false, 'not on bg22');
@@ -639,10 +639,32 @@ test('Telink: fw_target 0x06, install type and class', () => {
   assert.equal(V3.limitsFromIdent({ target: 6 }, null).cls, 'telink');
 });
 
+// ---- OnMicro OM6626 (Kodak SlideTag, provisional target, fw_target 0x07) ----------------
+test('OM6626: fw_target 0x07, install type and class', () => {
+  assert.equal(V3.targetClassFromIdent(0x07), 'om6626');
+  assert.equal(V3.targetFromIdent(7), 'om6626');
+  assert.equal(V3.FW_TARGET.OM6626, 0x07);
+  assert.equal(V3.FW_TARGET_NAME[7], 'OnMicro OM6626');
+  assert.equal(V3.isOpenDisplayTarget(0x07), true);
+  assert.equal(V3.isOpenDisplayTarget(0x08), false);
+  assert.equal(V3.targetFromInstallType('om6626_isp'), 'om6626');
+  assert.equal(V3.targetClassFromTarget('om6626'), 'om6626');
+  assert.deepEqual(V3.deviceTargetClass({ identTarget: 7, target: 'om6626' }), { cls: 'om6626', how: 'read-ident', restrictive: false });
+  assert.equal(V3.deviceTargetClass({ identTarget: 7, target: 'telink' }).cls, V3.RESTRICTIVE_CLASS);
+  assert.equal(V3.TARGET_CLASS_LIMITS.om6626.window, false);
+  assert.equal(V3.configSizeLimit('om6626', 'v3'), 4000);
+  assert.equal(V3.targetSupportsEncryption('om6626'), true);
+  assert.equal(V3.limitsFromIdent({ target: 7 }, null).cls, 'om6626');
+});
+
+// The displays that fit a Telink tag. Presets from firmware 3.5.0 on also give the SlideTag's
+// panel a Telink view and the Telink panels an OM6626 view, but no tag to connect them to.
+const telinkTags = presets.driverBoards.filter(b => b.installConfig && b.installConfig.type === 'telink_tlsr');
+const telinkDisplays = presets.displays.filter(d => telinkTags.some(b => b.connectorPins.some(p => d.connectorPins.includes(p))));
+
 test('Telink presets: only on their own tags, 3.x only, drive data fits the class', () => {
-  const tags = presets.driverBoards.filter(b => b.installConfig && b.installConfig.type === 'telink_tlsr');
+  const tags = telinkTags, tlsrDisplays = telinkDisplays;
   assert.equal(tags.length, 2);
-  const tlsrDisplays = presets.displays.filter(d => d.drive.telink);
   assert.equal(tlsrDisplays.length, 2);
   for (const d of tlsrDisplays) {
     assert.equal(d.v3Only, true, d.id);
@@ -675,7 +697,7 @@ test('Telink presets: a whole simple config fits 4096 B, walks under SEC2 rules,
   // (0x01 system, 0x02 manufacturer, 0x04 power, 0x20 display, 0x2C data_extended 288 B), plus
   // the 0x27 a claimed device inserts (64 B body), plus the display's own drive packets.
   const sized = (type, n) => ({ number: 0, type, body: new Uint8Array(n) });
-  for (const d of presets.displays.filter(x => x.drive.telink)) {
+  for (const d of telinkDisplays) {
     const drive = d.drive.telink.packets.map(p => ({ number: 0, type: Number(p.pid), body: Uint8Array.from(Buffer.from(p.raw, 'hex')) }));
     const blob = P.buildBlob([sized(0x01, 22), sized(0x02, 22), sized(0x04, 30), sized(0x20, 46), sized(0x2C, 288), sized(0x27, 64), ...drive]);
     assert.ok(blob.length <= 4000, d.id + ': ' + blob.length + ' B (the transfer ceiling is 4000)');
