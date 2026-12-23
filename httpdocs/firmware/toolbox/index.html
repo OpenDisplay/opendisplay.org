@@ -4542,6 +4542,8 @@ function tbPresetFlashPackets(board) {
 
 function mergeSimpleConfigToFull(opts) {
   opts = opts || {};
+  // The options of the setup page may be set for another display: a hardware-only merge leaves them out.
+  const options = !opts.hardwareOnly;
   if (!schema) {
     tbFlash('The configuration schema is still loading.');
     return;
@@ -4561,7 +4563,7 @@ function mergeSimpleConfigToFull(opts) {
   // Add system_config packet if driver board is selected
   if (simpleConfigSelections.driverBoard) {
     const systemFields = { ...simpleConfigSelections.driverBoard.systemConfig };
-    if (isWifiEnabledInUi()) {
+    if (options && isWifiEnabledInUi()) {
       const modesRaw = systemFields.communication_modes;
       let modes = 0x1;
       if (typeof modesRaw === 'number') modes = modesRaw;
@@ -4653,7 +4655,7 @@ function mergeSimpleConfigToFull(opts) {
       }
     }
     if (isEsp32DriverBoard(simpleConfigSelections.driverBoard)) {
-      powerOptionFields.deep_sleep_time_seconds = String(getEspDeepSleepSeconds());
+      powerOptionFields.deep_sleep_time_seconds = String(options ? getEspDeepSleepSeconds() : 0);
     }
     
     const existingPowerOption = instances.packets.find(p => p.pid === '4');
@@ -4696,7 +4698,7 @@ function mergeSimpleConfigToFull(opts) {
     ledFields.led_flags = withFlagBit(
       ledFields.led_flags,
       OD_LED_FLAG_BUTTON_PRESS,
-      isLedButtonPressEnabledInUi()
+      options && isLedButtonPressEnabledInUi()
     );
     const existingLed = instances.packets.find(p => p.pid === '33' && p.fields.instance_number === '0x0');
     if (existingLed) {
@@ -4800,7 +4802,7 @@ function mergeSimpleConfigToFull(opts) {
     buzzerFields.flags = withFlagBit(
       buzzerFields.flags,
       OD_BUZZER_FLAG_BUTTON_PRESS,
-      isBuzzerButtonPressEnabledInUi()
+      options && isBuzzerButtonPressEnabledInUi()
     );
     const existingBuzzer = instances.packets.find(p => p.pid === '41' && p.fields.instance_number === '0x0');
     if (existingBuzzer) {
@@ -5995,13 +5997,17 @@ function populateEditorPresetSelect() {
     if (!t) return;
     applySimpleSelection(t);
     // Replace only what a board/display/power preset owns; keep everything else the user has
-    // (Wi-Fi, security, Find My, action table, unknown packets). Drive packets are replaced by
+    // (Wi-Fi, security, Find My, action table, unknown packets), and put the user's own values
+    // into the new packets (name, Wi-Fi on, deep sleep). Drive packets are replaced by
     // mergeSimpleConfigToFull itself.
     const presetOwned = new Set(['1', '2', '4', '32', '33', '35', '36', '37', '40', '41', '42', '43', '44']);
     const before = instances.packets;
+    const was = OpenDisplayV3.identifyPreset(before, simpleConfigPresets);
+    const same = was.driverBoard === simpleConfigSelections.driverBoard && was.display === simpleConfigSelections.display;
     instances.packets = before.filter(p => !presetOwned.has(String(p.pid))).map(p => ({ ...p, fields: { ...p.fields } }));
     try {
       mergeSimpleConfigToFull({ hardwareOnly: true });
+      tbKeepUserChoices(before, same);
       tbAssertStorageConfig();
     } catch (e) {
       instances.packets = before;

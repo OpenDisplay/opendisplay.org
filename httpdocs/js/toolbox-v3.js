@@ -1072,46 +1072,51 @@ function tbCarryFlagBit(to, from, k, bit) {
   const a = tbFieldNum(to[k]) || 0, b = tbFieldNum(from[k]) || 0;
   to[k] = '0x' + (((a & ~bit) | (b & bit)) >>> 0).toString(16);
 }
+/** The first packet of a kind: the one with instance number 0, or without one. */
+function tbFirstPacket(list, pid) {
+  return list.find(p => String(p.pid) === pid && p.fields
+    && (p.fields.instance_number == null || tbFieldNum(p.fields.instance_number) === 0));
+}
+/**
+ * Board, display and power packets were just rebuilt from a preset: put back what the user chose in
+ * `old`, the packets from before. With another board or panel (`same` false) Wi-Fi and deep sleep
+ * stay on an ESP32 only, and the rotation is the preset's, because it depends on the case.
+ */
+function tbKeepUserChoices(old, same) {
+  const carry = (pid, keep) => {
+    const now = tbFirstPacket(instances.packets, pid), was = tbFirstPacket(old, pid);
+    if (now && was) keep(now.fields, was.fields);
+  };
+  carry('44', (now, was) => {
+    for (const k of TB_USER_EXTENDED_FIELDS) {
+      if (was[k] != null && String(was[k]).trim() !== '') now[k] = was[k];
+    }
+  });
+  if (same || tbConfigTarget() === 'esp32') {
+    if (typeof OD_COMM_MODE_WIFI === 'number') carry('1', (now, was) => tbCarryFlagBit(now, was, 'communication_modes', OD_COMM_MODE_WIFI));
+    // A display sleeps only on battery (power_mode 1): a time without effect so far must not start to work.
+    carry('4', (now, was) => {
+      const starts = tbFieldNum(now.power_mode) === 1 && tbFieldNum(was.power_mode) !== 1;
+      now.deep_sleep_time_seconds = starts ? '0' : was.deep_sleep_time_seconds || '0';
+    });
+  }
+  if (same) carry('32', (now, was) => { if (was.rotation != null) now.rotation = was.rotation; });
+  if (typeof OD_LED_FLAG_BUTTON_PRESS === 'number') carry('33', (now, was) => tbCarryFlagBit(now, was, 'led_flags', OD_LED_FLAG_BUTTON_PRESS));
+  if (typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') carry('41', (now, was) => tbCarryFlagBit(now, was, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS));
+}
 function tbApplyCurrentPreset(ident) {
   const old = instances.packets;
-  const oldExt = old.find(p => String(p.pid) === '44');
-  const oldSys = old.find(p => String(p.pid) === '1');
-  const first = (list, pid) => list.find(p => String(p.pid) === pid && p.fields
-    && (p.fields.instance_number == null || tbFieldNum(p.fields.instance_number) === 0));
-  const oldPower = first(old, '4'), oldDisp = first(old, '32'), oldLed = first(old, '33'), oldBuzzer = first(old, '41');
+  const oldPower = tbFirstPacket(old, '4');
   const oldPowerFields = oldPower ? Object.assign({}, oldPower.fields) : null;
   const owned = new Set(TB_PRESET_OWNED.filter(pid => pid !== '4' || ident.power));
   applySimpleSelection({ driverBoardId: ident.driverBoard.id, displayId: ident.display.id, powerId: ident.power ? ident.power.id : null });
   instances.packets = old.filter(p => !owned.has(String(p.pid)));
   mergeSimpleConfigToFull({ hardwareOnly: true, candidateSource: old });
-  const ext = instances.packets.find(p => String(p.pid) === '44');
-  if (ext && oldExt && oldExt.fields) {
-    for (const k of TB_USER_EXTENDED_FIELDS) {
-      const v = oldExt.fields[k];
-      if (v != null && String(v).trim() !== '') ext.fields[k] = v;
-    }
-  }
-  const sys = instances.packets.find(p => String(p.pid) === '1');
-  const wifiBit = typeof OD_COMM_MODE_WIFI === 'number' ? OD_COMM_MODE_WIFI : 0;
-  const toNum = v => (typeof parseValueToNumber === 'function' ? parseValueToNumber(v) : Number(v)) || 0;
-  if (wifiBit && sys && oldSys && (toNum(oldSys.fields.communication_modes) & wifiBit)) {
-    sys.fields.communication_modes = '0x' + ((toNum(sys.fields.communication_modes) | wifiBit) >>> 0).toString(16);
-  }
-  // What the user chose, not the board: deep sleep, the mounting rotation, the button-press LED
-  // and buzzer options. Without an identified power preset the stored power packet stays whole
-  // (the merge fills the kept packet from the board's defaults).
-  const pk = instances.packets;
-  const power = first(pk, '4');
-  if (power && oldPowerFields) {
-    if (!ident.power) power.fields = oldPowerFields;
-    else if (oldPowerFields.deep_sleep_time_seconds != null) power.fields.deep_sleep_time_seconds = oldPowerFields.deep_sleep_time_seconds;
-  }
-  const disp = first(pk, '32');
-  if (disp && oldDisp && oldDisp.fields.rotation != null) disp.fields.rotation = oldDisp.fields.rotation;
-  const led = first(pk, '33');
-  if (led && oldLed && typeof OD_LED_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(led.fields, oldLed.fields, 'led_flags', OD_LED_FLAG_BUTTON_PRESS);
-  const buzzer = first(pk, '41');
-  if (buzzer && oldBuzzer && typeof OD_BUZZER_FLAG_BUTTON_PRESS === 'number') tbCarryFlagBit(buzzer.fields, oldBuzzer.fields, 'flags', OD_BUZZER_FLAG_BUTTON_PRESS);
+  tbKeepUserChoices(old, true);
+  // Without an identified power preset the stored power packet stays whole (the merge fills the
+  // kept packet from the board's defaults).
+  const power = tbFirstPacket(instances.packets, '4');
+  if (power && oldPowerFields && !ident.power) power.fields = oldPowerFields;
 }
 /**
  * Offer the current presets first, and recommend them: a config made for 2.x misses what the
