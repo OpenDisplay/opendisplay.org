@@ -1533,7 +1533,7 @@ const EDITOR_FIELD_HELP = {
   led_type: 'How the LED is wired.',
   input_type: 'What kind of input this is.',
   display_as: 'How other systems, such as Home Assistant, show it.',
-  ssid: 'The network the device joins.',
+  ssid: 'The network the device joins. Only boards with an ESP32-S3 and PSRAM can do this.',
   password: 'Leave empty for open networks.',
   encryption_type: 'The network\u2019s security.',
   encryption_enabled: 'Require the key for every connection.',
@@ -3139,9 +3139,12 @@ function isEsp32DriverBoard(board) {
   return !!(board && board.installConfig && board.installConfig.type === 'esp32');
 }
 
-/** ESP32 boards support WiFi transfer (OD_COMM_MODE_WIFI). */
+/**
+ * WiFi transfer (OD_COMM_MODE_WIFI) needs extra memory (PSRAM): of the ESP32 builds, only those for
+ * an S3 with it have WiFi. Their name says so: the "r8" in s3-n16r8.
+ */
 function boardSupportsWifi(board) {
-  return isEsp32DriverBoard(board);
+  return isEsp32DriverBoard(board) && /^s3-n\d+r\d/.test(board.installConfig.board);
 }
 
 const OD_COMM_MODE_WIFI = 0x4;
