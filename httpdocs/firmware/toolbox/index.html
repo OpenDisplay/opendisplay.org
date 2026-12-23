@@ -4447,7 +4447,8 @@ function resetSetupFlow() {
   if (tbSharedConfig) parseRawBytes(tbSharedConfig);
   resetInstallState();
   updateProgressBar(0);
-  if (bleLib) bleLib.disconnect();
+  // The library keeps the last display, connected or not; its name would be taken for that of the next one.
+  if (bleLib) { bleLib.disconnect(); bleLib.device = null; }
   tbPath = 'usb';
   tbDeviceFromLink = tbLinkDeviceKnown;
   updateSimpleConfigStatus();
@@ -5172,6 +5173,12 @@ function showScreen(name, opts) {
   document.body.dataset.tbScreen = name;
   document.querySelectorAll('#simpleConfigPanel .tb-screen').forEach(sec => { sec.hidden = sec.dataset.screen !== name; });
   if (name === 'start' && bleLib && (bleLib.isConnected || bleLib.autoReconnectEnabled) && !configureRunning) bleLib.disconnect();
+  // The setup installs on the display on the cable: let go of one that Bluetooth still knows, connected or not,
+  // and of one that was updated before.
+  if (name === 'firmware' && tbMode === 'setup') {
+    if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
+    if (bleLib && bleLib.device) { bleLib.disconnect(); bleLib.device = null; }
+  }
   const order = tbScreenOrder();
   const current = order.indexOf(name === 'parts' ? 'device' : name);
   // Done is the end state, not a step to count.
@@ -6081,6 +6088,8 @@ function initToolboxUi() {
   document.getElementById('tbHomeUpdateBtn').onclick = () => {
     // Stay connected: Back returns to this page. The install restarts the device, which ends the connection anyway.
     tbPath = 'usb';
+    // Its name can be lost during the install: drop settings saved from another display while it is known.
+    if (typeof tbBackupForConnected === 'function') tbLastBackup = tbBackupForConnected();
     tbDeviceFromLink = !!simpleConfigSelections.driverBoard;
     setMode('update', { push: true });
     // One history entry for this detour, so Back returns straight to the device's page.
@@ -6093,7 +6102,15 @@ function initToolboxUi() {
     showScreen('device');
   };
   document.getElementById('tbNoUsbContinueBtn').onclick = () => showScreen('settings');
-  document.getElementById('tbGoUpdateBtn').onclick = () => setMode('update', { push: true });
+  document.getElementById('tbGoUpdateBtn').onclick = () => {
+    // This can be another display than the last one: neither its saved settings nor its name count here.
+    if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
+    if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
+    // Nor the settings that were read from it: an update that erases would set this one up with them.
+    if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
+    if (bleLib) { bleLib.disconnect(); bleLib.device = null; }
+    setMode('update', { push: true });
+  };
   document.getElementById('tbGoSetupBtn').onclick = () => setMode('setup', { push: true });
   document.getElementById('tbGoEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('editorBackBtn').onclick = () => {
