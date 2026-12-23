@@ -196,7 +196,7 @@
       <li><strong>Explain refusals:</strong> <code>FF 70 08 00</code> the display needs a config update;
         <code>FF 70 09 00</code> busy, retry once after 5 s or more; <code>FF &lt;cmd&gt; 0C</code> busy, try again
         (firmware 3.5 and later tells its new owner this while it redraws the screen after a claim);
-        <code>FF 41 01 00</code> / <code>FF 42 01 00</code> busy, start the config write again later;
+        <code>FF 41 01 00</code> / <code>FF 42 01 00</code> busy, start the config write again later (<code>FF 45 01 00</code>: send <code>0x0045</code> again);
         <code>FF 41 02 00</code> / <code>FF 42 02 00</code> the configuration is read-only;
         <code>FF &lt;cmd&gt; FE</code> frame too long (a client bug).</li>
       <li><strong>Respect <code>firmware_flags</code></strong> when offering config writes, presets, firmware updates
@@ -304,7 +304,7 @@
         <tbody>
           <tr><td>Compression</td><td>zlib upload (window at most 512 bytes)</td><td><code>0x20</code> transmission_modes bit 0 (bit 1 is a deprecated alias)</td></tr>
           <tr><td>Security (SEC2)</td><td>sessions, sealed frames, TLS on LAN</td><td>READ_IDENT flag <code>0x08</code></td></tr>
-          <tr><td>Claiming</td><td><code>0x005A</code>: become the owner with the code on the screen (firmware 3.0 to 3.4: <code>0x0055</code> in claim mode)</td><td>Security, and flag <code>0x80</code> in the reply to <code>0x0054</code></td></tr>
+          <tr><td>Claiming</td><td><code>0x005A</code>: become the owner with the code on the screen (firmware 3.0 to 3.4: <code>0x0055</code> in claim mode). Only over Bluetooth, not over WiFi</td><td>Security, and flag <code>0x80</code> in the reply to <code>0x0054</code> (or just send the start of <code>0x005A</code>)</td></tr>
           <tr><td>Configuration write</td><td><code>0x0041</code> / <code>0x0042</code> / <code>0x0045</code></td><td><code>0x02</code> firmware_flags CONFIG_READ_ONLY clear</td></tr>
           <tr><td>Pipe transfer</td><td><code>0x0080</code>-<code>0x0082</code> windowed upload</td><td><code>0x20</code> transmission_modes bit 4</td></tr>
           <tr><td>Partial update</td><td><code>0x0076</code></td><td><code>0x20</code> partial_update_support non-zero</td></tr>
