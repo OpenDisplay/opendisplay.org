@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.31.1](https://github.com/OpenDisplay/opendisplay.org/compare/1.31.0...1.31.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ble:** connecting to a display while it redraws ends in an error ([6e72279](https://github.com/OpenDisplay/opendisplay.org/commit/6e72279f80ed6f9e63a32aedcfebb2017c0f8b79))
+* **ble:** connecting to a display while it redraws ends in an error ([f354705](https://github.com/OpenDisplay/opendisplay.org/commit/f3547054a421555f26d81c1056c7f1485efa1e98))
+* **tester:** photos on the 7.09" Spectra 6 have a green tint ([69a4c34](https://github.com/OpenDisplay/opendisplay.org/commit/69a4c349b15daa3c48f7bdf5bfa77f8c26a75bf9))
+* **tester:** photos on the 7.09" Spectra 6 have a green tint ([5a0bcf1](https://github.com/OpenDisplay/opendisplay.org/commit/5a0bcf117ab6c30c281462b5e3a8ef59d8bdc911))
+* **toolbox:** a tag that still draws after a claim is no longer taken for one without settings ([60195d5](https://github.com/OpenDisplay/opendisplay.org/commit/60195d5ae84ffe5dff6048c13b679b512a678b3f))
+* **toolbox:** a tag that still draws after a claim is no longer taken for one without settings ([c196a2e](https://github.com/OpenDisplay/opendisplay.org/commit/c196a2e2f4974c62bb222eedaf363a0cc0339c55))
+* **toolbox:** claiming a display is refused on the first visit to the site ([4d70018](https://github.com/OpenDisplay/opendisplay.org/commit/4d70018370eeae84b817c9744e229359c60a0fa2))
+* **toolbox:** claiming a display is refused on the first visit to the site ([099d293](https://github.com/OpenDisplay/opendisplay.org/commit/099d293d487f7ecc8cf6128d412715303ab294e2))
+* **toolbox:** know the Kodak SlideTag, so the presets of firmware 3.5.0 can be taken over ([8c4f514](https://github.com/OpenDisplay/opendisplay.org/commit/8c4f5142258b29f07706503d3eee9994d30449c4))
+* **toolbox:** know the Kodak SlideTag, so the presets of firmware 3.5.0 can be taken over ([2563fce](https://github.com/OpenDisplay/opendisplay.org/commit/2563fce4b6823fa356d0e5136fa0b89a8b1e51e1))
+
 ## [1.31.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.30.2...1.31.0) (2026-12-22)
 
 
