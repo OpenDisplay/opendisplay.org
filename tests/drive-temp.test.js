@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loadPage } = require('./helpers/page-dom');
 
 const ROOT = path.join(__dirname, '..', 'httpdocs');
 const ctx = { window: {}, console, navigator: {}, document: {}, setTimeout, clearTimeout, crypto: globalThis.crypto };
@@ -77,3 +78,60 @@ test('the START ACK records the panel temperature; both pages pass the mode wind
     assert.match(html, /min: (m|driveMode)\.tempMinC, max: (m|driveMode)\.tempMaxC/, p);
   }
 });
+
+// A single-pass mode can draw in a colour scheme of its own: "gray4" on a black and white display.
+// An uncompressed START (the Designer sends no other) is not refused then: the device answers with
+// mode 0, and the first grey plane would come out as a black and white negative.
+function mode(index, name, scheme, min = 0, max = 0) {
+  const d = new Array(37).fill(0);
+  d[1] = index;
+  for (let i = 0; i < name.length; i++) d[2 + i] = name.charCodeAt(i);
+  [d[14], d[15], d[16], d[17], d[18]] = [scheme, 1, min, max, 1];
+  return { id: 0xae, data: d };
+}
+const settings = colorScheme => ({ packets: [
+  ...[1, 2, 4].map(id => ({ id, data: [] })),
+  { id: 0x20, data: [], displayConfig: { instanceNumber: 0, pixelWidth: 32, pixelHeight: 8, colorScheme, rotation: 0 } },
+  mode(0, 'full', colorScheme), mode(1, 'fast', 0xff, 15, 30), mode(3, 'gray4', 5, 15, 30)
+] });
+const dither = {
+  MODES: [], MEASURED: [], paletteForPanel: () => null, canonicalScheme: s => s, idealPalette() { throw new Error('no ink readout'); }, paint() {},
+  dither: ({ width, height }) => ({ indices: new Uint8Array(width * height), preview: [{ r: 0, g: 0, b: 0 }], wireMap: [0], modeValue: 'auto', ms: 0 })
+};
+
+/** Sends in the mode `name` from a page to a display that then switches to mode 0: what follows the START. */
+async function switched(file, name, colorScheme = 0) {
+  const designer = file.startsWith('designer');
+  const page = await loadPage(file, { globals: { OpenDisplayDither: dither } });
+  const sent = [];
+  const ble = page.run('bleLib = new OpenDisplayBLE({})');
+  Object.assign(ble, { isConnected: true, log() {}, sendHexCommand: async hex => { sent.push(hex); }, readConfig: done => done([0]),
+    parseConfigBytes: () => settings(colorScheme), readFirmwareVersion: async done => done('3.4.0', null) });
+  if (designer) page.run('loadConfigFromBLE()');
+  else page.run('settings => applyParsedConfig(settings)')(settings(colorScheme));
+  const index = settings(0).packets.find(p => p.id === 0xae && String.fromCharCode(...p.data.slice(2)).startsWith(name)).data[1];
+  page.$('#driveModeSelect').value = index;
+  page.$('#driveModeSelect').fire('change');
+  await page.settled();
+  page.run(designer ? 'sendCanvasToDisplay()' : 'sendDirectWriteAuto()');
+  await page.settled();
+  assert.match(sent.at(-1), new RegExp(`^00850${index}`), 'the START names the mode');
+  sent.length = 0;
+  ble.handleDirectWriteNotification(Uint8Array.of(0x00, 0x85, 0x00, 0x01, 0x08), '');
+  await page.settled();
+  return { sent: sent.map(hex => hex.slice(0, 4)), busy: !!ble.directWriteState, log: page.$(designer ? '#bleLog' : '#logDisplay').textContent };
+}
+
+for (const file of ['designer/index.html', 'firmware/display/index.html']) {
+  test(`${file}: a gray4 picture stops when the display switches to its black and white mode`, async () => {
+    const { sent, busy, log } = await switched(file, 'gray4');
+    assert.deepEqual(sent, [], 'no grey data for the standard mode');
+    assert.equal(busy, false);
+    assert.match(log, /Error sending to display: The display is outside this drive mode's temperature range/);
+  });
+
+  test(`${file}: a picture that the standard mode can draw goes on after a switch`, async () => {
+    assert.deepEqual((await switched(file, 'fast')).sent, ['0071']);
+    assert.deepEqual((await switched(file, 'gray4', 5)).sent, ['0071'], 'a display set up for four greys itself');
+  });
+}

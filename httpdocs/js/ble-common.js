@@ -4658,6 +4658,12 @@ class OpenDisplayBLE {
           : (cal ? cal.codeBits + '-bit codes (not supported here yet)' : 'needs calibration')
       });
     }
+    // The display's standard mode cannot draw the frame of a mode with a colour scheme of its own
+    // ("gray4" on a black and white display).
+    const display = this.extractDisplayConfig(parsedConfig);
+    for (const m of out.modes) {
+      m.ownScheme = !!display && m.colorScheme !== 0xFF && m.colorScheme !== this.baseColorScheme(display.colorScheme);
+    }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
     return out;
   }
@@ -5705,7 +5711,8 @@ class OpenDisplayBLE {
       // what changed.
       keepDriveFrame = false,
       // The selected mode's temperature window ({ min, max } in °C, from its 0xAE packet) and
-      // name, for the message when the device refuses the write at its current temperature.
+      // name, for the message when the device refuses the write at its current temperature, and
+      // ownScheme (extractDriveModes), for when it switches to its standard mode instead.
       driveModeInfo = null,
       // Internal: the encoded frame of a held write the device refused (etag mismatch), sent again
       // whole without a claim.
@@ -6437,7 +6444,10 @@ class OpenDisplayBLE {
           // Firmware_Unified docs/CONFIG_DRIVEN_DISPLAY.md "Fallback to mode 0"), not the
           // multi-pass frames prepared here. Streaming them on would overrun what it adopted.
           // A held frame is no frame for the standard mode either: it would draw the hold codes.
-          if (passes !== (this.directWriteState.passes || 1) || this.directWriteState.heldCodes) {
+          // Nor is one in the mode's own colour scheme: of a gray4 frame it would draw the first
+          // plane, as a black and white negative.
+          if (passes !== (this.directWriteState.passes || 1) || this.directWriteState.heldCodes
+              || this.directWriteState.driveModeInfo?.ownScheme) {
             const err = new Error(`The display is outside this drive mode's temperature range and switched to its standard mode (${mode}). ` +
               'Nothing more was sent. Choose the standard drive mode and send the image again.');
             err.code = 'drive_temp_substituted';
