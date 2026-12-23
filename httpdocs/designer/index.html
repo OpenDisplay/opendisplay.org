@@ -3064,6 +3064,12 @@
       }
     }
 
+    /** The part of count repetitions that can lie on the display: an endless repeat would stop the page. */
+    function shownRepeats(count, start, size, step, span) {
+      const first = step ? Math.max(0, Math.floor((step > 0 ? -size - start : start - span) / Math.abs(step))) : 0;
+      return { first, end: Math.min(count, first + stepCount(span + size, Math.abs(step)) + 2) };
+    }
+
     function renderRectanglePattern(element) {
       const xStart = element.x_start || 0;
       const yStart = element.y_start || 0;
@@ -3071,12 +3077,11 @@
       const ySize = element.y_size || 18;
       const xOffset = element.x_offset || 10;
       const yOffset = element.y_offset || 2;
-      // Only as many as can lie on the display: an endless number would stop the page.
-      const xRepeat = Math.min(element.x_repeat || 1, stepCount(canvas.width + Math.abs(xStart), Math.abs(xSize + xOffset)) + 1);
-      const yRepeat = Math.min(element.y_repeat || 4, stepCount(canvas.height + Math.abs(yStart), Math.abs(ySize + yOffset)) + 1);
+      const columns = shownRepeats(element.x_repeat || 1, xStart, xSize, xSize + xOffset, canvas.width);
+      const rows = shownRepeats(element.y_repeat || 4, yStart, ySize, ySize + yOffset, canvas.height);
 
-      for (let xr = 0; xr < xRepeat; xr++) {
-        for (let yr = 0; yr < yRepeat; yr++) {
+      for (let xr = columns.first; xr < columns.end; xr++) {
+        for (let yr = rows.first; yr < rows.end; yr++) {
           const x = xStart + (xr * (xSize + xOffset));
           const y = yStart + (yr * (ySize + yOffset));
 
