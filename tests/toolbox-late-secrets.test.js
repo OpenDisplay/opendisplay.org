@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const S = require('../httpdocs/js/od-sec2.js');
 const P = require('../httpdocs/js/od-sec2-policy.js');
 const { RefDevice } = require('./helpers/sec2-refdevice.js');
+const { cut, schemaOf } = require('./helpers/toolbox-compose.js');
 
 const JS = path.join(__dirname, '..', 'httpdocs', 'js');
 const NAME = 'OD1A2B3C', KEY = '42'.repeat(16);
@@ -146,12 +147,36 @@ test('"Later" writes nothing', async () => {
   assert.equal(w.dev.writes, 0);
 });
 
-test('the page goes on with the written settings: its next write would remove the data again', async () => {
-  for (const unsaved of [0, 1]) {
-    const w = await setUp(), page = [];
-    Object.assign(w.ctx, { editorChangeSummary: () => ({ count: unsaved }),
-      parseRawBytes: bytes => page.push(list(P.walk(bytes).packets)), editorMarkClean: () => page.push('as stored'), renderEditor() {} });
-    await w.claim();
-    assert.deepEqual(page, unsaved ? [] : [w.stored(), 'as stored']);
+/** The page's own setup over Bluetooth, with the same settings again: they are in its editor afterwards. */
+async function setUpFromPage({ ctx, setup }) {
+  const nothing = () => {}, yes = () => true;
+  const element = { classList: { toggle: nothing }, style: { setProperty: nothing } };
+  Object.assign(ctx, { schema: schemaOf(), console: { log: nothing, warn: nothing }, TextEncoder, TextDecoder,
+    OpenDisplaySlideshow: require('../httpdocs/js/od-slideshow.js'), EDITOR_GROUPS: [], TOOLBOX_CONFIGURE_BTN_LABEL: '',
+    editorBaseline: null, tbSharedConfig: null, tbSlideshowInfo: undefined, tbConnectTarget: null, tbScreen: 'settings', configureRunning: false,
+    simpleConfigSelections: { driverBoard: {}, display: {}, power: {} }, tbDisplayAvailability: () => ({ selectable: true }),
+    validateWifiUi: yes, validateFindMyUi: yes, mergeSimpleConfigToFull: () => ctx.parseRawBytes(P.buildBlob(setup)),
+    setSimpleConfigStatus: (text, kind) => assert.notEqual(kind, 'error', text) });
+  ctx.document.getElementById = () => element;
+  for (const name of ['connectToBleDevice', 'newSetupKey', 'reboot', 'showDone', 'renderBuilderFromInstances', 'renderEditor', 'tbAssertConfigFits',
+    'tbAssertStorageConfig', 'tbClearBusy', 'tbRenderSlideshow', 'tbSetBusy', 'tbSyncKeyAfterWrite', 'updateBackButton', 'updateEditorChanges',
+    'updateLeaveWarning', 'updateProgressBar', 'updateStepStates']) ctx[name] = nothing;
+  vm.runInContext(['startSimpleAutoInstall', 'writeConfigToDevice', 'tbCommitSlideshow', 'tbSlideshowPackets', 'parseRawBytes', 'collectPacketBytes',
+    'comparePacketInstancesById', 'parseValueToNumber', 'parseValueToBytes', 'parseSizeToken', 'numToBytesLE', 'bytesToHex', 'hexPad', 'crc16ccitt',
+    'crc16ccittOpenDisplayOuter', 'editorMarkClean', 'editorSnapshot', 'editorNormalize', 'editorFieldChanged', 'editorChangeSummary'].map(cut).join('\n'), ctx);
+  await ctx.startSimpleAutoInstall();
+}
+
+test('the page goes on with the settings of the display: its next write would undo the changes or remove the data again', async () => {
+  for (const page of ['as after the setup', 'read before the claim', 'edited']) {
+    const w = await setUp(), { ctx } = w;
+    await setUpFromPage(w);
+    await w.write(system(1), security, named('Kitchen'), drive);
+    if (page === 'read before the claim') { ctx.parseRawBytes(w.dev.config); ctx.editorMarkClean(); }
+    const names = () => ctx.instances.packets.find(p => p.pid === '44').fields, before = names();
+    if (page === 'edited') before.friendly_name = 'Office';
+    assert.equal(await w.claim(), 1);
+    if (page === 'edited') assert.equal(names(), before, 'a change that is not written yet stays');
+    else assert.deepEqual(list(P.walk(Uint8Array.from(ctx.collectPacketBytes())).packets), w.stored(), page);
   }
 });
