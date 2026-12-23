@@ -5700,8 +5700,9 @@ class OpenDisplayBLE {
       // The device checks a drive-write etag claim (READ_IDENT proto_minor >= 5): single-pass
       // drive writes then name their frame in END, and the next one can claim it.
       driveEtag = false,
-      // Send mode 0 through 0x0085 as well (a single-pass drive write that names its frame), so
-      // the first update in a hold-code mode after it already sends only what changed.
+      // Name the frame of a mode 0 write as well (in the END of a compressed PIPE upload, else
+      // through 0x0085), so the first update in a hold-code mode after it already sends only
+      // what changed.
       keepDriveFrame = false,
       // The selected mode's temperature window ({ min, max } in °C, from its 0xAE packet) and
       // name, for the message when the device refuses the write at its current temperature.
@@ -5857,7 +5858,11 @@ class OpenDisplayBLE {
       // A single-pass mode other than 0 needs 0x0085 too: 0x0070 (and PIPE 0x0080) cannot name a
       // mode, so the device would draw mode 0 in the display's own colour scheme (an IT8951
       // panel's "gray16" sent that way came out as mode 0 "full", monochrome).
-      const useDriveWrite = isMultipass || namedMode || keepsDriveFrame;
+      // A mode 0 frame that only has to be named takes PIPE where it can: its END (0x0082) names
+      // the frame too, while a 0x0085 write waits for an answer after every chunk. An
+      // uncompressed PIPE upload ends by itself, without that END.
+      const pipeNamesFrame = !!useCompressed && this._pipeEligible({ transmissionModes });
+      const useDriveWrite = isMultipass || sendMode !== 0 || (keepsDriveFrame && !pipeNamesFrame);
       let startPrefixHex = '0070';
       let requestedDriveMode = null;
       if (useDriveWrite) {
@@ -5923,7 +5928,7 @@ class OpenDisplayBLE {
         pipelineSize: DIRECT_WRITE_PIPELINE_SIZE,
         trackPartial,
         newEtag,
-        // A single-pass drive write that names its frame in END; on success the client keeps
+        // A single-pass write that names its frame in END; on success the client keeps
         // the frame (whole, before hold codes) as the prior of the next one.
         keepsDriveFrame,
         driveFrame: keepsDriveFrame ? new Uint8Array(fullFrame) : null,
@@ -6727,6 +6732,9 @@ class OpenDisplayBLE {
       onStatusChange: prepared.onStatusChange,
       useFastRefresh: prepared.useFastRefresh,
       trackPartial: partial ? true : prepared.trackPartial,
+      keepsDriveFrame: !!prepared.keepsDriveFrame,
+      driveFrame: prepared.driveFrame || null,
+      driveKey: prepared.driveKey || null,
       newEtag,
       paletteBuffer,
       paletteWidth,
@@ -7309,11 +7317,11 @@ class OpenDisplayBLE {
     if (!state.uploadEndTime) state.uploadEndTime = Date.now();
     if (state.partial || state.compressed) {
       // Partial: always REFRESH_PARTIAL (2) + new_etag (required for etag commit).
-      // Compressed full-frame: fast/full refresh + optional etag when tracking.
+      // Compressed full-frame: fast/full refresh + optional etag when tracking or keeping the frame.
       const refreshMode = state.partial ? REFRESH_PARTIAL : (state.useFastRefresh ? 1 : 0);
       const etag = state.partial
         ? state.newEtag
-        : (state.trackPartial ? state.newEtag : null);
+        : (state.trackPartial || state.keepsDriveFrame ? state.newEtag : null);
       if (state.partial && (etag == null || etag === 0)) {
         this._abortPipeWrite(new Error('PIPE_WRITE partial transfer requires a new_etag for the END commit'));
         return;
@@ -7401,6 +7409,10 @@ class OpenDisplayBLE {
       } else {
         this.resetPartialState();
       }
+    }
+    // The frame a hold-code mode builds on: only an END that went out named it.
+    if (state.keepsDriveFrame && state.compressed) {
+      this.driveFrameState = { etag: state.newEtag, frame: state.driveFrame, key: state.driveKey };
     }
 
     const onComplete = state.onComplete;
