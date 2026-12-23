@@ -1165,7 +1165,7 @@ function calculatePacketLength(inst) {
   }
   return length;
 }
-function updateConditionalEnum(sel, fieldDef, inst, dependencyValue) {
+function updateConditionalEnum(sel, fieldDef, inst, dependencyValue, keepUnknown) {
   while(sel.children.length > 1) {
     sel.removeChild(sel.lastChild);
   }
@@ -1278,6 +1278,13 @@ function updateConditionalEnum(sel, fieldDef, inst, dependencyValue) {
       sel.value = matchingOption.value;
       inst.fields[fieldDef.name] = matchingOption.value; // Update instance to normalized value
       console.log(`Dropdown value after setting:`, sel.value);
+    } else if(keepUnknown && parseValueToNumber(currentValue) != null) {
+      // A number config.yaml has no name for yet: shown as it is, and written back as it is.
+      const o = document.createElement('option');
+      o.value = normalizedCurrentValue;
+      o.textContent = `Unknown (${normalizedCurrentValue})`;
+      sel.appendChild(o);
+      sel.value = o.value;
     } else {
       console.log(`Current value ${currentValue} (normalized: ${normalizedCurrentValue}) not found in options, clearing`);
       inst.fields[fieldDef.name] = '';
@@ -2102,11 +2109,11 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       if (n != null) control.value = String(n);
     } else {
       const dep = f.conditional_enum.depends_on;
-      const refresh = () => updateConditionalEnum(control, f, inst, inst.fields[dep]);
-      refresh();
+      const refresh = (stored) => updateConditionalEnum(control, f, inst, inst.fields[dep], stored);
+      refresh(true);
       body.addEventListener('change', (e) => {
         const r = e.target.closest('.tb-field');
-        if (r && r.dataset.fieldName === dep) refresh();
+        if (r && r.dataset.fieldName === dep) refresh(false);
       });
     }
     control.onchange = () => commit(control.value);
