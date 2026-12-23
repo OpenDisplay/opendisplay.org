@@ -88,6 +88,26 @@
       try { return await fn(this.session); } finally { this.tapActive--; this.authSub = null; this.queue = []; }
     }
 
+    /** Must a login come before `cmd`, or before anything new? Not for a command that is never sealed. */
+    loginDue(cmd = null) {
+      return this.session.loginDue && !(cmd && S.isPlaintextOpcode((cmd[0] << 8) | cmd[1]));
+    }
+    /**
+     * Log in again on this connection, with the stored key. Calls at the same time share one login.
+     * As long as the old session runs, a login that does not work out (the display is drawing) is no
+     * failure: the old session goes on.
+     */
+    renew() {
+      if (this.renewing) return this.renewing;
+      const s = this.session;
+      if (this.sealed && s.rl.expired()) s.sessionGone();
+      this.renewing = this.own(() => s.authenticate({ patient: !this.sealed }))
+        .then(() => { s.log('Secure session renewed', 'info'); })
+        .catch(e => { if (!this.sealed) throw e; })
+        .finally(() => { this.renewing = null; });
+      return this.renewing;
+    }
+
     async outgoing(cmd) {
       if (this.tapActive) throw new Error('Secure operation already in progress');
       return this.session.sealOutgoing(cmd);

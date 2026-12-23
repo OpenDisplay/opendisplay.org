@@ -1363,8 +1363,33 @@ class OpenDisplayBLE {
   /** A refusal that must end what is in flight at once (oversize, session gone, ...). */
   _onSec2Error(err, { fatal } = {}) {
     this.log('SEC2: ' + err.message, fatal ? 'error' : 'warning');
+    if (err.code === 'session_gone') this._resendInNewSession();
     if (fatal) this.abortInFlightOperations(err);
     if (this.onSec2Error) this.onSec2Error(err, { fatal });
+  }
+  /**
+   * SEC2: must a login come first? The display ends a session a fixed time after the login (one hour
+   * by default), however busy the link is. Not while a transfer runs or a reply is awaited: a new
+   * session would break that off. So ask before a reply timer starts.
+   */
+  _loginDue(cmd = null) {
+    return !!this.sec2Link?.loginDue?.(cmd) && !this._stores?.pending && ![this.directWriteState, this.pipeWriteState,
+      this.dfuState, this.configReadState, this.configWriteState, this.commandResponseState].some(s => s?.active);
+  }
+  /** SEC2: the session ended under an upload. Log in and send the image once more, from its start. */
+  _resendInNewSession() {
+    const state = this.pipeWriteState || this.directWriteState;
+    const prepared = state?.active && (state.legacyPrepared || state.prepared || state.fullFallback);
+    if (!prepared || prepared.storeTarget || prepared.resent) return;
+    prepared.resent = true;
+    prepared.statusMessage = 'Secure connection renewed, sending the image again...';
+    this._clearDirectWriteAckTimer();
+    this._clearPipeTimer();
+    state.active = false;
+    this.directWriteState = this.pipeWriteState = null;
+    this.sec2Link.renew().then(
+      () => this._startFullUpload(prepared).catch(e => this._abortDirectWrite(e)),
+      e => prepared.onComplete?.(false, e));
   }
   /** Data bytes per direct-write frame for the current link (SEC2, v1 or open). */
   _directWriteChunkSize() {
@@ -1460,6 +1485,8 @@ class OpenDisplayBLE {
     // Check if command should be encrypted
     let commandToSend = cmd;
     if (this.sec2Link) {
+      // A storage command belongs to its session: that one stays.
+      if (!storeContext && this._loginDue(cmd)) await this.sec2Link.renew();
       // SEC2: sealed inside a session, size-checked before anything is written.
       commandToSend = await this.sec2Link.outgoing(cmd);
     } else if (this.encryptionSession.authenticated && cmd.length >= 2) {
@@ -1582,6 +1609,8 @@ class OpenDisplayBLE {
     const msg = (error && error.message ? String(error.message) : String(error || '')).toLowerCase();
     const name = (error && error.name ? String(error.name) : '').toLowerCase();
     return (
+      // SEC2: the session is over, and no stored key has opened a new one yet.
+      ['session_gone', 'no_key', 'exhausted'].includes(error && error.code) ||
       name.includes('security') ||
       msg.includes('auth') ||
       msg.includes('encrypt') ||
@@ -3428,6 +3457,12 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) {
+      try { await this.sec2Link.renew(); } catch (error) {
+        if (onComplete) onComplete(null, error);
+        return;
+      }
+    }
     
     this._clearConfigReadTimer();
     this.configReadState = {
@@ -3814,6 +3849,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) await this.sec2Link.renew();
 
     this._stores?.invalidate();
     if (configBytes.length > 200) {
@@ -4127,6 +4163,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     this._stores?.invalidate();
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x0F, 3000);
     await this.sendHexCommand('000F');
     await responsePromise;
@@ -4140,6 +4177,7 @@ class OpenDisplayBLE {
       throw new Error('Not connected');
     }
     this._stores?.invalidate();
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x45, 8000, { fireAndForget: false });
     await this.sendHexCommand('0045');
     await responsePromise;
@@ -4153,6 +4191,7 @@ class OpenDisplayBLE {
     if (!this.isConnected) {
       throw new Error('Not connected');
     }
+    if (this._loginDue()) await this.sec2Link.renew();
     const responsePromise = this._waitForCommandResponse(0x52, 2000);
     await this.sendHexCommand('0052');
     await responsePromise;
@@ -4503,6 +4542,7 @@ class OpenDisplayBLE {
   async sendRawMultipass(payload, driveModeIndex, options = {}) {
     const passes = Math.max(1, options.passes || 1);
     if (!this.isConnected) throw new Error('Not connected');
+    if (this._loginDue()) await this.sec2Link.renew();
     if (this.directWriteState && this.directWriteState.active) {
       throw new Error('Direct write already in progress');
     }
@@ -5657,6 +5697,16 @@ class OpenDisplayBLE {
   async sendCanvasToDisplay(canvas, colorScheme, options = {}) {
     if (!this.isConnected) {
       throw new Error('Not connected');
+    }
+
+    // First of all: the chunk sizes below depend on the session.
+    if (!options.storeTarget && this._loginDue()) {
+      try {
+        await this.sec2Link.renew();
+      } catch (error) {
+        if (options.onComplete) options.onComplete(false, error);
+        throw error;
+      }
     }
     
     if (this.directWriteState && this.directWriteState.active) {

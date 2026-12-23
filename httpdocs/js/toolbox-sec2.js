@@ -648,6 +648,7 @@
   async function securityMenu() {
     if (!bleLib || !bleLib.isConnected || !link || link.mode !== 'sec2') { tbFlash('Connect a firmware 3 display first.', 'info'); return; }
     const sess = link.session, name = deviceName(), s = keyStore();
+    if (bleLib._loginDue()) await link.renew().catch(() => {});   // no login: the dialog offers to recover
     const st = await link.own(ss => ss.readStatus());
     const lines = [name + ': ' + (st ? st.stateName : 'unknown') + (sess.hasSession ? ', secure session open' : '')];
     const buttons = [CANCEL];
