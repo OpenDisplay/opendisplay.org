@@ -18,6 +18,11 @@ on:
         description: "Tag to deploy (leave empty to deploy the current branch)"
         required: false
         type: string
+      dry_run:
+        description: "Dry run: log in and count the changed files of the current branch, upload nothing"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -32,11 +37,17 @@ jobs:
         with:
           # Under workflow_call the default ref is the caller's (main), which is
           # not what we want to publish — pin to the tag being released.
-          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+          # A dry run stays on its branch: the script of an older tag would deploy.
+          ref: ${{ !inputs.dry_run && inputs.tag || github.event.release.tag_name || github.ref }}
 
       - name: Deploy httpdocs to FTP
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-        run: .github/scripts/deploy-ftp-curl.sh
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # An older tag brings its own script, which does not ask for encryption.
+          export CURL_HOME="$RUNNER_TEMP"
+          echo ssl-reqd > "$CURL_HOME/.curlrc"
+          .github/scripts/deploy-ftp-curl.sh

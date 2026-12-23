@@ -8,6 +8,8 @@ Merging to `main` runs release-please. When its release PR is merged, the releas
 
 The deployment adds a hash of the content to the address of each page's scripts and styles (`version-assets.js`), so that browsers load the changed ones again, and it uploads the pages last.
 
+It uses FTP over TLS. If the server offers no encryption or its certificate is not valid for the name in `FTP_SERVER`, the deployment stops before it sends the password. A manual run of `deploy-ftp` with *dry run* logs in and counts the changed files, but uploads nothing: use it to check the login after a change to the server, its password or these scripts.
+
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/); release-please derives the version and `CHANGELOG.md` from them.
 
 ## GitHub Actions

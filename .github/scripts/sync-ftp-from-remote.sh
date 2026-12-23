@@ -51,7 +51,8 @@ normalize_ftp_host() {
 
 FTP_HOST="$(normalize_ftp_host "$FTP_SERVER")"
 FTP_BASE_URL="ftp://${FTP_HOST}/${FTP_REMOTE_PATH}/"
-CURL_OPTS=(--silent --show-error --ftp-pasv --max-time "$CURL_MAX_TIME" -u "${FTP_USERNAME}:${FTP_PASSWORD}")
+# --ssl-reqd: FTP over TLS or nothing. Without it, curl logs in unencrypted.
+CURL_OPTS=(--silent --show-error --ssl-reqd --ftp-pasv --max-time "$CURL_MAX_TIME" -u "${FTP_USERNAME}:${FTP_PASSWORD}")
 
 FILES_DOWNLOADED=0
 DIRS_VISITED=0
