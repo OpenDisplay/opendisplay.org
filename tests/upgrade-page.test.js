@@ -14,6 +14,6 @@ test('nRF Connect Device Manager is named only for firmware 3.4 or older, next t
   assert.equal(texts.length, 2, 'nRF52840 and nRF54');
   for (const text of texts) {
     assert.match(text, /nRF Connect Device Manager.*no key.*3\.4 or older/);
-    assert.match(text, /Home Assistant/);
+    assert.match(text, /Home Assistant or the <a href="[^"]+\/docs\/cli\.md#firmware-3x-updates"[^>]*>opendisplay command<\/a>/);
   }
 });
