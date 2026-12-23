@@ -932,6 +932,14 @@ class OpenDisplayBLE {
     const generation = this._storeConnection;
     // A pending gatt.connect() can't be aborted: it may answer long after the user moved on.
     const superseded = () => this._gattAttempt !== own || !this.autoReconnectEnabled;
+    // Nobody waits for this link any more: cancel or close it, without telling the page, which may use
+    // another display by now. Not if a newer attempt with the same display is under way or connected.
+    const letGo = () => {
+      const newer = this._gattAttempt !== own && this._gattAttempt.device.id === device.id;
+      if (newer && (this._gattConnecting || this.isConnected)) return;
+      device.removeEventListener('gattserverdisconnected', this._onDisconnect);
+      try { device.gatt.disconnect(); } catch (_) { /* nothing to close */ }
+    };
     const check = () => {
       if (!selection) {
         if (superseded()) throw new Error('Connection changed');
@@ -945,16 +953,8 @@ class OpenDisplayBLE {
       const link = device.gatt.connect();
       const server = await OpenDisplayBLE.unlessStuck(link, GATT_CONNECT_TIMEOUT_MS).catch(error => {
         if (error.code === 'browser_stuck') {
-          // Cancel it, and close the link if a browser that cannot cancel still opens it, unless a
-          // newer attempt uses it. Nobody waits for it any more, so handleDisconnect must not reconnect.
-          const cancel = () => {
-            if (this._gattAttempt !== own && this._gattAttempt.device.id === device.id) return;
-            const retrying = this._gattRetrying;
-            this._gattRetrying = own;
-            try { device.gatt.disconnect(); } catch (_) { /* nothing to cancel */ } finally { this._gattRetrying = retrying; }
-          };
-          cancel();
-          link.then(cancel, () => {});
+          letGo();
+          link.then(letGo, () => {});   // a browser that cannot cancel it may still open it
         }
         throw error;
       });
@@ -963,6 +963,7 @@ class OpenDisplayBLE {
     };
     try {
       if (selection) check();
+      else device.addEventListener('gattserverdisconnected', this._onDisconnect);   // letGo() removes it
       this.autoReconnectEnabled = !selection;
 
       // Browser may still hold an open GATT link while our app state was reset
@@ -991,6 +992,7 @@ class OpenDisplayBLE {
       // reconnect re-discovers. Bounded, because a genuinely absent service must
       // still fail rather than loop.
       this.service = null;
+      let stuckBefore = false;   // a search that gets stuck is tried once more, on top of the three
       for (let attempt = 1; attempt <= 3 && !this.service; attempt++) {
         try {
           check();
@@ -1022,8 +1024,9 @@ class OpenDisplayBLE {
           try {
             try { this.device.gatt.disconnect(); } catch (_) { /* already gone */ }
             await new Promise(r => setTimeout(r, 600));
-            if (stuck && attempt > 1) throw svcError;
+            if (stuck && stuckBefore) throw svcError;
             this.gattServer = await connect();
+            if (stuck) { stuckBefore = true; attempt--; }
           } finally {
             this._gattRetrying = null;
           }
@@ -1123,11 +1126,7 @@ class OpenDisplayBLE {
       return true;
     } catch (error) {
       if (!selection && superseded()) {
-        // Close the late link, unless a newer attempt already uses it.
-        if (this._gattAttempt === own || this._gattAttempt.device.id !== device.id) {
-          device.removeEventListener('gattserverdisconnected', this._onDisconnect);
-          if (device.gatt.connected) device.gatt.disconnect();
-        }
+        letGo();
         return false;
       }
       if (selection) {
@@ -1279,7 +1278,7 @@ class OpenDisplayBLE {
             if (this.isConnected || !this.autoReconnectEnabled) return;
             if (this.device && this.reconnectAttempts < this.maxReconnectAttempts) { attempt(); return; }
             this.log('Reconnection failed after max attempts', 'error');
-            this.setStatus('Connection failed', false);
+            if (error.code !== 'browser_stuck') this.setStatus('Connection failed', false);   // else its advice stays
             this.device = null;
           });
         }, delay);
