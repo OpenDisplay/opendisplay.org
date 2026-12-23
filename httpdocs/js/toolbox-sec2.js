@@ -136,6 +136,9 @@
         el.onclick = () => done(b.id === 'cancel' ? null : (inp && b.primary ? { id: b.id, value: inp.value, checked: cb ? cb.checked : null } : (cb ? { id: b.id, checked: cb.checked } : b.id)));
         acts.appendChild(el);
       }
+      // Enter in the field is the main button. Left alone, the browser closes the dialog without an answer.
+      const main = acts.children[buttons.findIndex(b => b.primary)];
+      form.onsubmit = e => { e.preventDefault(); if (inp) main.onclick(); };
       dlg.oncancel = e => { if (e && e.preventDefault) e.preventDefault(); done(null); };
       dlg.showModal();
       if (inp && inp.focus) inp.focus();
