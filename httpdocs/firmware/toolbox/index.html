@@ -1767,6 +1767,10 @@ function editorAddPacket(pid, fields = {}) {
     // Written as the presets write it: mergeSimpleConfigToFull compares the text.
     inst.fields.instance_number = '0x' + number.toString(16);
   }
+  // 255 means no pin. An empty field would be written as 0, which is a pin (only on an SD card both mean "not wired").
+  if (!editorIsSdCard(pid, fields.flash_ic_type)) {
+    def.fields.filter(f => editorIsPinField(f) && !/^reserved/i.test(f.name)).forEach(f => { inst.fields[f.name] = '255'; });
+  }
   instances.packets.push(inst);
   editorOpenCards.add(inst.uid);
   renderEditor();
@@ -1978,7 +1982,7 @@ function renderInputsTable(inst, def, onChange) {
   addBtn.className = 'tb-link tb-card-link';
   addBtn.textContent = '+ Add an input';
   const syncAdd = () => { addBtn.hidden = !rows.some(r => r.hidden); };
-  addBtn.onclick = () => { const next = rows.find(r => r.hidden); if (next) { next.hidden = false; const i = next.querySelector('input'); if (i) i.focus(); } syncAdd(); };
+  addBtn.onclick = () => { const next = rows.find(r => r.hidden); if (next) { next.hidden = false; const i = next.querySelector('input'); if (i) { i.focus(); i.select(); } } syncAdd(); };
   syncAdd();
   wrap.appendChild(addBtn);
   return wrap;
@@ -2131,7 +2135,8 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       const n = parseValueToNumber(raw);
       control.value = n == null ? (raw || '') : String(n);
     }
-    control.oninput = () => commit(control.value);
+    // An emptied pin field means no pin, not pin 0.
+    control.oninput = () => commit(!control.value.trim() && editorIsPinField(f) ? '255' : control.value);
   }
   control.id = id;
   if (opts.compact && f.description) control.title = editorFieldHelp(f);
