@@ -4112,7 +4112,7 @@
       const driveMode = selectedDriveMode();
       const extra = {};
       // Name and temperature window, for the message when the device refuses the mode at its temperature.
-      if (driveMode) extra.driveModeInfo = { name: driveMode.name, min: driveMode.tempMinC, max: driveMode.tempMaxC };
+      if (driveMode) extra.driveModeInfo = { name: driveMode.name, min: driveMode.tempMinC, max: driveMode.tempMaxC, ownScheme: driveMode.ownScheme };
       if (driveMode && driveMode.passes > 1) {
         if (!driveMode.palette) {
           addBLELog(`Mode '${driveMode.name}' has no measured palette on this `

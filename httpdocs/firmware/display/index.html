@@ -1502,7 +1502,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         }
         /** Name and temperature window of a drive mode, for the device's temperature refusals. */
         function driveModeInfo(m) {
-            return { name: m.name, min: m.tempMinC, max: m.tempMaxC };
+            return { name: m.name, min: m.tempMinC, max: m.tempMaxC, ownScheme: m.ownScheme };
         }
         function selectedDriveMode() {
             const sel = document.getElementById('driveModeSelect');
