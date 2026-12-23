@@ -607,7 +607,9 @@
       const body = Array.from(startBody, value => range(value, 0, 255));
       const request = encodeStart(info, slot, guard, startCmd, body);
       this.slots.delete(slot);
-      return this.exchange(SUB.WRITE_START, request, b => readStart(b, info, slot, startCmd, body));
+      // The display answers only after it has cleared the whole slot (protocol: 0.4 s per 4 KiB + 20 s).
+      return this.exchange(SUB.WRITE_START, request, b => readStart(b, info, slot, startCmd, body),
+        this.context, 20000 + 400 * Math.ceil(info.strideBytes / 4096));
     }
   }
 
