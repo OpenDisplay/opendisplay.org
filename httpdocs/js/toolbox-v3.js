@@ -1131,7 +1131,7 @@ async function tbOfferCurrentPreset(ident, opts) {
       'Kept: the name and location, rotation, deep sleep time, LED and buzzer button-press options, Wi-Fi, encryption, Find My and actions'
         + (ident.power ? '.' : ', and the power settings.'),
       'Keep my settings only adds the drive data; anything else that is new for firmware 3 is missed.'
-    ].concat(opts.restoring ? ['After an erase the display starts unclaimed: the encryption key, Wi-Fi password and Find My keys are written only once it is claimed again. The Toolbox asks for that.'] : []),
+    ].concat(opts.restoring ? [opts.keyLine || 'After an erase the display starts unclaimed: the encryption key, Wi-Fi password and Find My keys are written only once it is claimed again. The Toolbox asks for that.'] : []),
     okLabel: 'Use the current preset (recommended)',
     altLabel: 'Keep my settings'
   });
@@ -1214,6 +1214,7 @@ async function tbMigrateIfNeeded(opts = {}) {
   if (e && plan.add.length && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is converted from the 2.x driver and untested on glass.');
   if (e && e.paletteVerified === false) lines.push('Its 16-colour palette was not measured on this panel.');
   lines.push('Everything else in the configuration (name, power, buttons, Wi-Fi, encryption) stays as it is.');
+  if (opts.keyLine) lines.push(opts.keyLine);
   const ans = await tbAskMigration({
     title: opts.restoring ? 'Restore and update the settings' : (displayOnly ? 'Update the display settings' : 'Add the panel drive data'),
     text: name + ' runs firmware ' + tbFirmwareVersion + '. '
@@ -1323,6 +1324,16 @@ async function tbRestoreConfig(backup) {
     tbFlash('The saved settings are from ' + from + ', not ' + to + '. Connect ' + from + ', or restore a file.');
     return 'failed';
   }
+  // A claimed display refuses a config with a key that is not its own: a file from before the key
+  // was replaced, or from another display. Without the key it takes the config and keeps its own.
+  const session = tbSec2Status() && TbSec2._state().link.session;
+  if (session) await ensureAuthenticatedOnDemand();   // the page knows the key of the display after a login only
+  let keyLine = '';
+  if (session && OpenDisplaySec2Policy.clientWriteCheck(parsed.bytes,
+    { sec2: true, claimed: session.status.claimed, kDev: V3.hexToBytes(session.key) }).textKey === 'key_mismatch') {
+    parsed.bytes = OpenDisplaySec2Policy.zeroKeyField(parsed.bytes);
+    keyLine = 'The display keeps its present key, not the one from the file.';
+  }
   const before = instances;
   // Unless the file was written, the page goes on with the settings of the display.
   const putBack = result => {
@@ -1346,14 +1357,14 @@ async function tbRestoreConfig(backup) {
   if (!recoverOriginal && V3.isConfigDriven(gen)) {
     const plan = V3.planMigration({ packets: instances.packets, gen, db: tbDriveDb, targetClass: tbTargetClass(), ...tbMigrationFacts() });
     if (plan.needed) {
-      const r = await tbMigrateIfNeeded({ restoring: true });
+      const r = await tbMigrateIfNeeded({ restoring: true, keyLine });
       return r === 'done' || r === 'unverified' ? r : putBack(r);
     }
   }
   const ans = await tbAskMigration({
     title: 'Restore the saved settings?',
     text: 'This replaces the configuration on ' + (toolboxDeviceName() || 'the display') + ' with the saved one.',
-    lines: recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : [],
+    lines: (keyLine ? [keyLine] : []).concat(recoverOriginal ? [storageError, 'After restoring, fix the storage settings in the editor.'] : []),
     okLabel: 'Restore'
   });
   if (!ans.ok) return putBack('declined');
