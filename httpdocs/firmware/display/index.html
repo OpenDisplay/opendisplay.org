@@ -3649,6 +3649,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 realistic: document.getElementById('tuneRealistic').checked,
                 paletteId: document.getElementById('paletteSelect').value || 'auto',
                 panelIcType: displayPanelIcType,
+                activeWidthMm,
+                activeHeightMm,
                 // Present only for a multi-pass mode. dither.js treats a device
                 // palette as outranking both the idealised scheme tables and the
                 // built-in measured ones, because it is a measurement of THIS unit.
@@ -3686,7 +3688,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (!sel) return;
             const scheme = previewColorScheme();
             const previous = sel.value;
-            const auto = lib.paletteForPanel(displayPanelIcType, scheme);
+            const auto = lib.paletteForPanel(displayPanelIcType, scheme, activeWidthMm, activeHeightMm);
             const unitInfo = scheme === 10 ? null : unitPaletteInfo();
             const unit = unitInfo && unitInfo.ok && typeof lib.unitMeasured === 'function' ? unitInfo : null;
             const fallbackLabel = auto ? `${auto.label} (measured on another unit)` : 'ideal colors';
