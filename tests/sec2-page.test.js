@@ -100,12 +100,16 @@ test('a display that the user did not unlock is not connected again by itself', 
   const wrongKey = setup({ kDev: KEY }, { keys: ['ab'.repeat(16)], recover: async () => false });
   assert.equal(await wrongKey.secure(), 'failed');
   assert.equal(await comesBack(wrongKey.ble), false);
-  // Unlocked later, for example because Send asked once more.
-  let asked = 0;
-  const later = setup({ kDev: KEY }, { ask: () => (asked++ ? S.bytesToHex(KEY) : null) });
-  assert.equal(await later.secure(), 'failed');
-  await later.ble.ensureAuthenticated();
-  assert.equal(await comesBack(later.ble), true);
+  // Unlocked later, for example because Send asked once more. The display may have ended that session since.
+  for (const ended of [false, true]) {
+    let asked = 0;
+    const later = setup({ kDev: KEY }, { ask: () => (asked++ ? S.bytesToHex(KEY) : null) });
+    assert.equal(await later.secure(), 'failed');
+    await later.ble.ensureAuthenticated();
+    if (ended) { later.dev.session = null; await later.ble.sendCommand(Uint8Array.of(0x00, 0x30)); }
+    assert.equal(later.ble.sec2Link.sealed, !ended);
+    assert.equal(await comesBack(later.ble), true, ended ? 'session ended' : 'session open');
+  }
   // The display was busy: nobody was asked.
   const busy = setup({ kDev: KEY }, { keys: [KEY] });
   busy.dev._auth = async () => [Uint8Array.of(0xff, 0x56, 1, S.SEC_ERR.BUSY)];

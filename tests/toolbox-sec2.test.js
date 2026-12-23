@@ -777,6 +777,25 @@ test('a display that the user did not unlock is not connected again by itself, b
   }
 });
 
+test('a display unlocked at the second question is connected again, also when its session has ended', async () => {
+  const key = '42'.repeat(16);
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+    () => ({ button: 'cancel' }), () => ({ button: 'ok', value: key })
+  ] });
+  const { ctx, ble, dev } = w;
+  await w.connect();
+  assert.equal(ble.sec2Link.sealed, false);
+  await ctx.ensureAuthenticatedOnDemand();   // as before sending a picture
+  assert.equal(ble.sec2Link.sealed, true);
+  dev.session = null;
+  await ble.sendCommand(Uint8Array.of(0x00, 0x30));
+  assert.equal(ble.sec2Link.sealed, false);
+  await new Promise(connected => {
+    Object.assign(ble, { reconnectDelay: 0, connectToGATT: async () => connected() });
+    ble.handleDisconnect();
+  });
+});
+
 test('a claim from the device page hands the page its screen once the session is open', async () => {
   for (const fails of [false, true]) {
     const key = '42'.repeat(16);

@@ -291,6 +291,7 @@
       || (!s.hasAnyKey(name) && !(await askForKey(false)))) { bleLib.keyDeclined = true; return false; }
     try {
       const a = await link.own(ss => ss.authenticate({ restart }));
+      bleLib.keyDeclined = false;
       addLog('Secure session open' + (a.keyLegacy ? ' (key from firmware 2.x)' : ''), 'success');
       await maybeRotate();
       return true;

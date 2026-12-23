@@ -133,6 +133,7 @@
       }
       try {
         await link.own(s => s.authenticate({ restart: again }));
+        ble.keyDeclined = false;
         ble.log('Secure session open', 'success');
         return 'sec2';
       } catch (e) {
