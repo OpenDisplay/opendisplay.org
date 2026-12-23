@@ -695,6 +695,7 @@
     // palette is per-UNIT (two same-part-number panels differ by dE00 6.40).
     let deviceDriveModes = { modes: [], codeMap: null };
     let deviceSchemeRefusal = null;   // why nothing can be sent to the connected display
+    let deviceMount = null;   // size and rotation of the display as it hangs there: { width, height, rotation }
 
     /**
      * Fill the Drive Mode selector from a parsed device config.
@@ -924,6 +925,7 @@
         const data = {
           elements: elements,
           displayConfig: displayConfig,
+          deviceMount: deviceMount,
           selectedElementIndex: selectedElementIndex
         };
         localStorage.setItem('opendisplay_designer', JSON.stringify(data));
@@ -941,6 +943,7 @@
             if (data.displayConfig) {
               // The panel type and frame layout belong to the display that was connected then.
               displayConfig = { ...displayConfig, ...data.displayConfig, panelIcType: null, frameLayout: null };
+              deviceMount = data.deviceMount || null;   // stays with the size, which is right only with it
               if (data.displayConfig.width && data.displayConfig.height) {
                 canvas.width = data.displayConfig.width;
                 canvas.height = data.displayConfig.height;
@@ -4041,9 +4044,14 @@
             return;
           }
           
-          // Apply display config to UI
-          displayConfig.width = displayCfg.pixelWidth;
-          displayConfig.height = displayCfg.pixelHeight;
+          // Apply display config to UI. A display mounted at 90 or 270 degrees has its sides swapped.
+          const rotation = displayCfg.rotation || 0;
+          const [width, height] = rotation === 1 || rotation === 3
+            ? [displayCfg.pixelHeight, displayCfg.pixelWidth]
+            : [displayCfg.pixelWidth, displayCfg.pixelHeight];
+          deviceMount = { width, height, rotation };
+          displayConfig.width = width;
+          displayConfig.height = height;
           // bwry16 (10) names a drive MODE, not a pixel format: the panel is
           // still BWRY and single-pass frames still pack as BWRY. The 16-colour
           // path is reached through the Drive Mode selector below, never
@@ -4059,8 +4067,8 @@
           designerFirmwareVersion = null;
           readDesignerFirmwareVersion();
 
-          document.getElementById('displayWidth').value = displayCfg.pixelWidth;
-          document.getElementById('displayHeight').value = displayCfg.pixelHeight;
+          document.getElementById('displayWidth').value = width;
+          document.getElementById('displayHeight').value = height;
           const schemeSelect = document.getElementById('colorSchemeSelect');
           schemeSelect.value = displayConfig.colorScheme;
           // The select has an option for every scheme this page can draw, and is empty for the others.
@@ -4070,8 +4078,8 @@
             addBLELog(deviceSchemeRefusal, 'error');
           }
           
-          canvas.width = displayCfg.pixelWidth;
-          canvas.height = displayCfg.pixelHeight;
+          canvas.width = width;
+          canvas.height = height;
           
           applyDisplayConfig();
           populateDriveModes(parsedConfig);
@@ -4079,7 +4087,7 @@
             ? `, ${deviceDriveModes.modes.length} drive mode(s): `
               + deviceDriveModes.modes.map(m => `${m.name}(${m.colours ?? '?'}c)`).join(', ')
             : '';
-          addBLELog(`Loaded: ${displayCfg.pixelWidth}x${displayCfg.pixelHeight}, color scheme ${displayCfg.colorScheme}${modeSummary}`, 'success');
+          addBLELog(`Loaded: ${width}x${height}, rotation ${rotation * 90}°, color scheme ${displayCfg.colorScheme}${modeSummary}`, 'success');
           setBLEStatus("Config loaded", false);
         } catch (error) {
           addBLELog("Error parsing config: " + error.message, 'error');
@@ -4158,9 +4166,11 @@
         + '...', 'info');
       setBLEStatus("Sending to display...", false);
       
+      // Turned as the display is mounted; a design in another size goes out as it is.
+      const mounted = deviceMount && canvas.width === deviceMount.width && canvas.height === deviceMount.height;
       try {
         bleLib.sendCanvasToDisplay(designImage(), colorScheme, {
-          rotation: 0,
+          rotation: mounted ? deviceMount.rotation : 0,
           useFastRefresh: false,
           panelIcType: displayConfig.panelIcType,
           codeMap4: deviceCodeMap4(colorScheme),
