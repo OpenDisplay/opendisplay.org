@@ -283,6 +283,8 @@
       const hello = await ac.hello();
       const reply = op.ticket ? await this._handshake(0x56, 1, hello, op) :
         await this._handshakeWithBusy(0x56, 1, hello, uid, op);
+      // For this HELLO the display dropped the session before it (§ 9.6), whatever comes of the login.
+      if (this.hasSession) { this.rl.destroy(); this.ended = true; }
       const finish = await ac.onHelloReply(reply);
       let fin;
       try { fin = await this._handshake(0x56, 2, finish, op); } catch (e) {

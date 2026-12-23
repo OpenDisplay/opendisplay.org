@@ -1363,21 +1363,26 @@ class OpenDisplayBLE {
   /** A refusal that must end what is in flight at once (oversize, session gone, ...). */
   _onSec2Error(err, { fatal } = {}) {
     this.log('SEC2: ' + err.message, fatal ? 'error' : 'warning');
-    if (err.code === 'session_gone') this._resendInNewSession();
+    if (err.code === 'session_gone') this._resendInNewSession(err);
     if (fatal) this.abortInFlightOperations(err);
     if (this.onSec2Error) this.onSec2Error(err, { fatal });
   }
   /**
    * SEC2: must a login come first? The display ends a session a fixed time after the login (one hour
-   * by default), however busy the link is. Not while a transfer runs or a reply is awaited: a new
-   * session would break that off. So ask before a reply timer starts.
+   * by default), however busy the link is. Not while a transfer runs or a sealed reply is awaited: a
+   * new session would break that off. So ask before a reply timer starts.
    */
   _loginDue(cmd = null) {
-    return !!this.sec2Link?.loginDue?.(cmd) && !this._stores?.pending && ![this.directWriteState, this.pipeWriteState,
-      this.dfuState, this.configReadState, this.configWriteState, this.commandResponseState].some(s => s?.active);
+    return !!this.sec2Link?.loginDue?.(cmd) && !this._stores?.pending && !this.actionInfoRead
+      && ![this.directWriteState, this.pipeWriteState, this.dfuState, this.configReadState, this.configWriteState,
+        this.commandResponseState].some(s => s?.active);
   }
-  /** SEC2: the session ended under an upload. Log in and send the image once more, from its start. */
-  _resendInNewSession() {
+  /**
+   * SEC2: the session ended under an upload. Log in and send the image once more, from its start. That
+   * works if the display refused the start itself. With an image half sent it answers every login on
+   * this connection with "busy": the upload fails, and the page connects again (Sec2Link.renew()).
+   */
+  _resendInNewSession(err) {
     const state = this.pipeWriteState || this.directWriteState;
     const prepared = state?.active && (state.legacyPrepared || state.prepared || state.fullFallback);
     if (!prepared || prepared.storeTarget || prepared.resent) return;
@@ -1387,9 +1392,9 @@ class OpenDisplayBLE {
     this._clearPipeTimer();
     state.active = false;
     this.directWriteState = this.pipeWriteState = null;
-    this.sec2Link.renew().then(
+    this.sec2Link.renew({ patient: false }).then(
       () => this._startFullUpload(prepared).catch(e => this._abortDirectWrite(e)),
-      e => prepared.onComplete?.(false, e));
+      () => prepared.onComplete?.(false, err));
   }
   /** Data bytes per direct-write frame for the current link (SEC2, v1 or open). */
   _directWriteChunkSize() {
@@ -1487,6 +1492,10 @@ class OpenDisplayBLE {
     if (this.sec2Link) {
       // A storage command belongs to its session: that one stays.
       if (!storeContext && this._loginDue(cmd)) await this.sec2Link.renew();
+      else if (this.sec2Link.renewing) {   // a command that needs no login lets a running one finish
+        await this.sec2Link.renewing.catch(() => {});
+        if (!this.isConnected) throw new Error('Not connected');
+      }
       // SEC2: sealed inside a session, size-checked before anything is written.
       commandToSend = await this.sec2Link.outgoing(cmd);
     } else if (this.encryptionSession.authenticated && cmd.length >= 2) {
@@ -3898,9 +3907,10 @@ class OpenDisplayBLE {
   }
 
   // Return the reply as sent so the caller can distinguish a refusal from a missing reply.
-  readActionInfo(timeoutMs = READ_IDENT_TIMEOUT_MS) {
+  readActionInfo(timeoutMs = READ_IDENT_TIMEOUT_MS, login = this._loginDue()) {
     if (!this.isConnected) return Promise.resolve(null);
     if (this.actionInfoRead) return this.actionInfoRead.promise;
+    if (login) return this.sec2Link.renew().then(() => this.readActionInfo(timeoutMs, false), () => null);
     const read = {};
     read.promise = new Promise(resolve => {
       const timer = setTimeout(() => read.finish(null), timeoutMs);
@@ -7042,7 +7052,7 @@ class OpenDisplayBLE {
           state.legacyPrepared.partialCompressed = false;
           state.legacyPrepared.partialStreamBytes = state.legacyPrepared.partialLogicalStream;
         } else {
-          state.payload = state.legacyPrepared.rawUncompressed;
+          state.payload = state.legacyPrepared.rawData = state.legacyPrepared.rawUncompressed;
           state.legacyPrepared.useCompressed = false;
         }
         this._clearPipeTimer();
