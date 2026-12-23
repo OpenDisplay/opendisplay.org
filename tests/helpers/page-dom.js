@@ -97,6 +97,7 @@ class El {
     for (const fn of this.listeners[type] || []) fn.call(this, event);
   }
   click() { this.fire('click'); }
+  focus() {}
 
   get width() { return this.size?.[0] ?? Number(this.attrs.width || 300); }
   set width(v) { this.size = [Number(v), this.height]; this.ops = []; }

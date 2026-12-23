@@ -1,5 +1,5 @@
-// The designer's form follows an element that is dragged or resized with the mouse. Every key typed
-// in the form writes all of its fields to the element, so an old position in it would come back.
+// The designer's form follows an element that is dragged or resized with the mouse, and a key typed
+// in the form afterwards does not bring the old place back.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');

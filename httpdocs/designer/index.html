@@ -127,6 +127,13 @@
       min-width: 200px;
     }
 
+    .field-row textarea {
+      flex: 1;
+      min-width: 200px;
+      height: auto;
+      min-height: 100px;
+    }
+
     .field-row.full-width {
       flex-direction: column;
       align-items: stretch;
@@ -602,6 +609,13 @@
             <h3 style="margin-top: 0; margin-bottom: 16px;">Add Element</h3>
             <div class="element-type-grid" id="elementTypeGrid">
             </div>
+            <button type="button" class="secondary" id="pasteToggle" aria-expanded="false" aria-controls="pasteField" onclick="showPasteField()">Paste Design</button>
+            <div id="pasteField" class="hidden">
+              <label for="pasteText" style="margin: 12px 0; font-size: 0.9rem; font-weight: normal;">Paste OpenDisplay Language to go on editing it: a list of elements, or a Home Assistant action, script or automation that draws one.</label>
+              <textarea id="pasteText" spellcheck="false" autocapitalize="off"></textarea>
+              <button type="button" onclick="pasteDesign()">Use This Design</button>
+            </div>
+            <p id="pasteNote" role="status" style="margin: 8px 0 0; font-size: 0.9rem; overflow-wrap: anywhere;"></p>
           </div>
           <div class="element-list" id="elementList">
           </div>
@@ -1122,7 +1136,7 @@
         canvas.style.cursor = 'default';
 
         if (selectedElementIndex >= 0) {
-          // The form writes all of its fields back with every key: it must not keep the old place.
+          // The form must not keep the old place.
           renderElementEditor(elements[selectedElementIndex]);
           updateYAML();
           updateElementList();
@@ -1133,7 +1147,7 @@
 
     function getElementAt(x, y) {
       for (let i = elements.length - 1; i >= 0; i--) {
-        if (!elements[i].visible) continue;
+        if (!(elements[i].visible ?? true)) continue;
         if (isPointInElement(x, y, elements[i], i === selectedElementIndex)) {
           return i;
         }
@@ -1875,7 +1889,7 @@
       content.innerHTML = '';
 
       addEditorField(content, 'type', 'Type', 'text', element.type, true);
-      addEditorField(content, 'visible', 'Visible', 'checkbox', element.visible);
+      addEditorField(content, 'visible', 'Visible', 'checkbox', element.visible ?? true);
 
       switch(element.type) {
         case 'text':
@@ -1916,7 +1930,7 @@
           addEditorField(content, 'x', 'X', 'number', element.x);
           addEditorField(content, 'y', 'Y', 'number', element.y);
           addEditorField(content, 'size', 'Size', 'number', element.size);
-          addEditorField(content, 'fill', 'Color', 'text', element.fill);
+          addEditorField(content, element.color ? 'color' : 'fill', 'Color', 'text', element.color || element.fill);
           break;
         case 'qrcode':
           addEditorField(content, 'data', 'QR Data', 'text', element.data);
@@ -1999,7 +2013,7 @@
           addEditorField(content, 'size', 'Size', 'number', element.size);
           addEditorField(content, 'direction', 'Direction', 'text', element.direction || 'right');
           addEditorField(content, 'spacing', 'Spacing', 'number', element.spacing);
-          addEditorField(content, 'fill', 'Color', 'text', element.fill);
+          addEditorField(content, element.color ? 'color' : 'fill', 'Color', 'text', element.color || element.fill);
           break;
         case 'plot':
           addEditorField(content, 'x_start', 'X Start', 'number', element.x_start);
@@ -2057,10 +2071,11 @@
           addEditorField(content, 'label_font_size', 'Label Font Size', 'number', element.label_font_size || 12);
           break;
         default:
-
+          // A list or an object has no field here and stays as it is.
           Object.keys(element).forEach(key => {
-            if (key !== 'type') {
-              addEditorField(content, key, key, typeof element[key] === 'number' ? 'number' : 'text', element[key]);
+            const kind = { number: 'number', string: 'text', boolean: 'checkbox' }[typeof element[key]];
+            if (kind && key !== 'type' && key !== 'visible') {
+              addEditorField(content, key, key, kind, element[key]);
             }
           });
       }
@@ -2074,8 +2089,14 @@
       labelEl.textContent = label;
       labelEl.setAttribute('for', name);
 
+      // A template in place of yes or no is a text.
+      if (type === 'checkbox' && typeof value === 'string') type = 'text';
       let input;
-      if (type === 'checkbox') {
+      if (type === 'text' && /\n/.test(value)) {
+        input = document.createElement('textarea');   // an input drops the line breaks
+        input.id = name;
+        input.value = value;
+      } else if (type === 'checkbox') {
         input = document.createElement('input');
         input.type = 'checkbox';
         input.id = name;
@@ -2086,13 +2107,14 @@
         input.type = type;
         input.id = name;
         input.value = value !== null && value !== undefined ? value : '';
+        if (type === 'number' && typeof value === 'string') input.placeholder = value;   // a template or 50%
         if (readonly) input.readOnly = true;
       }
 
       if (!readonly && selectedElementIndex >= 0) {
         // Text fields fire 'change' even while they are removed, when the next element is already selected.
         input.addEventListener(type === 'checkbox' ? 'change' : 'input', () => {
-          saveElement();
+          saveElement(input);
         });
       }
 
@@ -2195,7 +2217,7 @@
             input.focus();
 
             if (selectedElementIndex >= 0) {
-              saveElement();
+              saveElement(input);
             }
           });
 
@@ -2228,7 +2250,7 @@
         }
 
         if (selectedElementIndex >= 0) {
-          saveElement();
+          saveElement(input);
         }
       });
 
@@ -2249,7 +2271,7 @@
           dropdown.style.display = 'none';
 
           if (selectedElementIndex >= 0) {
-            saveElement();
+            saveElement(input);
           }
         } else if (e.key === 'Escape') {
           dropdown.style.display = 'none';
@@ -2273,12 +2295,18 @@
       container.appendChild(row);
     }
 
-    function saveElement() {
+    /** Writes the edited field to the element, and the form's defaults for the fields it does not have yet. */
+    function saveElement(edited) {
       if (selectedElementIndex < 0) return;
 
       const element = elements[selectedElementIndex];
       const content = document.getElementById('elementEditorContent');
-      const inputs = content.querySelectorAll('input');
+      // Not the other fields: the form cannot show every value, a template in a number field for example.
+      const has = id => {
+        const [, group, key] = /^([xy](?:legend|axis))_(.+)$/.exec(id) || [];
+        return group ? key in (element[group] || {}) : id in element;
+      };
+      const inputs = [...content.querySelectorAll('input, textarea')].filter(input => input === edited || !has(input.id));
 
       if (element.type === 'plot') {
         element.ylegend = element.ylegend || {};
@@ -2389,7 +2417,7 @@
         } else {
             let value = input.value.trim();
 
-            if (name === 'value' && element.type === 'icon' && value && !value.startsWith('mdi:')) {
+            if (name === 'value' && element.type === 'icon' && value && !/[:{]/.test(value)) {
               value = 'mdi:' + value;
             }
 
@@ -2404,7 +2432,7 @@
 
               element[name] = value.split(',').map(s => {
                 const trimmed = s.trim();
-                return trimmed && !trimmed.startsWith('mdi:') ? 'mdi:' + trimmed : trimmed;
+                return trimmed && !/[:{]/.test(trimmed) ? 'mdi:' + trimmed : trimmed;
               }).filter(s => s);
           } else {
             element[name] = value || null;
@@ -2525,7 +2553,7 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       elements.forEach((element, index) => {
-        if (!element.visible) return;
+        if (!(element.visible ?? true)) return;
         renderElement(element);
       });
 
@@ -2876,7 +2904,7 @@
       const size = element.size || 24;
       const x = Math.round(element.x || 0);
       const y = Math.round(element.y || 0);
-      const color = element.fill || 'black';
+      const color = element.color || element.fill || 'black';   // the order of Home Assistant
 
       if (!iconName) return;
 
@@ -3135,7 +3163,7 @@
       const size = element.size || 24;
       const direction = element.direction || 'right';
       const spacing = element.spacing || (size / 4);
-      const color = element.fill || 'black';
+      const color = element.color || element.fill || 'black';   // the order of Home Assistant
 
       icons.forEach((iconName, index) => {
         let iconX = x;
@@ -3638,93 +3666,146 @@
       ctx.putImageData(imageData, 0, 0);
     }
 
+    /** A value on one line of YAML: a text in quotes, a list as [1, 2], the rest as JSON. */
+    function yamlValue(value) {
+      return Array.isArray(value) ? `[${value.map(yamlValue).join(', ')}]` : JSON.stringify(value);
+    }
+
+    /** The same, but a plain name such as sensor.outside or mdi:home has no quotes. */
+    function yamlName(name) {
+      return /^[a-z][\w-]*([.:][\w-]+)?$/i.test(name) ? name : yamlValue(name);
+    }
+
+    /** Writes every field, also those this page does not know: a pasted design keeps them. */
     function updateYAML() {
-      const yaml = elements.map(element => {
-        const obj = { type: element.type };
-        Object.keys(element).forEach(key => {
-          if (key !== 'type') {
+      const isObject = value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0;
 
-            if (typeof element[key] === 'object' && !Array.isArray(element[key]) && element[key] !== null) {
-              const nestedKeys = Object.keys(element[key]).filter(k => {
-                const val = element[key][k];
-                return val !== null && val !== undefined && val !== '';
-              });
-              if (nestedKeys.length > 0) {
-
-                const filteredNested = {};
-                nestedKeys.forEach(k => {
-                  filteredNested[k] = element[key][k];
-                });
-                obj[key] = filteredNested;
-              }
-            } else if (element[key] !== null && element[key] !== undefined && element[key] !== '') {
-            obj[key] = element[key];
-            }
-          }
-        });
-        return obj;
-      });
-
-      let yamlText = yaml.map(obj => {
-        const lines = [`- type: ${obj.type}`];
-        Object.keys(obj).forEach(key => {
-          if (key !== 'type') {
-            const val = obj[key];
-            if (typeof val === 'string') {
-              lines.push(`  ${key}: ${JSON.stringify(val)}`);
-            } else if (Array.isArray(val)) {
-              if (key === 'points') {
-                lines.push(`  ${key}: [${val.map(p => `[${p[0]}, ${p[1]}]`).join(', ')}]`);
-              } else if (key === 'icons') {
-                lines.push(`  ${key}:`);
-                val.forEach(icon => lines.push(`    - ${icon}`));
-              } else if (key === 'data') {
-                lines.push(`  ${key}:`);
-                val.forEach(item => {
-                  lines.push(`    - entity: ${item.entity}`);
-                  if (item.color) lines.push(`      color: ${JSON.stringify(item.color)}`);
-                  if (item.width) lines.push(`      width: ${item.width}`);
-                  if (item.smooth !== undefined) lines.push(`      smooth: ${item.smooth}`);
-                  if (item.show_points !== undefined) lines.push(`      show_points: ${item.show_points}`);
-                  if (item.point_size !== undefined) lines.push(`      point_size: ${item.point_size}`);
-                  if (item.point_color) lines.push(`      point_color: ${JSON.stringify(item.point_color)}`);
-                  if (item.line_style) lines.push(`      line_style: ${item.line_style}`);
-                  if (item.value_scale !== undefined) lines.push(`      value_scale: ${item.value_scale}`);
-                  if (item.span_gaps !== undefined) {
-                    if (typeof item.span_gaps === 'boolean') {
-                      lines.push(`      span_gaps: ${item.span_gaps}`);
-                    } else {
-                      lines.push(`      span_gaps: ${item.span_gaps}`);
-                    }
-                  }
-                });
-              } else {
-                lines.push(`  ${key}: [${val.join(', ')}]`);
-              }
-            } else if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
-
-              lines.push(`  ${key}:`);
-              Object.keys(val).forEach(nestedKey => {
-                const nestedVal = val[nestedKey];
-                if (nestedVal !== null && nestedVal !== undefined && nestedVal !== '') {
-                  if (typeof nestedVal === 'string') {
-                    lines.push(`    ${nestedKey}: ${JSON.stringify(nestedVal)}`);
-                  } else if (typeof nestedVal === 'boolean') {
-                    lines.push(`    ${nestedKey}: ${nestedVal}`);
-                  } else {
-                    lines.push(`    ${nestedKey}: ${nestedVal}`);
-                  }
-                }
-              });
-            } else {
-              lines.push(`  ${key}: ${val}`);
-            }
+      const yamlText = elements.map(element => {
+        const fields = object => Object.entries(object)
+          .filter(([key]) => !(key === 'points' && element.type === 'plot'))   // renderPlot keeps what it draws there
+          .map(([key, value]) => `${yamlName(key)}: ${key === 'entity' ? yamlName(value) : yamlValue(value)}`);
+        const lines = [`- type: ${yamlName(element.type)}`];
+        Object.entries(element).forEach(([key, value]) => {
+          // A cleared field is null and left out. Not these two: without them Home Assistant draws its own.
+          const none = value === null && key !== 'outline' && key !== 'background';
+          if (key === 'type' || value === undefined || none) return;
+          const name = `  ${yamlName(key)}:`;
+          if (isObject(value)) {
+            lines.push(name, ...fields(value).map(field => `    ${field}`));
+          } else if (Array.isArray(value) && value.length && value.every(isObject)) {
+            lines.push(name, ...value.map(item => `    - ${fields(item).join('\n      ')}`));
+          } else if (Array.isArray(value) && value.length && key === 'icons') {
+            lines.push(name, ...value.map(icon => `    - ${yamlName(icon)}`));
+          } else {
+            lines.push(`${name} ${yamlValue(value)}`);
           }
         });
         return lines.join('\n');
       }).join('\n\n');
 
       document.getElementById('yamlOutput').value = yamlText || '# No elements added yet';
+    }
+
+    /**
+     * Reads a pasted design: a list of elements, or a Home Assistant action, script or automation
+     * that draws one. Returns the elements and a note on what is not kept; an error says what to change.
+     */
+    function readDesign(text) {
+      const rows = text.trimEnd().split('\n');
+      const unreadable = (line, reason, column = 0) => {
+        const row = rows[Math.min(line, rows.length) - 1];
+        // JSON can be one long line: only the part up to where it goes wrong.
+        const part = row.length > 120 ? `… ${row.slice(Math.max(0, column - 60), column + 10)} …` : row.trim();
+        if (/(^|[:-]\s+)\{[{%]/.test(part)) reason = 'a template needs quotes around it';
+        return new Error(`Line ${Math.min(line, rows.length)} cannot be read (${reason}): ${part}`);
+      };
+
+      const lineOf = new Map();   // every list and object of the text -> the line it starts in
+      const open = [];
+      let content;
+      try {
+        content = jsyaml.load(text, {
+          // <<: *name is used in Home Assistant files. A date stays the text it is.
+          schema: jsyaml.CORE_SCHEMA.extend({ implicit: [jsyaml.types.merge] }),
+          listener(event, state) {
+            if (event === 'open') { open.push(state.line + 1); return; }
+            const line = open.pop();
+            if (state.result && typeof state.result === 'object') lineOf.set(state.result, line);
+          }
+        });
+      } catch (e) {
+        if (!e.mark) throw new Error(`This text cannot be read (${e.reason || e.message}).`);
+        // An open quote is noticed at the end of the text; the value it is in started earlier.
+        throw /quoted/.test(e.reason) ? unreadable(open.pop(), 'a quote is not closed') : unreadable(e.mark.line + 1, e.reason, e.mark.column);
+      }
+      const nodes = [...lineOf.keys()];
+      const bare = nodes.find(node => '[object Object]' in node);   // what {{ … }} is without quotes
+      if (bare) throw unreadable(lineOf.get(bare), 'a template needs quotes around it');
+
+      const calls = nodes.filter(node => Array.isArray(node.payload));
+      if (calls.length > 1) {
+        throw new Error(`There are ${calls.length} designs in this text (lines ${calls.map(call => lineOf.get(call.payload)).join(', ')}). Paste one of them.`);
+      }
+      if (!calls.length && nodes.some(node => typeof node.payload === 'string')) {
+        throw new Error('The payload is a text or a template, not a list of elements. Paste the list that Home Assistant makes of it.');
+      }
+      const list = calls.length ? calls[0].payload : [].concat(content);
+      if (!list.some(element => element && element.type)) {
+        throw new Error('There is no design in this text. It needs a list of elements, each with a type.');
+      }
+      const design = JSON.parse(JSON.stringify(list));   // parts that &name and *name share become separate
+      list.forEach((element, index) => {
+        const where = `Element ${index + 1}` + (lineOf.has(element) ? ` (line ${lineOf.get(element)})` : '');
+        if (!element || typeof element.type !== 'string') throw new Error(`${where} has no type.`);
+        const field = { icon_sequence: 'icons', polygon: 'points', plot: 'data' }[element.type];
+        const value = element[field] ?? [];
+        if (!Array.isArray(value) || value.includes(null)) throw new Error(`${where}: ${field} must be a list without empty entries.`);
+        try {
+          renderElement(element);   // tried out here: in the design it would stop every redraw
+        } catch (e) {
+          throw new Error(`${where} cannot be drawn: one of its values has the wrong type.`);
+        }
+      });
+
+      const notes = [];
+      const rest = calls.length ? Object.keys(calls[0]).filter(key => key !== 'payload') : [];
+      if (rest.length) notes.push(`Only the elements are taken. Keep the rest in Home Assistant: ${rest.join(', ')}.`);
+      const unknown = [...new Set(list.map(element => element.type))].filter(type => !elementTypes.some(known => known.type === type));
+      if (unknown.length) notes.push(`Kept, but not shown in the preview: ${unknown.join(', ')}.`);
+      if (list.some(element => Object.keys(element).some(key => /^[xy](_start|_end)?$/.test(key) && isNaN(element[key])))) {
+        notes.push('The preview leaves out elements with a percentage or a template as position; they are kept too.');
+      }
+      if (/(^|\s)#/m.test(text.replace(/"[^"]*"|'[^']*'/g, ''))) notes.push('Comments are not kept.');
+      return { elements: design, note: notes.join(' ') };
+    }
+
+    /** Opens or closes the text field. */
+    function showPasteField(show = document.getElementById('pasteField').classList.contains('hidden')) {
+      document.getElementById('pasteField').classList.toggle('hidden', !show);
+      document.getElementById('pasteToggle').setAttribute('aria-expanded', String(show));
+      document.getElementById('pasteNote').textContent = '';
+      if (show) document.getElementById('pasteText').focus();
+    }
+
+    function pasteDesign() {
+      const text = document.getElementById('pasteText');
+      let design;
+      try {
+        design = readDesign(text.value);
+      } catch (e) {
+        document.getElementById('pasteNote').textContent = e.message;
+        return;
+      } finally {
+        renderPreview();   // readDesign draws on the same canvas
+      }
+      if (elements.length && !confirm('Replace the current design with the pasted one?')) return;
+      elements = design.elements;
+      cancelEdit();
+      updateYAML();
+      saveToLocalStorage();
+      text.value = '';
+      showPasteField(false);
+      document.getElementById('pasteNote').textContent = design.note;
     }
 
     function copyYAML() {
