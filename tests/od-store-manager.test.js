@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const vm = require('node:vm');
 const StoreManager = require('../httpdocs/js/od-store-manager.js');
-const { BACKEND, ERROR, FLAG, LOCATION, SLOT_STATE, STATE, StoreClient } = require('../httpdocs/js/od-stores.js');
+const { BACKEND, CAP, ERROR, FLAG, LOCATION, SLOT_STATE, STATE, StoreClient } = require('../httpdocs/js/od-stores.js');
 const vectors = require('./fixtures/store_vectors.json');
 const page = readFileSync(resolve(__dirname, '../httpdocs/firmware/display/index.html'), 'utf8');
 const card = page.match(/<section id="imageStoragePanel"[\s\S]*?<\/section>/)[0];
@@ -513,4 +513,17 @@ test('legacy clear reads the config normally without starting storage discovery'
     await context.deviceClearConfig();
     await scheduled[0].callback();
     assert.deepEqual(events, ['clear config', 'read config']);
+});
+
+test('the page says which store the slideshow plays from, also when its card slot is empty', async () => {
+    for (const [capabilities, expected] of [[0, /plays from SD card \(store 5\), not from here/], [CAP.SLIDESHOW, /plays from SD card \(store 5\) unless/]]) {
+        const f = fixture({ async discover() { return { ids: [4, 5], capabilities }; } });
+        f.raw.flags &= ~FLAG.LEGACY;
+        Object.assign(f.sd, { flags: f.sd.flags | FLAG.LEGACY, state: STATE.ABSENT });
+        await f.manager.connect(f.client, 'OD123');
+        await f.manager.selectStore('4');
+        assert.match(f.controls.info.textContent, expected);
+        await f.manager.selectStore('5');
+        assert.match(f.controls.info.textContent, /Default store for older clients and for the slideshow/);
+    }
 });

@@ -161,6 +161,13 @@
     return { settings, descriptions, custom, other: entries.length - slides.length };
   }
 
+  /** Where the images have to be. Without chosen sources an ESP32 with a card slot plays from the card, also when none is inserted. */
+  function imagesHint({ target, cardSlot }) {
+    return target === 'esp32' && cardSlot
+      ? 'Unless you choose other Slideshow sources, the slideshow plays from the SD card, not from the internal storage. First, put images on a card formatted as FAT32 (MBR).'
+      : 'First, put images on the tag or its SD card. Use an SD card formatted as FAT32 (MBR).';
+  }
+
   function slideshowMessages(entries, { buttons, power, target }) {
     const seconds = V3.num(power?.deep_sleep_time_seconds) || 0;
     const deepSleep = power && V3.num(power.power_mode) === 1 && seconds > 0;
@@ -195,5 +202,5 @@
   }
 
   return { parseActionTable, serializeActionTable, applySlideshow, isTable, readTable, replaceTable,
-    configuredButtons, slideshowState, slideshowMessages, firmwareMessage };
+    configuredButtons, slideshowState, imagesHint, slideshowMessages, firmwareMessage };
 });
