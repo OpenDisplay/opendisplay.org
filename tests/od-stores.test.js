@@ -460,6 +460,36 @@ test('guarded WRITE_START replays canonical Direct, compressed Direct, PIPE and 
   }
 });
 
+test('WRITE_START waits while the display clears the whole slot before it answers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // 235 blocks of 4 kB: the slot of a 13.3" or 7.09" six-colour panel. A card reports no slot size.
+  for (const [backend, blocks, limit] of [[stores.BACKEND.RAW, 235, 114000], [stores.BACKEND.SD, 0, 20000]]) {
+    for (const answered of [true, false]) {
+      const start = vector('write_direct');
+      const { client, ble, done } = peer([ident(), ...inventory, vector('available_info', { editReply: b => {
+        b[4] = backend;
+        new DataView(b.buffer).setUint32(14, blocks * 4096, true);
+        if (backend === stores.BACKEND.SD) b.fill(0, 18, 26);
+      } }), slotInfo(1), { ...start, reply: null }]);
+      client.timeoutMs = 6000; // the pages' wait for every other request
+      await client.discover();
+      const info = await client.info(7);
+      const writing = client.writeStart(info, await client.inspectSlot(info, 1), { guard: GUARD.EMPTY, startCmd: 0x70 });
+      await new Promise(resolve => setImmediate(resolve)); // the request is out
+      t.mock.timers.tick(limit - 1);
+      if (answered) {
+        await ble.handleNotification(event(Uint8Array.of(0xe5, ...start.reply)));
+        assert.deepEqual(await writing, start.reply.slice(15));
+      } else {
+        t.mock.timers.tick(1);
+        await assert.rejects(writing, { kind: 'ambiguous' });
+      }
+      assert.equal(ble.isConnected, answered);
+      done();
+    }
+  }
+});
+
 test('stale media refusal preserves the BLE link and forbids using the previous INFO', async () => {
   const { client, ble, done } = peer([ident(), ...inventory, available, vector('stale_removed_binding')]);
   await client.discover();
