@@ -30,11 +30,27 @@ test('a plot over a wide value range has at most 100 ticks, as in Home Assistant
   assert.ok(drawn(page, 'fillText').length <= 120, String(drawn(page, 'fillText').length));
 });
 
+test('a pattern draws only the rectangles that can lie on the display', async () => {
+  const { page, enter } = await editor('rectangle_pattern');   // 35 x 18 pixels, 10 and 2 apart, from 5, 10
+  const rectangles = () => drawn(page, 'strokeRect').filter(o => o.strokeStyle === 'red').length;
+  enter('y_repeat', '1000000000');
+  enter('x_repeat', '1000000000');
+  assert.equal(rectangles(), 18 * 25);
+  enter('y_repeat', '1');
+  for (const [x_start, x_offset, x_repeat, columns] of [[-900, 10, 100, 38], [700, -45, 71, 71], [20, -35, 50, 1], [20, 10, 3, 3]]) {
+    enter('x_start', String(x_start));
+    enter('x_offset', String(x_offset));
+    enter('x_repeat', String(x_repeat));
+    assert.equal(rectangles(), columns, `${x_repeat} from ${x_start}, ${35 + x_offset} pixels apart`);
+  }
+});
+
 test('values that only a share link can hold end as well', async () => {
   const plot = more => `{"type":"plot","visible":true,"x_start":0,"y_start":0,"x_end":400,"y_end":200,"duration":36000,${more}}`;
   for (const element of [
     plot('"xaxis":{"tick_every":"0"}'), plot('"xlegend":{"interval":null}'), plot('"yaxis":{"tick_every":"x"}'),
     plot('"high":1e999'), plot('"low":-1e999'), plot('"duration":1e999'), plot('"x_end":1e999'),
+    '{"type":"rectangle_pattern","visible":true,"fill":"red","x_repeat":1e999,"y_repeat":1e999}',
     '{"type":"debug_grid","visible":true,"spacing":"-5"}', '{"type":"debug_grid","visible":true,"label_step":-1e999}'
   ]) {
     const design = Buffer.from(`{"elements":[${element}]}`).toString('base64url');

@@ -110,6 +110,7 @@ for (const [name, [pasted, message]] of Object.entries({
   'a list entry that is no element': ['- type: text\n- hello', /^Element 2 has no type\.$/],
   'a template for a list in an element': ['- type: icon_sequence\n  icons: "{{ a }}"', /^Element 1 \(line 1\): icons must be a list/],
   'a number in place of a text': ['- type: circle\n- type: multiline\n  value: 5', /^Element 2 \(line 2\) cannot be drawn/],
+  'an endless number': ['- type: rectangle_pattern\n  x_repeat: .inf', /^x_repeat cannot be \.inf or \.nan\.$/],
   'a template for all elements': ['data:\n  payload: >\n    {{ elements }}', /^The payload is a text or a template/],
   'a text with two designs': ['- data:\n    payload:\n      - type: text\n- data:\n    payload:\n      - type: line', /^There are 2 designs in this text \(lines 2, 5\)/],
   'a text without a design': ['# No elements added yet', /^There is no design in this text/]

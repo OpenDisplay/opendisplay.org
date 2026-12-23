@@ -3071,8 +3071,9 @@
       const ySize = element.y_size || 18;
       const xOffset = element.x_offset || 10;
       const yOffset = element.y_offset || 2;
-      const xRepeat = element.x_repeat || 1;
-      const yRepeat = element.y_repeat || 4;
+      // Only as many as can lie on the display: an endless number would stop the page.
+      const xRepeat = Math.min(element.x_repeat || 1, stepCount(canvas.width + Math.abs(xStart), Math.abs(xSize + xOffset)) + 1);
+      const yRepeat = Math.min(element.y_repeat || 4, stepCount(canvas.height + Math.abs(yStart), Math.abs(ySize + yOffset)) + 1);
 
       for (let xr = 0; xr < xRepeat; xr++) {
         for (let yr = 0; yr < yRepeat; yr++) {
@@ -3783,7 +3784,10 @@
       if (!list.some(isElement)) {
         throw new Error('There is no design in this text. It needs a list of elements, each with a type.');
       }
-      const design = JSON.parse(JSON.stringify(list));   // parts that &name and *name share become separate
+      const design = JSON.parse(JSON.stringify(list, (key, value) => {   // parts that &name and *name share become separate
+        if (typeof value === 'number' && !Number.isFinite(value)) throw new Error(`${key} cannot be .inf or .nan.`);
+        return value;
+      }));
       list.forEach((element, index) => {
         const where = `Element ${index + 1}` + (lineOf.has(element) ? ` (line ${lineOf.get(element)})` : '');
         if (!element || typeof element.type !== 'string') throw new Error(`${where} has no type.`);
