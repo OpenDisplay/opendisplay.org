@@ -760,8 +760,10 @@ function tbSlideshowSourceName(id, info) {
 }
 
 function tbSlideshowSourceState(info, ordered = true) {
-  const { STATE, FLAG } = OpenDisplayStores;
+  const { BACKEND, STATE, FLAG } = OpenDisplayStores;
   if (!info) return 'Removed from this device';
+  // The firmware also reports a card absent when it cannot use its format.
+  if (info.state === STATE.ABSENT && info.backend === BACKEND.SD) return 'No card, or not formatted as FAT32';
   if (ordered && (info.state === STATE.READ_ONLY || info.state === STATE.AVAILABLE) && !(info.flags & FLAG.ADOPTED)) {
     return 'Media not adopted';
   }

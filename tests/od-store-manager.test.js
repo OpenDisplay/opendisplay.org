@@ -402,6 +402,26 @@ test('compatible SD offers adoption alone', async () => {
     assert.deepEqual(f.calls.find(([kind]) => kind === 'adopt'), ['adopt', card]);
 });
 
+test('a card the display cannot use is not called absent, and the panel names the format it needs', async () => {
+    const f = fixture();
+    f.media.set(4, { ...f.raw, state: STATE.ABSENT, flags: 0, slots: 0 });
+    f.media.set(5, { ...f.sd, state: STATE.ABSENT, flags: 0, slots: 0 });
+    await f.manager.connect(f.client, 'OD123');
+    const [, raw, sd] = f.controls.store.children;
+    assert.equal(raw.textContent, 'Module flash (store 4) · Media absent');
+    assert.match(sd.textContent, /SD card \(store 5\) · No card, or not .*FAT32/);
+    await f.manager.selectStore('4');
+    assert.equal(f.controls.info.textContent, '');
+    for (const state of [STATE.ABSENT, STATE.FOREIGN]) {
+        f.media.set(5, { ...f.sd, state, flags: 0, slots: 0 });
+        await f.manager.selectStore('5');
+        assert.match(f.controls.info.textContent, /FAT32 \(MBR\).*exFAT/);
+    }
+    f.media.set(5, f.sd);
+    await f.manager.selectStore('5');
+    assert.doesNotMatch(f.controls.info.textContent, /FAT32/);
+});
+
 test('disconnect during the INFO refresh prevents consent on the old connection', async () => {
     let finish;
     const f = fixture();
