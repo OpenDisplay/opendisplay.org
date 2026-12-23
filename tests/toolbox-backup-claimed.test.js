@@ -90,7 +90,7 @@ test('restoring the file after a page reload writes the saved settings and keeps
     toolboxDeviceName: () => 'OD123456', isAuthError: () => false, addLog() {}, tbFlash: m => flashes.push(m),
     renderBuilderFromInstances() {}, renderEditor() {}, editorMarkClean() {},
     bleLib: {
-      isConnected: true, delay: async () => {}, readIdent: async () => null,
+      isConnected: true, delay: async () => {}, untilAnswering: async () => {}, readIdent: async () => null,
       writeConfig: async b => { writes.push(Uint8Array.from(b)); },
       readConfig: cb => cb(claimedRead(writes.at(-1)), null)
     }
