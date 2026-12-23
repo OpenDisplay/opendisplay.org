@@ -2556,7 +2556,7 @@ function importJsonConfig(config) {
       pid: packetConfig.id,
       fields: packetConfig.fields || {}
     };
-    if (String(inst.pid) === '38' && inst.fields.password_stored === '1') inst.fields.reserved = '00'.repeat(66) + '01' + '00'.repeat(28);
+    if (String(inst.pid) === '38') inst.fields = OpenDisplayV3.takePasswordStored(inst.fields);
     instances.packets.push(inst);
   }
   if (list !== undefined && (!Array.isArray(list) || raw.includes(null))) {

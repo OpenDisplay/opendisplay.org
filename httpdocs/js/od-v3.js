@@ -472,6 +472,14 @@
     const bit = pid === '45' ? STAYING[0x2D].fields.findIndex(x => x[0] === name) : -1;
     return bit >= 0 && !nonzeroHex(f[name]) && !!(num(f.reserved0) >> bit & 1);
   }
+  /** The Wi-Fi fields of a JSON file: py-opendisplay has a name for the sign, which belongs into `reserved`. */
+  function takePasswordStored({ password_stored: stored, ...fields }) {
+    if (stored !== '1') return fields;
+    const reserved = new Uint8Array(WIFI_SIZE - 65);
+    reserved.set(hexToBytes(String(fields.reserved || '').replace(/^0x/i, '')).subarray(0, reserved.length));
+    reserved[WIFI_PASSWORD_EXT - 65] = 1;
+    return { ...fields, reserved: bytesToHex(reserved) };
+  }
   /** The body of a written packet as the display returns it: what it stores without returning it is 0. */
   function asReturned(p, back) {
     const a = hexToBytes(p.body), b = hexToBytes(back.body), s = STAYING[p.id];
@@ -2037,7 +2045,7 @@
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
     panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported, secretProblems,
-    storedSecrets, secretStored, textMax, longWifiPassword, putLongWifiPassword,
+    storedSecrets, secretStored, takePasswordStored, textMax, longWifiPassword, putLongWifiPassword,
     parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
     buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,
