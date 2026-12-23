@@ -21,7 +21,8 @@ const LIBRARY = `OpenDisplayBLE = class {
   async readIdent() { return Uint8Array.of(0, 0x46, 9, 1, 0, 1); }
   async readActionInfo() { return Uint8Array.of(0xFF, 0x4C); }
   async readFirmwareVersion(done) { done({ major: 3, minor: 4, patch: 0 }); }
-  readConfig(done) { const answer = radio.stored[this.device.name]; if (answer instanceof Error) done(null, answer); else done(answer, null); }
+  // An error is known by its message: the page has an Error class of its own.
+  readConfig(done) { const answer = radio.stored[this.device.name]; if (answer.message) done(null, answer); else done(answer, null); }
   async writeConfig(bytes) { radio.writes.push({ to: this.device.name, settings: String.fromCharCode(...bytes) }); }
 }; ensureAuthenticatedOnConnect = async () => {};
 tbAskMigration = async question => { radio.asked.push(question); return { ok: radio.answer }; };`;
@@ -50,10 +51,15 @@ async function openEditor() {
     writeButton: () => { const b = page.$('#editorWriteBtn'); return b.disabled ? 'off' : b.textContent; } };
 }
 
+/** What a display without readable settings answers, and what the page says then. */
+const UNREADABLE = {
+  'No configuration on this device yet.': Object.assign(new Error('The device has no stored configuration'), { noConfig: true }),
+  'Couldn\u2019t read the configuration. Keep the device close and try again.': new Error('Config read timed out'),
+  'Couldn\u2019t unlock the device: the encryption key is needed.': new Error('encryption key needed')
+};
+
 test('the settings of one display are gone when the next one has none or cannot be read', async () => {
-  const answers = { empty: Object.assign(new Error('The device has no stored configuration'), { noConfig: true }),
-    silent: new Error('Config read timed out'), locked: new Error('encryption key needed') };
-  for (const [what, answer] of Object.entries(answers)) {
+  for (const [says, answer] of Object.entries(UNREADABLE)) {
     const e = await openEditor();
     const office = e.radio.stored.OD222222;
     e.radio.stored.OD222222 = answer;
@@ -61,7 +67,9 @@ test('the settings of one display are gone when the next one has none or cannot 
     assert.equal(e.shown(), 'Kitchen');
     await e.disconnect();
     await e.connect('OD222222');
-    assert.deepEqual([e.cards(), e.shown(), e.writeButton()], [0, undefined, 'off'], what);
+    assert.equal(e.page.$('#statusText').textContent, says);
+    assert.equal(e.page.$('#editorNotConfigured').hidden, !answer.noConfig, 'a new setup is only offered when nothing is stored');
+    assert.deepEqual([e.cards(), e.shown(), e.writeButton()], [0, undefined, 'off'], says);
     e.radio.stored.OD222222 = office;
     await e.press('editorReadBtn');
     assert.equal(e.shown(), 'Office');
