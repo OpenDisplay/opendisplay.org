@@ -11,7 +11,7 @@
 /* global OpenDisplayV3, instances:writable, schema, bleLib, simpleConfigPresets, simpleConfigSelections,
    tbFirmwareVersion, tbMode, addLog, tbFlash, collectPacketBytes, parseRawBytes, renderEditor,
    editorMarkClean, toolboxDeviceName, connectToBleDevice, ensureAuthenticatedOnDemand, isAuthError,
-   tbStorageConfigError, tbAssertStorageConfig, setMode, renderDeviceHome, tbScreen */
+   tbStorageConfigError, tbAssertStorageConfig, setMode, renderDeviceHome, tbScreen, presetSelectionFromConfig */
 'use strict';
 
 const V3 = OpenDisplayV3;
@@ -1022,6 +1022,55 @@ async function tbConfirmUntested(entry, panelLabel) {
     okLabel: 'Continue anyway'
   });
   return !!ans.ok;
+}
+/** What people know a display by, from its stored settings: its name and place, its board and its panel. */
+function tbKnownBy(bytes) {
+  const mine = instances;
+  try {
+    parseRawBytes(bytes);
+    const { driverBoard, display } = V3.identifyPreset(instances.packets, simpleConfigPresets);
+    const own = instances.packets.find(p => String(p.pid) === '44' && p.fields)?.fields || {};
+    return [[own.friendly_name, own.device_location].filter(Boolean).join(', '), driverBoard?.name, display?.name].filter(Boolean);
+  } finally {
+    instances = mine;
+    renderEditor();
+  }
+}
+/**
+ * Before the setup writes to a display that was picked in the Bluetooth list just now: with several
+ * displays nearby it may be the wrong one. Asks when it already has settings, or another chip than the
+ * settings are for. Without a yes it throws and disconnects, so the next press opens the list again.
+ */
+async function tbConfirmPickedDisplay() {
+  if (V3.configWriteBlock(tbDeviceGeneration())) return;   // never written to; the setup says why
+  let sure = false;
+  try {
+    let stored = null;
+    try { stored = await tbReadRawConfig(); } catch (e) {
+      if (!e.noConfig) throw e;   // only "nothing stored" makes it a new display (as in readDeviceConfig)
+    }
+    const chip = V3.targetFromIdent(tbDeviceIdent?.target), wanted = tbConfigTarget();
+    const board = presetSelectionFromConfig()?.driverBoard;
+    const misfit = chip && wanted !== 'unknown' && chip !== wanted
+      ? 'The new settings are for ' + (board ? board.name : 'another board') + '. This display has another chip ('
+        + V3.FW_TARGET_NAME[tbDeviceIdent.target] + ') and would not work with them.' : '';
+    sure = !stored && !misfit;
+    if (sure) return;
+    const name = toolboxDeviceName() || 'this display';
+    const ans = await tbAskMigration(stored ? {
+      title: 'Replace the settings of ' + name + '?',
+      text: 'This display has already been set up. Its settings will be lost.',
+      lines: tbKnownBy(stored).concat(misfit || []),
+      okLabel: 'Replace them'
+    } : { title: 'Is ' + name + ' the right display?', text: misfit, okLabel: 'Write them anyway' });
+    sure = !!ans.ok;
+    if (sure) return;
+    const err = new Error('Nothing was written. To set up another display, press the button again and pick it in the list.');
+    err.tbFriendly = true;
+    throw err;
+  } finally {
+    if (!sure) await bleLib.disconnect();
+  }
 }
 function tbPickableDisplays(gen, board) {
   const list = board ? OpenDisplaySimplePresets.boardDisplays(simpleConfigPresets, board) : (simpleConfigPresets.displays || []);

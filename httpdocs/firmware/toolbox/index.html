@@ -4256,8 +4256,10 @@ async function startSimpleAutoInstall() {
       mergeSimpleConfigToFull();
     }
     tbAssertStorageConfig();
+    const connected = !!(bleLib && bleLib.isConnected);   // named on the button, or picked and asked about before
     step(8, 'Choose your display in the list\u2026');
     await connectToBleDevice();
+    if (!connected && typeof tbConfirmPickedDisplay === 'function') await tbConfirmPickedDisplay();
     tbConnectTarget = null;
     const name = toolboxDeviceName();   // after the restart the page may no longer know it
     step(30, 'Connected to ' + (name || 'the device') + '\u2026');
