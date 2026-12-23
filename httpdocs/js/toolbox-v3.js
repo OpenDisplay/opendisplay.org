@@ -524,11 +524,14 @@ async function tbWriteRawConfig(bytes) {
  * after a config write: it reloads the stored config in its main loop (efr32bg22-slc
  * opendisplay_ble.c:2218-2220, esp32-idf main.cpp:390-394 only raises the reboot flag). A busy
  * loop or a dropped link can still make the first read fail, so try twice and give up without
- * calling the write failed. Returns null when no read-back was possible.
+ * calling the write failed. After its first settings a display can draw its start screen, 15 to
+ * 30 s on a colour panel, and answers nothing meanwhile: wait for that before each read. Returns
+ * null when no read-back was possible.
  */
 async function tbReadBackAfterWrite() {
   for (const wait of [800, 3000]) {
     await bleLib.delay(wait);
+    await bleLib.untilAnswering();
     if (!bleLib.isConnected) return null;
     try { return await tbReadRawConfig(); } catch (e) { /* try again, then report unverified */ }
   }
@@ -1483,16 +1486,28 @@ async function tbReconfigureAfterUpdate() {
     await startSimpleAutoInstall();
     return true;
   }
+  await tbRestoreAfterUpdate('Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Connect to restore the saved ones.');
+  return true;
+}
+/**
+ * Restore the settings saved before the update and say on the done screen how it went.
+ * @param {string} notRestored what the screen says when nothing was written
+ */
+async function tbRestoreAfterUpdate(notRestored) {
   // While it runs the done screen says what is happening, without its buttons.
   const title = document.getElementById('tbDoneTitle');
   const text = document.getElementById('tbDoneText');
-  const buttons = ['tbDoneTesterLink', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  const buttons = ['tbDoneTesterLink', 'tbDoneClaim', 'tbDoneSecurity', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
   const wasHidden = buttons.map(b => b.hidden);
   title.textContent = 'Restoring the settings';
   text.textContent = 'Choose ' + (tbUpdatedName || 'the display') + ' in the Bluetooth list. If the list is empty, wait a moment: it is restarting.';
   buttons.forEach(b => { b.hidden = true; });
   let r;
-  try { r = await tbRestoreConfig(tbLastBackup); } catch (e) {
+  try {
+    if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
+    text.textContent = 'The saved settings are written back and checked. If the display redraws, this can take a minute.';
+    r = await tbRestoreConfig(tbLastBackup);
+  } catch (e) {
     const msg = e && e.message ? e.message : String(e);
     if (!/no device selected|cancel/i.test(msg)) tbFlash('Restoring failed: ' + msg);
     r = 'failed';
@@ -1502,10 +1517,11 @@ async function tbReconfigureAfterUpdate() {
   if (r === 'done') {
     document.getElementById('tbDoneRestoreBtn').hidden = true;
     text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed and the saved settings are restored.';
+  } else if (r === 'unverified') {
+    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed. The saved settings were written, but could not be checked. To be sure, connect and restore them once more.';
   } else {
-    text.textContent = 'Firmware ' + tbInstalledLabel() + ' is installed; it started without settings. Connect to restore the saved ones.';
+    text.textContent = notRestored;
   }
-  return true;
 }
 
 // ---- the config burned in by the USB install (ESP32) ----------------------------------------
@@ -1643,10 +1659,7 @@ function tbInitV3() {
   on('tbUpdateBackupBtn', guard(async () => { await tbBackupConfig(); tbRenderUpdateBackupStep(); }));
   const skip = document.getElementById('tbUpdateSkipBackup');
   if (skip) skip.onchange = tbGateInstallOnBackup;
-  on('tbDoneRestoreBtn', guard(async () => {
-    const r = await tbRestoreConfig(tbLastBackup);
-    if (r === 'done') document.getElementById('tbDoneRestoreBtn').hidden = true;
-  }));
+  on('tbDoneRestoreBtn', () => tbRestoreAfterUpdate(document.getElementById('tbDoneText').textContent));
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tbInitV3);
 else tbInitV3();
