@@ -5966,7 +5966,9 @@ function renderDeviceHome() {
     });
   }
   renderFacts(document.getElementById('tbHomeFacts'), tbConfigFacts());
-  const key = configKeyHex();
+  // Only firmware 2.x needs its key in the link: the BLE Tester reads a firmware 3 key from this
+  // browser's key store.
+  const key = tbDeviceGeneration() === 'v2' ? configKeyHex() : '';
   const params = new URLSearchParams();
   params.set('device', name || 'OD');
   if (key) params.set('key', key);
