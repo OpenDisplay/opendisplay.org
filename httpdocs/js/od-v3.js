@@ -359,15 +359,16 @@
       case 'silabs_bg22': return 'bg22';
       case 'nrf54l15': case 'nrf54lm20': return 'nrf54';
       case 'telink_tlsr': return 'telink';
+      case 'om6626_isp': return 'om6626';
       default: return 'unknown';
     }
   }
-  const TARGET_LABEL = { esp32: 'ESP32', nrf52840: 'nRF52840', nrf52811: 'nRF52811 (Firmware_NRF)', bg22: 'EFR32BG22', nrf54: 'nRF54', telink: 'Telink TLSR825x', unknown: 'this device' };
+  const TARGET_LABEL = { esp32: 'ESP32', nrf52840: 'nRF52840', nrf52811: 'nRF52811 (Firmware_NRF)', bg22: 'EFR32BG22', nrf54: 'nRF54', telink: 'Telink TLSR825x', om6626: 'OnMicro OM6626', unknown: 'this device' };
   /**
    * Largest config (outer packet, header + CRC included) the target stores.
    *   BG22 3.x 3120 (shared/profiles.cmake), BG22 2.x 2048 (Firmware_Silabs, truncates silently),
    *   nRF52811 3.x 2000 (Firmware_NRF 3.0, READ_IDENT max_config), legacy Firmware_NRF 2.x 512,
-   *   ESP32 / nRF52840 / nRF54 4096 on 2.x; Telink TLSR825x (3.x only, provisional target).
+   *   ESP32 / nRF52840 / nRF54 4096 on 2.x; Telink TLSR825x and OnMicro OM6626 (3.x only, provisional targets).
    *   Firmware 3.x stores 4096 there but transfers at most 20 chunks of 200 B = 4000
    *   (Firmware_Unified od_config_asm.h OD_CONFIG_ASM_MAX_TRANSFERABLE; READ_IDENT says 4000).
    * BG22 with an unknown generation gets the 2.x cap: the smaller one is the safe one.
@@ -377,7 +378,7 @@
       case 'bg22': return gen === 'v3' ? 3120 : 2048;
       case 'nrf52811': return gen === 'v3' ? 2000 : 512;
       case 'esp32': case 'nrf52840': case 'nrf54': return gen === 'v2' ? 4096 : 4000;
-      case 'telink': return 4000;
+      case 'telink': case 'om6626': return 4000;
       default: return gen === 'v2' ? 4096 : 4000;
     }
   }
@@ -463,6 +464,8 @@
    *   telink   Telink TLSR825x (provisional target): OD_EPD_WITH_WINDOW 0, so no WINDOW/FILL. Its
    *            panels have provisional ids (0xF000-0xF0FF, panels.yaml `status: provisional`)
    *            that are not in drive-presets.json; their packets ship inline in the display presets.
+   *   om6626   OnMicro OM6626 (Kodak SlideTag, provisional target): as telink, no WINDOW/FILL and a
+   *            provisional panel id.
    * Since schema_minor 2 sequences stream from storage: there is no per-target sequence BYTE cap
    * any more (packets are bounded by the config size). What remains, on every target, is 128
    * steps per sequence (OD_EPD_MAX_SEQ_STEPS, a runaway bound) and 16 B for the 0xB1 sleep
@@ -473,37 +476,40 @@
     default: Object.freeze({ max_steps: 128, window: true, sleep_max: 20 }),
     bg22: Object.freeze({ max_steps: 128, window: true, sleep_max: 20 }),
     nrf52811: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
-    telink: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 })
+    telink: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 }),
+    om6626: Object.freeze({ max_steps: 128, window: false, sleep_max: 20 })
   });
   /** The class used when the device's class cannot be determined: the smallest interpreter. */
   const RESTRICTIVE_CLASS = 'bg22';
-  const TARGET_CLASS_LABEL = { default: 'ESP32 / nRF', bg22: 'EFR32BG22', nrf52811: 'nRF52811', telink: 'Telink TLSR825x' };
+  const TARGET_CLASS_LABEL = { default: 'ESP32 / nRF', bg22: 'EFR32BG22', nrf52811: 'nRF52811', telink: 'Telink TLSR825x', om6626: 'OnMicro OM6626' };
   /**
    * READ_IDENT (0x0046) fw_target byte -> class. One value per MCU family (PROTOCOL_CHANGES_3.0
    * row 5, final): 0x01 ESP32, 0x02 nRF54, 0x03 EFR32BG22, 0x04 nRF52811 (Firmware_NRF 3.0),
    * 0x05 nRF52840; and 0x06 Telink TLSR825x (PROVISIONAL, row 10: defined in
-   * targets/telink-tlsr/CMakeLists.txt, not yet in shared/protocol). Anything else is unknown (null).
+   * targets/telink-tlsr/CMakeLists.txt, not yet in shared/protocol) and 0x07 OnMicro OM6626 (PROVISIONAL
+   * too, targets/onmicro-om6626/CMakeLists.txt). Anything else is unknown (null).
    */
-  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05, TELINK: 0x06,
+  const FW_TARGET = Object.freeze({ ESP32: 0x01, NRF54: 0x02, SILABS: 0x03, NRF52811: 0x04, NRF52840: 0x05, TELINK: 0x06, OM6626: 0x07,
     THIRD_PARTY: 0x80 });
-  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x',
+  const FW_TARGET_NAME = Object.freeze({ 1: 'ESP32', 2: 'nRF54', 3: 'EFR32BG22', 4: 'nRF52811', 5: 'nRF52840', 6: 'Telink TLSR825x', 7: 'OnMicro OM6626',
     0x80: 'third-party firmware' });
-  /** fw_target 0x01-0x06: OpenDisplay firmware (Firmware_Unified, Firmware_NRF). */
+  /** fw_target 0x01-0x07: OpenDisplay firmware (Firmware_Unified, Firmware_NRF). */
   /** READ_IDENT proto_minor at which a display states it conforms to the standard (OD_STANDARD_PROTO_MINOR, protocol 2.9 § 11.0). */
   const STANDARD_PROTO_MINOR = 9;
-  function isOpenDisplayTarget(fwTarget) { const t = num(fwTarget); return t != null && t >= 0x01 && t <= 0x06; }
+  function isOpenDisplayTarget(fwTarget) { const t = num(fwTarget); return t != null && t >= 0x01 && t <= 0x07; }
   function targetClassFromIdent(fwTarget) {
     switch (num(fwTarget)) {
       case 0x01: case 0x02: case 0x05: return 'default';
       case 0x03: return 'bg22';
       case 0x04: return 'nrf52811';
       case 0x06: return 'telink';
+      case 0x07: return 'om6626';
       default: return null;
     }
   }
-  /** fw_target -> the chip family name used by targetFromIcType() ('esp32', 'nrf54', 'bg22', 'nrf52840', 'nrf52811', 'telink'), or null. */
+  /** fw_target -> the chip family name used by targetFromIcType() ('esp32', 'nrf54', 'bg22', 'nrf52840', 'nrf52811', 'telink', 'om6626'), or null. */
   function targetFromIdent(fwTarget) {
-    return { 1: 'esp32', 2: 'nrf54', 3: 'bg22', 4: 'nrf52811', 5: 'nrf52840', 6: 'telink' }[num(fwTarget)] || null;
+    return { 1: 'esp32', 2: 'nrf54', 3: 'bg22', 4: 'nrf52811', 5: 'nrf52840', 6: 'telink', 7: 'om6626' }[num(fwTarget)] || null;
   }
   /**
    * The limits a device reports in its READ_IDENT tail win over the class table; the table is
@@ -526,6 +532,7 @@
       case 'bg22': return 'bg22';
       case 'nrf52811': return 'nrf52811';
       case 'telink': return 'telink';
+      case 'om6626': return 'om6626';
       case 'esp32': case 'nrf52840': case 'nrf54': return 'default';
       default: return null;
     }
@@ -671,7 +678,7 @@
    * are driven by their own path, not by drive packets (today).
    */
   const NRF52811_PANEL_MIN = 0xE000, NRF52811_PANEL_MAX = 0xE1FF;
-  // Provisional ids of the Telink TLSR825x tags' panels (panels.yaml 0xF001, 0xF002; PROTOCOL_CHANGES_3.0
+  // Provisional ids of the Telink TLSR825x tags' and the SlideTag's panels (panels.yaml 0xF001-0xF003; PROTOCOL_CHANGES_3.0
   // rows 12-13): outside every canonical block until ../opendisplay-protocol assigns them.
   const TELINK_PANEL_MIN = 0xF000, TELINK_PANEL_MAX = 0xF0FF;
   function panelNeedsDriveData(panelIcType) {
@@ -985,8 +992,8 @@
   }
   /**
    * Drive entries from the displays of simple_config_presets.json. Views of one panel id are
-   * merged into one entry with a view per class; a panel that only one class has (nRF52811,
-   * Telink) is usable on that class only. Built-in controller panels (status 'native') go to
+   * merged into one entry with a view per class; a panel without a default view (nRF52811,
+   * Telink, OM6626) is usable on its own classes only. Built-in controller panels (status 'native') go to
    * db.natives, as from drive-presets.json: the setup tool adds their 0xB3 when it connects.
    */
   function addPresetDrive(db, displays) {
@@ -1018,10 +1025,9 @@
       if (!entry) continue;
       entry.source = 'simple_config_presets.json';
       const classes = Object.keys(p.targets);
-      if (!top && classes.length === 1) {
-        const only = classes[0];
-        Object.assign(entry, { usable: false, packets: [], onlyClass: only,
-          blockedReason: 'Only on ' + (TARGET_CLASS_LABEL[only] || only) + ' firmware 3.x.' });
+      if (!top && classes.length) {
+        Object.assign(entry, { usable: false, packets: [], onlyClass: classes.length === 1 ? classes[0] : undefined,
+          blockedReason: 'Only on ' + classes.map(c => TARGET_CLASS_LABEL[c] || c).join(' or ') + ' firmware 3.x.' });
       }
       if (!db.has(entry.panelIcType)) db.set(entry.panelIcType, entry);
     }
@@ -1841,7 +1847,7 @@
   }
   /**
    * Whether this device's firmware honours 0x20 bytes 33-41 (OpenDisplay § 11.3): IDENT
-   * proto_minor >= 9, or fw_target 0x01-0x06 with 0x0043 >= 3.2.
+   * proto_minor >= 9, or fw_target 0x01-0x07 with 0x0043 >= 3.2.
    */
   function honoursFrameLayout(ident, version) {
     if (ident && num(ident.protoMinor) >= STANDARD_PROTO_MINOR) return true;

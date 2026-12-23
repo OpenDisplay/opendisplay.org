@@ -4113,9 +4113,9 @@ function updateInstallStepForBoard(board) {
   const browserCant = !!board && !noInstaller && !toolboxCanShowUsbInstall(type);
   const update = tbMode === 'update';
   note.hidden = !(noInstaller || browserCant);
-  if (noInstaller && type === 'telink_tlsr') {
-    // Provisional target: no release asset and no web installer yet. The tag must already run 3.x.
-    note.textContent = 'Firmware 3.x for these Telink TLSR825x tags can\u2019t be installed from this page yet.'
+  if (noInstaller && (type === 'telink_tlsr' || type === 'om6626_isp')) {
+    // Provisional targets: no release asset and no web installer yet. The tag must already run 3.x.
+    note.textContent = 'Firmware 3.x for ' + (type === 'om6626_isp' ? 'the Kodak SlideTag' : 'these Telink TLSR825x tags') + ' can\u2019t be installed from this page yet.'
       + (update ? '' : ' If the tag already runs it, continue.');
   } else if (noInstaller) {
     note.innerHTML = 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
