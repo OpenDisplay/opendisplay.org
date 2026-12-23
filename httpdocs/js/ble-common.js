@@ -4671,7 +4671,7 @@ class OpenDisplayBLE {
     return lib;
   }
 
-  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null) {
+  encodeCanvasMultipass(canvas, palette, codeMap = null, rotation = 0, frameLayout = null, frameScheme = null, ditherIndices = null) {
     if (!palette || !Array.isArray(palette.codes) || !palette.codes.length) {
       throw new Error(
         'bwry16 needs the measured palette from the device (config packet 0xB0). ' +
@@ -4695,41 +4695,35 @@ class OpenDisplayBLE {
         `measurements -- they index the same palette and must match`
       );
     }
+    // The page has already chosen the entry of every pixel: send what it shows.
+    if (ditherIndices && ditherIndices.length === canvas.width * canvas.height) {
+      return this.packMultipassFrames(ditherIndices, canvas.width, canvas.height, palette, codeMap, rotation, frameLayout, frameScheme);
+    }
     const passes = palette.codes[0].length;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const w = img.width, h = img.height;
     const px = img.data;
 
-    // Nearest entry in CIELAB with Floyd-Steinberg diffusion. Diffusion is not
-    // optional in practice: every chromatic entry of this palette lies between
-    // red and yellow (BWRY has no green or blue pigment), so smooth areas have
-    // no nearby entry and band badly without it.
+    // Flat graphics (the designer): the nearest entry in CIELAB, nothing is spread
+    // to the neighbours. White and black of the panel are never exactly those of
+    // the canvas, so the difference would add up to dots on the paper and shadows
+    // beside dark areas. A photo needs dithering: dither.js, then ditherIndices.
     const labPal = palette.lab && palette.lab.length
       ? palette.lab
       : palette.codes.map(() => [50, 0, 0]);
-    const err = new Float32Array(w * h * 3);
     const idx = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x, o = i * 4;
         const lab = this._srgbToLabTriple(px[o], px[o + 1], px[o + 2]);
-        const L = lab[0] + err[i * 3], A = lab[1] + err[i * 3 + 1], B = lab[2] + err[i * 3 + 2];
         let best = 0, bestD = Infinity;
         for (let k = 0; k < labPal.length; k++) {
-          const dL = L - labPal[k][0], dA = A - labPal[k][1], dB = B - labPal[k][2];
+          const dL = lab[0] - labPal[k][0], dA = lab[1] - labPal[k][1], dB = lab[2] - labPal[k][2];
           const d = dL * dL + dA * dA + dB * dB;
           if (d < bestD) { bestD = d; best = k; }
         }
         idx[i] = best;
-        const eL = L - labPal[best][0], eA = A - labPal[best][1], eB = B - labPal[best][2];
-        const spread = (nx, ny, f) => {
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
-          const j = (ny * w + nx) * 3;
-          err[j] += eL * f; err[j + 1] += eA * f; err[j + 2] += eB * f;
-        };
-        spread(x + 1, y, 7 / 16); spread(x - 1, y + 1, 3 / 16);
-        spread(x, y + 1, 5 / 16); spread(x + 1, y + 1, 1 / 16);
       }
     }
 
@@ -5777,7 +5771,7 @@ class OpenDisplayBLE {
       }
       const fullFrame = _frameOverride ? Array.from(_frameOverride) : (isMultipass
         ? this.encodeCanvasMultipass(canvas, multipassPalette,
-                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme)
+                                     multipassPalette && multipassPalette.codeMap, rotation, frameLayout, multipassFrameScheme, ditherIndices)
         : this.encodeCanvasToByteData(canvas, colorScheme, rotation, originalWidth, originalHeight, panelIcType, ditherIndices, ditherWireMap, codeMap4, unitCodes, frameLayout));
       const driveKey = keepsDriveFrame ? OpenDisplayBLE.driveFrameKey(colorScheme, canvas, frameLayout) : null;
       let byteData = fullFrame;

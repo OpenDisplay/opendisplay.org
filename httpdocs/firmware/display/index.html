@@ -4531,7 +4531,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                     && (m.tempMinC !== 0 || m.tempMaxC !== 0)),
                 transmissionModes: transmissionModes,
                 panelIcType: displayPanelIcType,
-                ditherIndices: dither.indices,
+                // From an outdated dither.js they are numbers of the base colours, not of the mode's colours.
+                ditherIndices: effectiveScheme === 10 && ditherScheme !== 10 ? null : dither.indices,
                 ditherWireMap: dither.wireMap,
                 codeMap4: deviceCodeMap4(effectiveScheme),
                 frameLayout: deviceFrameLayout(),
