@@ -787,7 +787,7 @@ function setStatus(message, isConnected = false) {
   const statusText = document.getElementById('statusText');
   if (!statusText) return;
   // The device bar shows plain words; transfer details stay in the log.
-  if (/^(Connected|Disconnected|Not Connected)$/i.test(message) || /error|fail|redrawing/i.test(message)) {
+  if (/^(Connected|Disconnected|Not Connected)$/i.test(message) || /error|fail|redrawing|not in use/i.test(message)) {
     statusText.textContent = message;
   }
   statusText.className = 'tb-devbar__status' + (/error|fail/i.test(message) ? ' is-error' : '');

@@ -843,6 +843,87 @@ test('done and home actions keep ordinary recovery distinct from installation', 
   }
 });
 
+test('a display that the user did not unlock is not connected again by itself, but asks after Connect', async () => {
+  const key = '42'.repeat(16);
+  for (const stored of [null, 'ab'.repeat(16)]) {
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+      () => ({ button: 'cancel' }), () => ({ button: 'ok', value: key })
+    ] });
+    const { ctx, ble } = w;
+    const device = gattDevice(ble);
+    ctx.navigator.bluetooth = { requestDevice: async () => device };
+    ctx.setTimeout = (fn, ms) => setTimeout(fn, ms === 800 ? 0 : ms);   // a real link needs time to settle
+    let connects = 0, connected;
+    Object.assign(ble, { isConnected: false, device: null, reconnectDelay: 1,
+      onConnect: async () => { connects++; await w.connect(); connected(); } });
+    const link = async how => { const done = new Promise(resolve => { connected = resolve; }); await how(); await done; };
+    if (stored) w.TbSec2.keyStore().addCandidate(NAME, stored);
+    await link(() => ble.connect('OD'));
+    assert.equal(w.shown.length, 1);
+    device.gatt.disconnect();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(connects, 1, 'left alone');
+    assert.equal(w.shown.length, 1, 'not asked again');
+    await link(() => ble.connect('OD'));
+    assert.equal(w.shown.length, 2, 'asked after a press on Connect');
+    assert.equal(ble.sec2Link.sealed, true);
+    await link(() => device.gatt.disconnect());
+    assert.equal(connects, 3, 'unlocked: the link comes back');
+    assert.equal(w.shown.length, 2);
+  }
+});
+
+test('a display unlocked at the second question is connected again, also when its session has ended', async () => {
+  const key = '42'.repeat(16);
+  const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [
+    () => ({ button: 'cancel' }), () => ({ button: 'ok', value: key })
+  ] });
+  const { ctx, ble, dev } = w;
+  await w.connect();
+  assert.equal(ble.sec2Link.sealed, false);
+  await ctx.ensureAuthenticatedOnDemand();   // as before sending a picture
+  assert.equal(ble.sec2Link.sealed, true);
+  dev.session = null;
+  await ble.sendCommand(Uint8Array.of(0x00, 0x30));
+  assert.equal(ble.sec2Link.sealed, false);
+  await new Promise(connected => {
+    Object.assign(ble, { reconnectDelay: 0, connectToGATT: async () => connected() });
+    ble.handleDisconnect();
+  });
+});
+
+test('a click on Claim does not take the previous display back while the list is open', async () => {
+  for (const choice of ['another', 'the same', 'none']) {
+    const key = '42'.repeat(16);
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    w.TbSec2.keyStore().addCandidate(NAME, key);
+    const previous = gattDevice(ble), other = Object.assign(gattDevice(ble), { id: 'other' });
+    let connects = 0;
+    const back = new Promise(resolve => { previous.gatt.connect = async function () { connects++; resolve(); this.connected = true; return this; }; });
+    let timer = null;
+    ctx.setTimeout = (fn, ms) => (ms === ble.reconnectDelay ? (timer = fn) : setTimeout(fn, ms === 800 ? 0 : ms));   // a real link needs time to settle
+    let answer;
+    ctx.navigator.bluetooth = { requestDevice: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) };
+    // The page was not in use when the previous display ended the link.
+    ble.device = previous;
+    vm.runInContext('pageUse.at = 0', ctx);
+    ble.handleDisconnect();
+    assert.equal(timer, null);
+    vm.runInContext('pageUse.again()', ctx);   // the click
+    const claim = ctx.document.getElementById('tbDoneClaim').onclick();
+    while (!answer) await new Promise(resolve => setImmediate(resolve));
+    timer();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(connects, 0, 'left alone while the list is open');
+    const device = { another: other, 'the same': previous }[choice];
+    if (device) answer.resolve(device); else answer.reject(new Error('User cancelled'));
+    assert.equal(await claim, !!device, w.flashes.join(' '));
+    if (device) assert.deepEqual([connects, ble.device, ble.sec2Link.sealed], [device === previous ? 1 : 0, device, true]);
+    else await back;   // the page takes it back, as it said
+  }
+});
+
 test('a claim from the device page hands the page its screen once the session is open', async () => {
   for (const fails of [false, true]) {
     const key = '42'.repeat(16);

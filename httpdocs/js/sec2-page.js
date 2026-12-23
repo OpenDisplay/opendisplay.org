@@ -130,11 +130,12 @@
       if (again || !ks.hasAnyKey(name)) {
         let typed = await ask(again);
         while (typed && !KS.keyFromText(typed)) typed = await ask(again, KS.keyProblem(typed));
-        if (typed == null || (typed === '' && !again)) return 'failed';
+        if (typed == null || (typed === '' && !again)) { ble.keyDeclined = true; return 'failed'; }
         if (typed) await ks.locked(() => ks.addCandidate(name, KS.keyFromText(typed), 'user'));
       }
       try {
         await link.own(s => s.authenticate({ restart: again }));
+        ble.keyDeclined = false;
         ble.log('Secure session open', 'success');
         return 'sec2';
       } catch (e) {
@@ -142,7 +143,7 @@
         if (e.code !== 'exhausted') { ble.log('Secure session failed: ' + (e.code === 'unsupported' ? txt(e.textKey) : e.message), 'error'); return 'failed'; }
         ble.log('Ownership unconfirmed', 'warning');
         const recover = o.recover || (() => g.confirm?.('Ownership unconfirmed. Recover ownership? Enter a replacement key or leave it blank to retry saved credentials.'));
-        if (again || !(await recover())) return 'failed';
+        if (again || !(await recover())) { ble.keyDeclined = true; return 'failed'; }
         link.session.status = null;
         again = true;
       }
