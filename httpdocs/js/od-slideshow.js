@@ -161,10 +161,10 @@
     return { settings, descriptions, custom, other: entries.length - slides.length };
   }
 
-  /** Where the images have to be. An ESP32 with a card slot plays from the card, also when none is inserted. */
+  /** Where the images have to be. Without chosen sources an ESP32 with a card slot plays from the card, also when none is inserted. */
   function imagesHint({ target, cardSlot }) {
     return target === 'esp32' && cardSlot
-      ? 'First, put images on an SD card formatted as FAT32 (MBR). The slideshow plays from the card, not from the internal storage. On some displays you can change that under Slideshow sources.'
+      ? 'Unless you choose other Slideshow sources, the slideshow plays from the SD card, not from the internal storage. First, put images on a card formatted as FAT32 (MBR).'
       : 'First, put images on the tag or its SD card. Use an SD card formatted as FAT32 (MBR).';
   }
 

@@ -455,7 +455,7 @@ test('an ESP32 display with a card slot asks for the images on the card, in the 
   const images = () => el('tbSlideshowImages').textContent;
   const card = { flash_ic_type: '1' }, chip = { flash_ic_type: '0' };
   for (const [fields, target, expected] of [
-    [card, 'esp32', /plays from the card, not from the internal storage/], [chip, 'esp32', /on the tag or its SD card/],
+    [card, 'esp32', /^Unless you choose other Slideshow sources, .* plays from the SD card, not from the internal storage/], [chip, 'esp32', /on the tag or its SD card/],
     [card, 'nrf52840', /on the tag or its SD card/]
   ]) {
     Object.assign(context, { tbMode: 'edit', tbConfigTarget: () => target });
