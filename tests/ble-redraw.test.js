@@ -50,6 +50,10 @@ function display(name, firmware) {
     disconnect() { if (this.connected) d.drop(); },
     async getPrimaryService() { return { getCharacteristic: async () => characteristic }; }
   };
+  d.notify = reply => {
+    characteristic.value = new DataView(Uint8Array.from(reply).buffer);
+    for (const fn of [...listeners]) fn({ target: characteristic });
+  };
   d.drop = () => { d.gatt.connected = false; held.length = 0; for (const fn of [...lost]) fn(); };
   d.done = async () => { d.redrawing = false; for (const frame of held.splice(0)) await answer(frame); };
   return d;
@@ -202,6 +206,94 @@ test('inside a secure session only the version is asked: an unsealed config read
   await waiting;
   assert.equal(p.ble.sec2Link.sealed, true);
   assert.deepEqual(p.stray, []);
+});
+
+// BG22 and Telink after a claim: the radio stays on while the start screen is drawn. The version is
+// answered at once, every sealed command with FF xx 0C (od_dispatch.c, od_bc_restoring()).
+const BUSY_WAITING = /still redrawing/;
+const settings = Uint8Array.from({ length: 250 }, (_, i) => i & 0xff);
+function drawingTag(extra = {}) {
+  const tag = Object.assign(claimed(), extra), execute = tag._execute.bind(tag);
+  tag.drawing = false;
+  tag.asked = [];
+  tag._execute = async (cmd, pt) => {
+    tag.asked.push(cmd);
+    if (tag.drawing) return Uint8Array.of(0xff, cmd & 0xff, 0x0c);
+    if (cmd === 0x4c) return Uint8Array.of(0xff, 0x4c);
+    if (cmd === 0x40) return S.concat(Uint8Array.of(0x00, 0x40, 0, 0, settings.length & 0xff, settings.length >> 8), settings.subarray(0, 200));
+    return execute(cmd, pt);
+  };
+  return tag;
+}
+
+test('a claimed tag that answers "busy" while it draws: the page waits until it takes commands', async () => {
+  const tag = drawingTag(), p = page({ keys: [KEY] }), d = display('OD1', tag);
+  await p.connect(d);
+  tag.drawing = true;
+  let ready = false;
+  const waiting = p.ble.untilAnswering().then(() => { ready = true; });
+  await wait(20000);
+  assert.equal(ready, false, 'the version alone does not mean ready');
+  assert.match(p.status.at(-1), BUSY_WAITING);
+  tag.drawing = false;
+  await waiting;
+  assert.equal(p.status.at(-1), 'Connected');
+  assert.ok(tag.asked.length < 12, 'asked every few seconds, not all the time: ' + tag.asked.length);
+  assert.deepEqual(p.stray, []);
+});
+
+test('settings are read once the tag has drawn: "busy" is neither an error nor "nothing stored"', async () => {
+  const tag = drawingTag(), p = page({ keys: [KEY] }), d = display('OD1', tag);
+  await p.connect(d);
+  tag.drawing = true;
+  tag._execute = (execute => async (cmd, pt) => {
+    const reply = await execute(cmd, pt);
+    if (cmd === 0x40 && !tag.drawing) {   // two chunks, as a real display sends them
+      setTimeout(async () => d.notify(await tag._seal(S.concat(Uint8Array.of(0x00, 0x40, 1, 0), settings.subarray(200)))), 1);
+    }
+    return reply;
+  })(tag._execute);
+  let result = null;
+  p.ble.readConfig((bytes, error) => { result = { bytes, error }; });
+  await wait(20000);
+  assert.equal(result, null, 'still waiting');
+  assert.match(p.status.at(-1), BUSY_WAITING);
+  tag.drawing = false;
+  while (!result) await wait(1000);
+  assert.equal(result.error, null);
+  assert.deepEqual(Uint8Array.from(result.bytes), settings);
+  assert.equal(p.status.at(-1), 'Connected');
+});
+
+test('a tag that stays busy ends the read with an error that does not say "nothing stored"', async () => {
+  const tag = drawingTag(), p = page({ keys: [KEY] }), d = display('OD1', tag);
+  await p.connect(d);
+  tag.drawing = true;
+  const error = await new Promise(resolve => p.ble.readConfig((bytes, e) => resolve(e)));
+  assert.match(error.message, /still busy/);
+  assert.equal(error.noConfig, undefined);
+});
+
+test('the link drops while the tag is busy: the wait ends', async () => {
+  const tag = drawingTag(), p = page({ keys: [KEY] }), d = display('OD1', tag);
+  await p.connect(d);
+  tag.drawing = true;
+  const waiting = p.ble.untilAnswering();
+  await wait(4000);
+  p.ble.autoReconnectEnabled = false;
+  d.drop();
+  await waiting;
+  assert.equal(p.ble.isConnected, false);
+});
+
+test('Toolbox: only a display without stored settings is offered a new setup', async () => {
+  for (const [error, result] of [[{ message: 'The device has no stored configuration', noConfig: true }, 'empty'],
+    [{ message: 'Config read failed' }, 'error'], [{ message: 'The display is still busy redrawing' }, 'error'],
+    [{ message: 'Config read timed out' }, 'error']]) {
+    const ctx = { bleLib: { isConnected: true, readConfig: done => done(null, error) }, addLog() {}, isAuthError: () => false };
+    vm.runInNewContext(cut('readDeviceConfig'), ctx);
+    assert.equal(await ctx.readDeviceConfig(), result, error.message);
+  }
 });
 
 test('Toolbox: a click on Connect while the link is still open waits as well', async () => {

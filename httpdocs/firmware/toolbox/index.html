@@ -921,7 +921,7 @@ function ensureToolboxBleLib(namePrefix) {
  * and go back to the device's page its disconnect left. screen: the screen the claim started on.
  */
 async function tbAfterClaim(screen) {
-  // The display draws its start screen after a claim and answers nothing until that is done.
+  // The display draws its start screen after a claim and answers nothing, or only "busy", until that is done.
   const row = tbScreen === 'start' ? document.getElementById('tbStartBleBtn') : null;
   if (row) { tbConnectTarget = row; tbSetBusy(row, 'Connected to ' + toolboxDeviceName() + '\u2026'); }
   try {
@@ -1013,7 +1013,8 @@ async function readDeviceConfig(onProgress) {
       }
     }
     addLog('Config read failed: ' + (error && error.message ? error.message : error), 'error');
-    return (error && error.noConfig) || /config read failed/i.test(error && error.message || '') ? 'empty' : 'error';
+    // Only "nothing stored" may lead to a new setup: it replaces all settings of the display.
+    return error && error.noConfig ? 'empty' : 'error';
   }
 }
 async function editorReadConfig() {
@@ -5324,7 +5325,11 @@ async function tbReadSlideshowInfo() {
   try {
     if (tbDeviceIdent?.protoMinor < 4) info = null;
     else {
-      const reply = await bleLib.readActionInfo();
+      let reply = await bleLib.readActionInfo();
+      if (reply?.length === 3 && reply[0] === 0xFF && reply[2] === 0x0C) {   // busy: still drawing its start screen after a claim
+        await bleLib.untilAnswering();
+        reply = await bleLib.readActionInfo();
+      }
       info = reply?.length === 2 && reply[0] === 0xFF && reply[1] === 0x4C
         ? null : OpenDisplayV3.parseActionInfo(reply) || false;
     }
