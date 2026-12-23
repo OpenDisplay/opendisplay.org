@@ -4274,7 +4274,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
         function handleError(error) {
             console.error("BLE Error:", error);
             addLog("BLE Error: " + error.message, 'error');
-            setStatus("Connection failed", false, true);
+            setStatus(error.code === 'browser_stuck' ? error.message : "Connection failed", false, true);
             setConnectedUI(false);
         }
         // The Send button mirrors the upload, so feedback is visible without scrolling up to the status bar.
