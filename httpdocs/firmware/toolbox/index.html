@@ -1649,12 +1649,15 @@ function editorSnapshot(inst) {
 function editorMarkClean() {
   editorBaseline = new Map();
   if (schema && instances.packets) instances.packets.forEach(inst => editorBaseline.set(inst.uid, { pid: inst.pid, fields: editorSnapshot(inst) }));
-  instances.from = toolboxDeviceName();
+  instances.from = bleLib && bleLib.device && { id: bleLib.device.id, name: toolboxDeviceName() };
   updateEditorChanges();
 }
 /** The display the settings on the page were read from or written to, when another one is connected now. */
 function editorOtherDisplay() {
-  return bleLib && bleLib.isConnected && instances.from && instances.from !== toolboxDeviceName() ? instances.from : '';
+  const from = instances.from, now = bleLib && bleLib.isConnected && bleLib.device;
+  // Its Bluetooth id tells a display from the next one: names can be missing or the same.
+  if (!from || !now || from.id === now.id) return '';
+  return from.name && from.name !== toolboxDeviceName() ? from.name : 'another display';
 }
 function editorFieldChanged(inst, fieldDef) {
   if (!editorBaseline) return false;

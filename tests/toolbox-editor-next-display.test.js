@@ -12,24 +12,24 @@ const fetch = async file => {
   const text = fs.readFileSync(path.join(TOOLBOX, file), 'utf8');
   return { ok: true, text: async () => text, json: async () => JSON.parse(text) };
 };
-/** The Bluetooth library: connects the display `radio.next`, which stores `radio.stored[its name]`. */
+/** The Bluetooth library: connects the display `radio.next` ({ id, name }), which stores `radio.stored[its id]`. */
 const LIBRARY = `OpenDisplayBLE = class {
   static isAuthError(e) { return /encryption/.test(e.message); }
   constructor(handlers) { Object.assign(this, handlers, { isConnected: false, device: null }); }
-  async connect() { this.device = { name: radio.next }; this.isConnected = true; this.onConnect(); }
+  async connect() { this.device = { ...radio.next }; this.isConnected = true; this.onConnect(); }
   async disconnect() { this.isConnected = false; this.onDisconnect(); }
   async readIdent() { return Uint8Array.of(0, 0x46, 9, 1, 0, 1); }
   async readActionInfo() { return Uint8Array.of(0xFF, 0x4C); }
   async readFirmwareVersion(done) { done({ major: 3, minor: 4, patch: 0 }); }
   // An error is known by its message: the page has an Error class of its own.
-  readConfig(done) { const answer = radio.stored[this.device.name]; if (answer.message) done(null, answer); else done(answer, null); }
-  async writeConfig(bytes) { radio.writes.push({ to: this.device.name, settings: String.fromCharCode(...bytes) }); }
+  readConfig(done) { const answer = radio.stored[this.device.id]; if (answer.message) done(null, answer); else done(answer, null); }
+  async writeConfig(bytes) { radio.writes.push({ to: this.device.id, settings: String.fromCharCode(...bytes) }); }
 }; ensureAuthenticatedOnConnect = async () => {};
 tbAskMigration = async question => { radio.asked.push(question); return { ok: radio.answer }; };`;
 
 /** The editor and two displays: OD111111 is set up as "Kitchen", OD222222 as "Office". */
 async function openEditor() {
-  const radio = { next: '', stored: {}, writes: [], asked: [], answer: true };
+  const radio = { next: {}, stored: {}, writes: [], asked: [], answer: true };
   const page = await loadPage('firmware/toolbox/index.html', { globals: { fetch, radio, history: { replaceState() {}, pushState() {} },
     navigator: { userAgent: 'node', bluetooth: { getAvailability: async () => true, addEventListener() {}, requestDevice() {} } } } });
   const settled = async () => { for (let i = 0; i < 10; i++) await page.settled(); };
@@ -44,7 +44,7 @@ async function openEditor() {
   const press = async id => { page.$('#' + id).click(); await settled(); };
   const nameField = () => page.$$('input').find(i => i.id.endsWith('-friendly_name'));
   return { page, radio, press,
-    async connect(name) { radio.next = name; await press('connectbutton'); assert.equal(page.$('#editorDeviceName').textContent, name); },
+    async connect(id, name = id) { radio.next = { id, name }; await press('connectbutton'); assert.equal(page.$('#editorDeviceName').textContent, name || 'Connected device'); },
     disconnect: () => press('connectbutton'),
     rename(name) { nameField().value = name; nameField().fire('input'); nameField().fire('change'); },
     shown: () => nameField()?.value,
@@ -98,6 +98,29 @@ test('nor does the editor make new settings of its hardware for the next one', a
   }
 });
 
+test('two displays with the same name, or without one, are still two displays', async () => {
+  for (const name of ['OD111111', '']) {
+    const e = await openEditor();
+    const office = e.radio.stored.OD222222;
+    e.radio.stored.OD222222 = new Error('Config read timed out');
+    await e.connect('OD111111', name);
+    await e.disconnect();
+    await e.connect('OD222222', name);
+    assert.deepEqual([e.cards(), e.writeButton()], [0, 'off']);
+
+    e.radio.stored.OD222222 = office;
+    await e.press('editorReadBtn');
+    e.rename('Bath');
+    await e.disconnect();
+    await e.connect('OD111111', name);
+    assert.equal(e.writeButton(), 'Write to device');
+    assert.equal(e.page.$('#editorChanges').textContent, 'These are the settings of another display.');
+    e.radio.answer = false;
+    await e.press('editorWriteBtn');
+    assert.deepEqual([e.radio.asked.map(q => q.title), e.radio.writes], [['Replace the settings of ' + (name || 'this display') + '?'], []]);
+  }
+});
+
 test('unsaved settings of one display are only written to another one when the user wants that', async () => {
   for (const answer of [false, true]) {
     const e = await openEditor();
@@ -123,15 +146,17 @@ test('unsaved settings of one display are only written to another one when the u
   }
 });
 
-test('the same display keeps its unsaved changes over a new connection', async () => {
-  const e = await openEditor();
-  await e.connect('OD111111');
-  e.rename('Bath');
-  await e.disconnect();
-  await e.connect('OD111111');
-  assert.deepEqual([e.shown(), e.writeButton()], ['Bath', 'Write 1 change']);
-  await e.press('editorWriteBtn');
-  assert.deepEqual([e.radio.asked.length, e.radio.writes.map(w => w.to)], [0, ['OD111111']]);
+test('the same display keeps its unsaved changes over a new connection, also under another name', async () => {
+  for (const name of ['OD111111', 'New name']) {
+    const e = await openEditor();
+    await e.connect('OD111111');
+    e.rename('Bath');
+    await e.disconnect();
+    await e.connect('OD111111', name);
+    assert.deepEqual([e.shown(), e.writeButton()], ['Bath', 'Write 1 change']);
+    await e.press('editorWriteBtn');
+    assert.deepEqual([e.radio.asked.length, e.radio.writes.map(w => w.to)], [0, ['OD111111']]);
+  }
 });
 
 test('settings from a file belong to no display: they are written without that question', async () => {
