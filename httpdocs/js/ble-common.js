@@ -196,6 +196,7 @@ class OpenDisplayBLE {
     this._storeConnection = {};
     this.autoReconnectEnabled = true; // disabled by explicit user disconnect
     this.keyDeclined = false; // the user was asked for the key of this display and gave none
+    this.choosing = null; // the answer of the list that a claim has opened
     // Bound once so add/removeEventListener share the same reference.
     this._onDisconnect = () => this.handleDisconnect();
     // Bound once as well: connectToGATT() re-runs on auto-reconnect against
@@ -1290,8 +1291,9 @@ class OpenDisplayBLE {
           clearTimeout(this.reconnectTimer);
           this.reconnectTimer = null;
         }
-        this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = setTimeout(async () => {
           this.reconnectTimer = null;
+          await this.choosing?.catch(() => {});   // the list of a claim is open: leave the display alone until it closes
           // A claim selection took over the link; it owns its own retries and the device.
           if (!this.autoReconnectEnabled) return;
           this.connectToGATT().catch(error => {

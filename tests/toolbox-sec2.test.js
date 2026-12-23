@@ -796,6 +796,38 @@ test('a display unlocked at the second question is connected again, also when it
   });
 });
 
+test('a click on Claim does not take the previous display back while the list is open', async () => {
+  for (const choice of ['another', 'the same', 'none']) {
+    const key = '42'.repeat(16);
+    const w = world({ dev: new RefDevice({ kDev: S.u8(key) }), answers: [() => ({ manual: true })] });
+    const { ctx, ble } = w;
+    w.TbSec2.keyStore().addCandidate(NAME, key);
+    const previous = gattDevice(ble), other = Object.assign(gattDevice(ble), { id: 'other' });
+    let connects = 0;
+    const back = new Promise(resolve => { previous.gatt.connect = async function () { connects++; resolve(); this.connected = true; return this; }; });
+    let timer = null;
+    ctx.setTimeout = (fn, ms) => (ms === ble.reconnectDelay ? (timer = fn) : setTimeout(fn, ms === 800 ? 0 : ms));   // a real link needs time to settle
+    let answer;
+    ctx.navigator.bluetooth = { requestDevice: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) };
+    // The page was not in use when the previous display ended the link.
+    ble.device = previous;
+    vm.runInContext('pageUse.at = 0', ctx);
+    ble.handleDisconnect();
+    assert.equal(timer, null);
+    vm.runInContext('pageUse.again()', ctx);   // the click
+    const claim = ctx.document.getElementById('tbDoneClaim').onclick();
+    while (!answer) await new Promise(resolve => setImmediate(resolve));
+    timer();
+    for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(connects, 0, 'left alone while the list is open');
+    const device = { another: other, 'the same': previous }[choice];
+    if (device) answer.resolve(device); else answer.reject(new Error('User cancelled'));
+    assert.equal(await claim, !!device, w.flashes.join(' '));
+    if (device) assert.deepEqual([connects, ble.device, ble.sec2Link.sealed], [device === previous ? 1 : 0, device, true]);
+    else await back;   // the page takes it back, as it said
+  }
+});
+
 test('a claim from the device page hands the page its screen once the session is open', async () => {
   for (const fails of [false, true]) {
     const key = '42'.repeat(16);

@@ -434,7 +434,7 @@
       const kept = await keyStore().keepsKeys();
       if (ble._gattConnecting) throw new Error('Connection in progress');
       // No time limit here: the browser chooser stays open until the user picks or cancels.
-      if (!device) device = await root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]);
+      if (!device) device = await (ble.choosing = root.navigator.bluetooth.requestDevice(ble.buildRequestDeviceOptionAttempts('OD')[0]));
       if (!device.id) throw new Error('Missing Bluetooth device identity');
       selection = new root.OpenDisplaySec2Session.Selection();
       ui = entry(selection);
