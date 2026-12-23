@@ -1486,7 +1486,7 @@ async function tbRestoreAfterUpdate(notRestored) {
   // While it runs the done screen says what is happening, without its buttons.
   const title = document.getElementById('tbDoneTitle');
   const text = document.getElementById('tbDoneText');
-  const buttons = ['tbDoneTesterLink', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  const buttons = ['tbDoneTesterLink', 'tbDoneClaim', 'tbDoneSecurity', 'tbDoneRestoreBtn', 'tbDoneAgainBtn'].map(id => document.getElementById(id)).filter(Boolean);
   const wasHidden = buttons.map(b => b.hidden);
   title.textContent = 'Restoring the settings';
   text.textContent = 'Choose ' + (tbUpdatedName || 'the display') + ' in the Bluetooth list. If the list is empty, wait a moment: it is restarting.';
