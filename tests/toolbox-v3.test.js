@@ -959,7 +959,7 @@ function makeStorageWorld(page = {}, driveDoc = drive) {
     'importJsonConfig', 'parseRawBytes', 'renderBuilderFromInstances', 'readDeviceConfig', 'refreshEditorBytes',
     'populateEditorPresetSelect', 'startSimpleAutoInstall', 'shareSimpleConfig', 'renderEditor',
     'editorPacketLabel', 'schemaPacketDef', 'schemaFieldDef', 'updateEditorDeviceBar',
-    'loadConfigFromUrl', 'isToolboxEncodedConfigParam', 'base64urlDecode'
+    'loadConfigFromUrl', 'isToolboxEncodedConfigParam', 'base64urlDecode', 'editorOtherDisplay'
   ].map(cut).join('\n'), ctx);
   w.importPackets = (...packets) => ctx.importJsonConfig({ packets });
   return Object.assign(w, { downloads, toolbar, notice, builder });

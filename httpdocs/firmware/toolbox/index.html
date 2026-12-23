@@ -814,7 +814,7 @@ function updateEditorDeviceBar() {
   if (readBtn) readBtn.disabled = !connected;
   const statusEl = document.getElementById('statusText');
   if (connected && statusEl && /^Connect/.test(statusEl.textContent)) {
-    statusEl.textContent = editorBaseline ? 'Configuration read from the device.' : '';
+    statusEl.textContent = editorBaseline && !editorOtherDisplay() ? 'Configuration read from the device.' : '';
   }
   if (!connected) {
     const nc = document.getElementById('editorNotConfigured');
@@ -1032,6 +1032,14 @@ async function editorReadConfig() {
   });
   tbDeviceBusy(false);
   tbClearBusy(readBtn, result === 'ok' ? { ok: true, label: 'Read' } : { ok: false, label: 'Failed' });
+  // The settings of the display before must not stay under the name of this one, nor its hardware: the editor
+  // would make new settings of it. Unsaved work stays; writing it asks.
+  if (result !== 'ok' && editorOtherDisplay() && !editorChangeSummary().count) {
+    clearBuilder();
+    document.getElementById('powerSelect').value = '';
+    handlePowerChange();
+    applySimpleSelection({});
+  }
   if (notConfigured) notConfigured.hidden = result !== 'empty';
   if (result === 'ok' && typeof tbMigrateIfNeeded === 'function') void tbMigrateIfNeeded();
   if (status) {
@@ -1649,7 +1657,15 @@ function editorSnapshot(inst) {
 function editorMarkClean() {
   editorBaseline = new Map();
   if (schema && instances.packets) instances.packets.forEach(inst => editorBaseline.set(inst.uid, { pid: inst.pid, fields: editorSnapshot(inst) }));
+  instances.from = bleLib && bleLib.device && { id: bleLib.device.id, name: toolboxDeviceName() };
   updateEditorChanges();
+}
+/** The display the settings on the page were read from or written to, when another one is connected now. */
+function editorOtherDisplay() {
+  const from = instances.from, now = bleLib && bleLib.isConnected && bleLib.device;
+  // Its Bluetooth id tells a display from the next one: names can be missing or the same.
+  if (!from || !now || from.id === now.id) return '';
+  return from.name && from.name !== toolboxDeviceName() ? from.name : 'another display';
 }
 function editorFieldChanged(inst, fieldDef) {
   if (!editorBaseline) return false;
@@ -1685,12 +1701,14 @@ function updateEditorChanges() {
   const storageError = tbStorageConfigError();
   const slideshowError = tbMode === 'edit' ? tbRenderSlideshow() : '';
   const connected = !!(bleLib && bleLib.isConnected);
+  const other = editorOtherDisplay();
   if (storageNotice) {
     storageNotice.textContent = storageError;
     storageNotice.hidden = !storageError;
   }
   if (el) {
     el.textContent = invalid ? invalid + ' field' + (invalid > 1 ? 's need' : ' needs') + ' fixing'
+      : other ? 'These are the settings of ' + other + '.'
       : !editorBaseline ? ''
       : count ? count + (count === 1 ? ' change' : ' changes') + ' in ' + groups.join(', ')
       : '';
@@ -1700,8 +1718,8 @@ function updateEditorChanges() {
   // A button that's busy or showing how the last action went keeps its label until that clears.
   if (btn && !btn.classList.contains('is-busy') && !btn.classList.contains('is-done') && !btn.classList.contains('is-failed')) {
     btn.disabled = !connected || !count || !!(storageError || invalid || slideshowError);
-    // Nothing read yet: the whole configuration gets written, so a change count means nothing.
-    btn.textContent = count && editorBaseline ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
+    // Nothing read from this display yet: the whole configuration gets written, so a change count means nothing.
+    btn.textContent = count && editorBaseline && !other ? 'Write ' + count + (count === 1 ? ' change' : ' changes') : 'Write to device';
     btn.title = connected ? '' : 'Connect a device first';
   }
   if (typeof tbApplyStandardUi === 'function') tbApplyStandardUi();
@@ -5640,7 +5658,7 @@ async function tbConnectBluetooth() {
     // Running OpenDisplay but never set up: all that's missing is the hardware.
     instances = { packets: [] };
     editorBaseline = null;
-    showScreen(tbDeviceFromLink ? 'settings' : 'device');
+    showScreen(tbDeviceFromLink && simpleConfigSelections.driverBoard ? 'settings' : 'device');
   } else {
     say(result === 'locked' ? 'This display is locked with an encryption key. Connect again and enter the key when asked.' : 'Couldn\u2019t read its settings. Keep it close and try again.', 'error');
     if (bleLib && bleLib.isConnected) bleLib.disconnect();
@@ -6042,7 +6060,7 @@ function initToolboxUi() {
     tbPath = 'usb';
     // Settings read from another display are not for this one; a draft made without a display stays.
     if (editorBaseline && !tbSharedConfig) { instances = { packets: [] }; editorBaseline = null; }
-    showScreen(tbDeviceFromLink ? 'firmware' : 'device');
+    showScreen(tbDeviceFromLink && simpleConfigSelections.driverBoard ? 'firmware' : 'device');
   };
   document.getElementById('tbHomeEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('tbHomeDisconnectBtn').onclick = () => showScreen('start');
@@ -6092,6 +6110,12 @@ function initToolboxUi() {
   document.getElementById('editorReadBtn').onclick = () => editorReadConfig();
   document.getElementById('editorWriteBtn').onclick = async () => {
     const btn = document.getElementById('editorWriteBtn');
+    const other = editorOtherDisplay(), name = toolboxDeviceName() || 'this display';
+    if (other && !(await tbAskMigration({
+      title: 'Replace the settings of ' + name + '?',
+      text: 'The settings on this page are from ' + other + '. If you write them, the settings of ' + name + ' are lost.',
+      okLabel: 'Replace them'
+    })).ok) return;
     tbSetBusy(btn, 'Writing\u2026');
     tbRenderSlideshow();
     tbDeviceBusy(true);

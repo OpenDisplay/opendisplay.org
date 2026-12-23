@@ -117,7 +117,8 @@ function world() {
     'tbSlideshowFacts', 'tbSlideshowEntries', 'tbSlideshowPackets', 'tbPrepareSlideshowCommit', 'tbCommitSlideshow',
     'tbRenderSlideshow', 'tbChangeSlideshow', 'tbStageSlideshow', 'tbReadSlideshowInfo', 'tbRenderSlideshowResult', 'writeConfig',
     'startSimpleAutoInstall', 'writeConfigToDevice', 'editorIsSdCard', 'editorFlashByte', 'importJsonConfig', 'exportJsonConfig',
-    'editorMarkClean', 'editorFieldChanged', 'editorChangeSummary', 'updateEditorChanges', 'ensureToolboxBleLib', 'resetSetupFlow', 'showDone', 'setMode'
+    'editorMarkClean', 'editorFieldChanged', 'editorChangeSummary', 'updateEditorChanges', 'ensureToolboxBleLib', 'resetSetupFlow', 'showDone', 'setMode',
+    'editorOtherDisplay', 'toolboxDeviceName'
   ].map(cut).join('\n'), context);
   return { context, writes, flashes, el: context.document.getElementById, exported: () => exported };
 }
