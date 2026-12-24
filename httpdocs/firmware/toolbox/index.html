@@ -4287,11 +4287,13 @@ async function startSimpleAutoInstall() {
     showScreen('device');
     return;
   }
-  if (!tbSharedConfig && (!validateWifiUi() || !validateFindMyUi())) {
+  const optionsOk = () => !!tbSharedConfig || (validateWifiUi() && validateFindMyUi());
+  if (!optionsOk()) {
     // After an install over USB the options are on the page before this one: show them here, below the message.
     const options = document.getElementById('configOptionsFold'), here = document.getElementById('toolboxStep3');
     if (options.parentNode !== here) here.appendChild(options);
     options.open = true;
+    optionsOk();   // puts the cursor into the field, now that it can be seen
     return;
   }
   configureRunning = true;

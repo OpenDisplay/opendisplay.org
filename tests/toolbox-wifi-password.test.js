@@ -41,11 +41,10 @@ async function setupPage(start) {
   await settled();
   // What these pages need beyond the stand-in DOM: prepend, focus, and a selector with several steps.
   page.$('#tbStartOptions').prepend = () => {};
-  for (const id of ['wifiSsidInput', 'wifiPasswordInput']) page.$('#' + id).focus = () => {};
   page.run("document.querySelector = steps => steps.split(' ').reduce((at, step) => at && at.querySelector(step), document.body)");
   page.run(LIBRARY);
   const t = {
-    page, radio,
+    page, radio, cursor: null,
     set(id, value) { const el = page.$('#' + id); if (typeof value === 'boolean') el.checked = value; else el.value = value; el.fire('input'); el.fire('change'); },
     async press(id) { assert.equal(page.$('#' + id).disabled, false, id); page.$('#' + id).click(); await settled(); },
     screen: () => page.run('tbScreen'),
@@ -57,6 +56,10 @@ async function setupPage(start) {
       return { name: text(0, 32), password: text(32, 64), security: body[64] };
     }
   };
+  for (const id of ['wifiSsidInput', 'wifiPasswordInput']) {
+    const field = page.$('#' + id);   // as in a browser: only a field that can be seen takes the cursor
+    field.focus = () => { if (field.closest('details').open && field.closest('section') === page.$('#simpleConfigStatus').closest('section')) t.cursor = id; };
+  }
   await t.press(start);
   for (const [id, value] of [['driverBoardSelect', 'ee04'], ['displaySelect', 'ep75-800x480'], ['powerSelect', 'battery-2000']]) t.set(id, value);
   await t.press('tbPartsContinueBtn');
@@ -71,8 +74,9 @@ for (const [way, start] of Object.entries(WAYS)) test('a forgotten password is a
   const t = await setupPage(start);
   for (const security of ['3', '4', '2']) {   // WPA2, as preset, WPA3 and WPA
     t.set('wifiEncTypeSelect', security);
+    t.cursor = null;
     await t.press('simpleAutoInstallBtn');
-    assert.deepEqual([t.radio.writes.length, t.screen()], [0, 'settings'], security);
+    assert.deepEqual([t.radio.writes.length, t.screen(), t.cursor], [0, 'settings', 'wifiPasswordInput'], security);
     assert.equal(t.says(), 'Enter the Wi-Fi password, or set Security to Open in Options.');
     const options = t.page.$('#wifiPasswordInput').closest('details');
     assert.equal(options.open, true);
