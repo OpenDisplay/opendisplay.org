@@ -115,6 +115,38 @@ test('after a lost link nothing is sent before the settings are read again', asy
   settings([0], null);
   await send();
   assert.equal(sent.length, 1);
+
+  ble.onConnect();
+  ble.onDisconnect();
+  settings(null, new Error('Not connected'));   // the answer to a read that the lost link ended
+  await send();
+  assert.equal(sent.length, 1);
+});
+
+test('two clicks while the firmware version is still read are one', async () => {
+  const { page, asked, sent, send, set } = await connected();
+  let version;
+  page.run('bleLib').readFirmwareVersion = async done => { version = done; };
+  page.run('designerFirmwareVersion = null; readDesignerFirmwareVersion()');
+  set({ '#displayWidth': 800, '#displayHeight': 480 });
+  const clicks = [send(), send()];
+  version({ major: 3, minor: 4 }, null);
+  await Promise.all(clicks);
+  assert.deepEqual([asked.length, sent], [1, []], 'first a look at the changed design');
+  await send();
+  assert.equal(sent.length, 1);
+});
+
+test('a lost link while the firmware version is read: the click waits for the settings, too', async () => {
+  const { page, sent, send } = await connected();
+  let version;
+  page.run('bleLib').readFirmwareVersion = async done => { version = done; };
+  page.run('designerFirmwareVersion = null; readDesignerFirmwareVersion()');
+  const click = send();
+  page.run('settingsPending = true');   // connected again, the settings are still to come
+  version({ major: 3, minor: 4 }, null);
+  await click;
+  assert.deepEqual(sent, []);
 });
 
 test('nothing is sent before the settings of the display are read', async () => {

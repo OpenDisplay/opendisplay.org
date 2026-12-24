@@ -699,6 +699,8 @@
     let deviceMount = null;   // size and rotation of the display as it hangs there: { width, height, rotation }
     let connectedDisplay = null;   // settings of the connected display, once they are read
     let settingsPending = false;   // the settings of the display that connects are still to come
+    let settingsRead = 0;          // the number of that read; a lost link ends it
+    let sendWaits = false;         // a click waits for the firmware version
 
     /**
      * Fill the Drive Mode selector from a parsed device config.
@@ -4003,6 +4005,7 @@
           },
           onDisconnect: () => {
             settingsPending = true;
+            settingsRead++;
             addBLELog('Device disconnected.', 'info');
             setBLEStatus("Disconnected", false);
             connectButton.textContent = 'Connect';
@@ -4049,8 +4052,10 @@
       deviceSchemeRefusal = null;
       connectedDisplay = null;
       settingsPending = true;
+      const read = ++settingsRead;
       
       bleLib.readConfig((configBytes, error) => {
+        if (read !== settingsRead) return;
         settingsPending = false;
         if (error) {
           addBLELog("Config read failed: " + error.message, 'error');
@@ -4174,6 +4179,13 @@
         addBLELog("Cannot send to display: Not connected.", 'error');
         return;
       }
+      // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
+      if (!designerFirmwareVersion && designerFirmwarePending) {
+        if (sendWaits) return;
+        sendWaits = true;
+        await designerFirmwarePending;
+        sendWaits = false;
+      }
       if (settingsPending) {
         addBLELog("Not sent, the settings of the display are not read yet.", 'warning');
         setBLEStatus("Still reading the settings of the display", false);
@@ -4184,8 +4196,6 @@
         setBLEStatus("Cannot send to this display", false);
         return;
       }
-      // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
-      if (!designerFirmwareVersion && designerFirmwarePending) await designerFirmwarePending;
       
       if (!canvas || canvas.width === 0 || canvas.height === 0) {
         addBLELog("Cannot send: Canvas not ready.", 'error');
