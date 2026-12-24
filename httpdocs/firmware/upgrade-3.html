@@ -259,7 +259,7 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
       <li>Send an image and look at the panel.</li>
     </ol>
     <p>BG22 stores at most 3120 bytes of configuration on 3.x (2048 on 2.x). The Toolbox refuses to write a larger one and says by how much it is over.</p>
-    <p><strong>The encryption key.</strong> A BG22 that had a key on 2.x keeps it after the update. On the first connection to 3.x the Toolbox replaces it with a new key automatically and then shows a notice with <strong>Back up this key</strong>. This is a one-way step: afterwards, installing a 2.x image no longer gives a working key, and going back to 2.x needs a factory reset first. To keep the 2.x key, tick <strong>Do not replace keys carried over from firmware 2.x</strong> next to the device name filter in the Toolbox <em>before</em> you connect to the updated display. A browser that may not keep the new key (a private window, or storage the browser may delete) never replaces it; the Toolbox says so instead.</p>
+    <p><strong>The encryption key.</strong> A BG22 that had a key on 2.x keeps it after the update. On the first connection to 3.x the Toolbox replaces it with a new key automatically and then shows a notice with <strong>Back up this key</strong>. This is a one-way step: afterwards, installing a 2.x image no longer gives a working key, and going back to 2.x needs a <a href="#factory-reset">factory reset</a> first. To keep the 2.x key, tick <strong>Do not replace keys carried over from firmware 2.x</strong> next to the device name filter in the Toolbox <em>before</em> you connect to the updated display. A browser that may not keep the new key (a private window, or storage the browser may delete) never replaces it; the Toolbox says so instead.</p>
   </div>
 
   <div class="col panel">
@@ -289,6 +289,18 @@ adafruit-nrfutil dfu serial --package opendisplay-xiao_nrf52840-usb-2-install.zi
       <li><strong>Yellow and red are swapped:</strong> the panel's colour code map is wrong in the panel database. Report it with the panel's part number.</li>
       <li><strong>Restoring fails with a size error:</strong> remove something you do not need (Wi-Fi, Find My, an extra drive mode) in the Toolbox editor and write again.</li>
     </ul>
+  </div>
+
+  <div class="col panel">
+    <h2 id="factory-reset">Factory reset</h2>
+    <p>If the key of a display with firmware 3 is lost, or the Toolbox says that the display is locked, a factory reset makes it usable again. It erases the key, the Wi-Fi password, the Find My keys, the images and all settings. Images on an SD card stay on the card.</p>
+    <ol>
+      <li>Switch the display off for at least 2 seconds. If it has no switch, unplug it and take out the battery.</li>
+      <li>Switch it on and leave it on for about 4 to 10 seconds.</li>
+      <li>Do both five times in a row, and leave it on the fifth time. It then shows <strong>FACTORY RESET</strong> (a small display only <strong>RESET</strong>) and starts like a new display.</li>
+      <li>Set it up again in the <a href="toolbox/index.html">Toolbox</a>.</li>
+    </ol>
+    <p>If it starts as usual instead, it was on too briefly or too long: begin again. This reset can be switched off in the settings of a display. If such a display has a button on its reset pin, hold it while you switch the display on, and let go after 10 seconds. If not, erase the display over a cable and install the firmware again.</p>
   </div>
 
   <div class="col panel">

@@ -695,6 +695,16 @@ function adaptToolboxForPlatform() {
   }
   notice.hidden = false;
 }
+// Puts a message on the page. The words "factory reset" in it lead to the steps.
+function tbShowText(el, message) {
+  const at = /factory[- ]reset/i.exec(message);
+  el.textContent = at ? message.slice(0, at.index) : message;
+  if (!at) return;
+  const a = document.createElement('a');
+  a.href = '../upgrade-3.html#factory-reset'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = at[0];
+  a.className = 'tb-message-link';
+  el.append(a, message.slice(at.index + at[0].length));
+}
 // Short-lived message for things that used to be alert() pop-ups.
 function tbFlash(message, kind) {
   let el = document.getElementById('tbToast');
@@ -705,10 +715,12 @@ function tbFlash(message, kind) {
     el.setAttribute('role', 'alert');
     document.body.appendChild(el);
   }
-  el.textContent = message;
+  tbShowText(el, message);
   el.className = 'tb-toast is-visible tb-toast--' + (kind || 'error');
+  el.inert = false;
   clearTimeout(el._t);
-  el._t = setTimeout(function() { el.classList.remove('is-visible'); }, 5000);
+  // A link takes longer to read and to press.
+  el._t = setTimeout(function() { el.classList.remove('is-visible'); el.inert = true; }, el.querySelector('a') ? 15000 : 5000);
 }
 let lastAutoInstallRedirectKeyHex = null;
 // Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
@@ -852,6 +864,7 @@ function ensureToolboxBleLib(namePrefix) {
       const current = ++connection;
       if (!claimed) await ensureAuthenticatedOnConnect();
       if (current !== connection) return;
+      if (bleLib.sec2Link?.session.status?.locked) return tbLeaveLocked();
       // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
       const version = await tbReadFirmwareVersion();
       if (current !== connection) return;
@@ -938,6 +951,18 @@ async function tbAfterClaim(screen) {
     if (row) { tbConnectTarget = null; tbClearBusy(row); updateStartScreen(); }
   }
   if (bleLib.isConnected && screen === 'home' && tbScreen === 'start' && tbMode !== 'edit') showScreen('home', { replace: true });
+}
+/** No key opens a locked display: disconnect, and say so where the connection was started. */
+async function tbLeaveLocked() {
+  const error = new Error(OpenDisplayTexts.text('locked')), reject = bleConnectReject;
+  error.tbFriendly = true;
+  bleConnectResolve = bleConnectReject = null;   // else the disconnect ends the attempt with its own message
+  await bleLib.disconnect();
+  if (reject) { reject(error); return; }
+  if (tbMode !== 'edit') { tbFlash(error.message); return; }   // only the editor shows its status line
+  const status = document.getElementById('statusText');
+  tbShowText(status, error.message);
+  status.className = 'tb-devbar__status is-error';
 }
 function preConnect() {
   if (bleLib && bleLib.isConnected) {
@@ -3907,7 +3932,7 @@ function updateToolboxChecklist() {
 function setSimpleConfigStatus(message, kind) {
   const el = document.getElementById('simpleConfigStatus');
   if (!el) return;
-  el.textContent = message;
+  tbShowText(el, message);
   el.className = 'toolbox-status toolbox-status--' + (kind || 'pending');
 }
 
@@ -5676,7 +5701,7 @@ async function tbConnectBluetooth() {
   const status = document.getElementById('tbStartStatus');
   const row = document.getElementById('tbStartBleBtn');
   const sub = document.getElementById('tbStartBleLabel');
-  const say = (text, kind) => { status.textContent = text; status.className = 'toolbox-status toolbox-status--' + (kind || 'pending'); };
+  const say = (text, kind) => { tbShowText(status, text); status.className = 'toolbox-status toolbox-status--' + (kind || 'pending'); };
   tbConnectTarget = row;
   tbSetBusy(row, 'Choose your display in the list\u2026');
   say('');

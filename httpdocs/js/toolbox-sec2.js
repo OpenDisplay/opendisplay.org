@@ -86,6 +86,8 @@
   }
 
   // ---- dialog ------------------------------------------------------------------------------
+  /** A line of text; the page adds the link to the steps of a factory reset. */
+  const showText = (el, text) => { if (typeof tbShowText === 'function') tbShowText(el, text); else el.textContent = text; };
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
    * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
@@ -99,7 +101,7 @@
     form.method = 'dialog';
     const head = doc.createElement('div'); head.className = 'bt-card__head';
     const h = doc.createElement('h2'); h.textContent = title; head.appendChild(h);
-    for (const l of [].concat(lines)) { const p = doc.createElement('p'); p.textContent = l; head.appendChild(p); }
+    for (const l of [].concat(lines)) { const p = doc.createElement('p'); showText(p, l); head.appendChild(p); }
     form.appendChild(head);
     if (code != null) {
       // Selectable text: the one way to get a key out on browsers that ignore downloads.
@@ -146,7 +148,8 @@
       form.onsubmit = e => { e.preventDefault(); if (inp) main.onclick(); };
       dlg.oncancel = e => { if (e && e.preventDefault) e.preventDefault(); done(null); };
       dlg.showModal();
-      if (inp && inp.focus) inp.focus();
+      // The browser would start with a link in the text.
+      (inp || cb || acts.children[0]).focus?.();
     });
   }
   const CANCEL = { id: 'cancel', label: 'Cancel' };
@@ -171,7 +174,8 @@
   async function askForKey(again) {
     const name = deviceName();
     const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
-      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
+      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.',
+        'If the key is lost, only a factory reset helps.'],
       input: { label: 'Key', placeholder: '32 hex characters', check: text => (again && !text.trim() ? '' : KS.keyProblem(text)) },
       buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
     if (!v) return false;
@@ -284,7 +288,6 @@
     addLog('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
     if (st.checking) tbFlash('Checking ownership', 'info');
     else if (st.claimed) await openSession();
-    else if (st.locked) tbFlash(txt('locked'));
     return 'sec2';
   }
 
@@ -360,7 +363,7 @@
     const box = doc.createElement('div');
     box.className = 'tb-notice';
     box.setAttribute('role', 'status');
-    for (const l of lines) { const p = doc.createElement('p'); p.textContent = l; box.appendChild(p); }
+    for (const l of lines) { const p = doc.createElement('p'); showText(p, l); box.appendChild(p); }
     const acts = doc.createElement('div'); acts.className = 'tb-actions';
     for (const a of [...actions, { label: 'Dismiss', run: null }]) {
       const b = doc.createElement('button');

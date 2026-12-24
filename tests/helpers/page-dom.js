@@ -50,6 +50,7 @@ class El {
   }
   appendChild(c) { return this.insertBefore(c, null); }
   append(...nodes) { nodes.forEach(n => (n instanceof El ? this.appendChild(n) : this.childNodes.push(String(n)))); }
+  prepend(n) { n.remove(); this.insertBefore(n, this.firstChild); }
   replaceChildren(...nodes) { this.childNodes = []; this.append(...nodes); }
   removeChild(c) { this.childNodes = this.childNodes.filter(n => n !== c); return c; }
   remove() { if (this.parentNode) this.parentNode.removeChild(this); this.parentNode = null; }
