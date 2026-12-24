@@ -102,7 +102,7 @@ function world() {
     console: { log() {}, warn() {} }, tbMode: 'edit', tbScreen: 'settings', tbSharedConfig: null, tbSharedSlideshow: null,
     tbSetupSlideshowCheck: null, tbDeviceIdent: null, configureRunning: false,
     gen: 'v3', tbDeviceGeneration: () => context.gen, tbTargetGeneration: () => context.gen, tbConfigTarget: () => 'esp32',
-    editorBaseline: null, tbDeviceFromLink: false, showScreen() {},
+    editorBaseline: null, tbDeviceFromLink: false, showScreen() {}, tbForgetDisplay() {},
     tbStandardPermissions: () => ({ configWrite: true }), getEspDeepSleepSeconds: () => 1800,
     simpleConfigSelections: {}, tbSlideshowInfo: undefined, tbAssertConfigFits() {}, tbAssertStorageConfig() {}, tbStorageConfigError: () => '',
     addLog() {}, tbFlash: message => flashes.push(message), renderBuilderFromInstances() {}, isAuthError: () => false,

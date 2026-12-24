@@ -33,7 +33,7 @@ function world() {
     getFindMyProvisionFromUi: () => null, getEspDeepSleepSeconds: () => 300,
     tbTargetGeneration: () => 'v3', tbTargetClass: () => 'default', tbSyncDrivePackets() {},
     tbMode: 'setup', tbPath: 'ble', tbSharedConfig: null, tbDeviceFromLink: false, tbLinkDeviceKnown: false, tbNameWait: 0,
-    resetInstallState() {}, updateProgressBar() {}, updateSimpleConfigStatus() {}, updateEditorChanges() {},
+    resetInstallState() {}, updateProgressBar() {}, updateSimpleConfigStatus() {}, updateEditorChanges() {}, tbForgetDisplay() {},
     renderBuilderFromInstances() {}, renderEditor() {}, addLog() {}, bleLib: { isConnected: false, disconnect() {} }
   };
   vm.createContext(ctx);

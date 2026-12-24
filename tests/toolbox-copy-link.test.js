@@ -25,7 +25,7 @@ function world() {
     navigator: { clipboard: { writeText: async text => { calls.copied.push(text); } } }
   };
   vm.createContext(ctx);
-  vm.runInContext([storageSource(), compositionSource()].concat(['shareEditorConfig', 'base64urlEncode'].map(cut)).join('\n'), ctx);
+  vm.runInContext([storageSource(), compositionSource()].concat(['shareEditorConfig', 'tbRemoveDisplayParams', 'base64urlEncode'].map(cut)).join('\n'), ctx);
   return { ctx, calls, link() {
     ctx.shareEditorConfig();
     return Buffer.from(new URL(calls.copied.at(-1)).searchParams.get('config'), 'base64url');

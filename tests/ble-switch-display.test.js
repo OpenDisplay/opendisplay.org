@@ -344,7 +344,7 @@ async function toolbox() {
   for (const name of ['addLog', 'setStatus', 'handleNotification', 'tbAskForKey', 'ensureAuthenticatedOnConnect', 'tbRefreshInstallFlow',
     'tbReadSlideshowInfo', 'updateEditorDeviceBar', 'tbRenderSlideshowResult', 'tbInstalledNameFilter', 'updateStartScreen', 'placeSetupOptions',
     'updateBackButton', 'updateDeviceContext', 'updatePartsContinue', 'tbHistoryState', 'resetInstallState', 'updateProgressBar',
-    'updateSimpleConfigStatus']) ctx[name] = () => {};
+    'updateSimpleConfigStatus', 'tbForgetDisplay']) ctx[name] = () => {};
   vm.runInContext(['ensureToolboxBleLib', 'connectToBleDevice', 'showScreen', 'resetSetupFlow'].map(cut).join('\n'), ctx);
   const a = display('OD_A'), b = display('OD_B');
   bluetooth.choose = () => a;

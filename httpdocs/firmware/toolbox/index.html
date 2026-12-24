@@ -2479,7 +2479,8 @@ function shareEditorConfig() {
   finally { if (sec) sec.fields.encryption_key = realKey; instances.packets = packets; }
   if (!packetBytes) return;
   const url = new URL(window.location);
-  ['mode', 'driver', 'display', 'power', 'simple', 'device', 'filter', 'key'].forEach(k => url.searchParams.delete(k));
+  ['mode', 'driver', 'display', 'power', 'simple'].forEach(k => url.searchParams.delete(k));
+  tbRemoveDisplayParams(url);
   url.searchParams.set('config', base64urlEncode(packetBytes));
   window.history.replaceState(window.history.state, '', url);
   const btn = document.getElementById('shareConfigBtn');
@@ -2790,6 +2791,11 @@ async function loadYamlFromFile() {
 function getUrlParameter(name) {
   const urlParams = new URLSearchParams(window.location.search);
   return urlParams.get(name);
+}
+
+/** Takes out of an address of this page what is about one display. */
+function tbRemoveDisplayParams(url) {
+  ['device', 'filter', 'prefix', 'setup', 'kind', 'newer', 'key'].forEach(k => url.searchParams.delete(k));
 }
 
 function setDeviceFilterFromUrl() {
@@ -3202,6 +3208,7 @@ function updateOptionsSummary() {
   const parts = [!boardSupportsEncryption(simpleConfigSelections && simpleConfigSelections.driverBoard)
     ? 'No encryption (not supported)' : encSlider && encSlider.checked ? 'Encrypted' : 'No encryption'];
   if (isWifiEnabledInUi()) parts.push('Wi-Fi');
+  if (document.getElementById('findMyProvisionInput').value.trim()) parts.push('Tracker');
   el.textContent = parts.join(', ');
 }
 
@@ -3419,6 +3426,7 @@ function getFindMyProvisionFromUi() {
 }
 
 function updateFindMyProvisionHint() {
+  updateOptionsSummary();
   const hint = document.getElementById('findMyProvisionHint');
   const el = document.getElementById('findMyProvisionInput');
   if (!hint || !el) return;
@@ -3828,6 +3836,7 @@ function shareSimpleConfig() {
   url.searchParams.delete('display');
   url.searchParams.delete('power');
   url.searchParams.delete('mode');
+  tbRemoveDisplayParams(url);
   
   // Add only selected parameters
   if (driverBoardId) {
@@ -4516,7 +4525,18 @@ function showDone(kind, name) {
   renderDoneName();
   showScreen('done');
 }
+/** The next display is another one: the address, the name filter and the tracker code are about the last one. */
+function tbForgetDisplay() {
+  const url = new URL(window.location);
+  if (tbFromCode) ['driver', 'display', 'power', 'simple'].forEach(k => url.searchParams.delete(k));
+  tbRemoveDisplayParams(url);
+  window.history.replaceState(window.history.state, '', url);
+  document.getElementById('namePrefix').value = 'OD';
+  document.getElementById('findMyProvisionInput').value = '';
+  updateFindMyProvisionHint();
+}
 function resetSetupFlow() {
+  tbForgetDisplay();
   document.getElementById('tbAlmostDone').hidden = true;
   // A backup belongs to the display it was read from: the next device starts without one (M2).
   if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
@@ -5248,6 +5268,7 @@ let tbStepLabel = '';
 let tbSharedConfig = null;
 let tbSharedSlideshow = null;
 let tbLinkDeviceKnown = false;         // the link said which device, so "Set up another" can skip the choice again
+let tbFromCode = false;                // opened with the code on a display: the hardware it names is that of this display only
 let tbShowLog = false;
 // Install and set-up are one step for the user: the click that closes the installer opens the Bluetooth list.
 let tbAutoSetupPending = false;                 // the setup flow shows its log only after something failed
@@ -5377,7 +5398,8 @@ function updatePartsContinue() {
 function initialScreen() {
   const b = simpleConfigSelections;
   tbDeviceFromLink = !!(b.driverBoard && (tbMode === 'update' || tbSharedConfig || (b.display && b.power)));
-  tbLinkDeviceKnown = tbDeviceFromLink;
+  tbFromCode = !!getUrlParameter('setup');
+  tbLinkDeviceKnown = tbDeviceFromLink && !tbFromCode;
   if (tbMode !== 'update') return 'start';
   return b.driverBoard ? 'firmware' : 'device';
 }
