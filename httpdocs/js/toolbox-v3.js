@@ -1458,7 +1458,8 @@ function tbUpdateLosesConfig() {
 function tbRenderUpdateBackupStep() {
   const box = document.getElementById('tbUpdateBackup');
   if (!box) return;
-  const show = tbMode === 'update' && document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 !== 'keep';
+  const show = tbMode === 'update' && document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 !== 'keep'
+    && !V3.bluetoothUpdateGuide(simpleConfigSelections.driverBoard);
   box.hidden = !show;
   if (!show) { tbGateInstallOnBackup(); return; }
   const identify = document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 === 'identify';
