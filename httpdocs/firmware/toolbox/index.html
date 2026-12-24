@@ -2077,6 +2077,12 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
   const error = document.createElement('p');
   error.className = 'tb-field__error';
   let control;
+  const mark = () => {
+    const msg = editorValidate(f, inst.fields[f.name]);
+    error.textContent = msg;
+    row.classList.toggle('is-invalid', !!msg);
+    row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+  };
   const commit = (value) => {
     if (f.name === 'flash_ic_type' && editorIsSdCard(inst.pid, value)
         && instances.packets.some(p => p !== inst && editorIsSdCard(p.pid, p.fields.flash_ic_type))) {
@@ -2086,10 +2092,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       return;
     }
     inst.fields[f.name] = value;
-    const msg = editorValidate(f, value);
-    error.textContent = msg;
-    row.classList.toggle('is-invalid', !!msg);
-    row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+    mark();
     onChange();
   };
   if (f.bits) {
@@ -2181,7 +2184,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
   }
   row.appendChild(control);
   row.appendChild(error);
-  row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+  mark();
   return row;
 }
 function comparePacketInstancesById(a, b) {
