@@ -158,6 +158,29 @@ test('nor for another display that was connected in the editor', async () => {
   assert.doesNotMatch(t.home().facts, /KitchenNet/);
 });
 
+test('nor after a write that took other settings to the display', async () => {
+  // A backup is restored, and the display does not answer when it is read back.
+  const t = await connected();
+  await t.press('tbHomeResetupBtn');
+  t.page.run("setMode('edit', { push: true })");
+  t.page.run(`tbPickFile = async () => ({ arrayBuffer: async () => radio.stored.OD222222.buffer });
+    bleLib.writeConfig = async bytes => { bleLib.readConfig = done => done(null, new Error('no answer')); }`);
+  await t.press('editorRestoreBtn');
+  assert.match(t.page.$('#tbToast').textContent, /could not be read back/);
+  while (t.screen() !== 'home') await t.go(-1);
+  assert.match(t.home().facts, /OfficeNet/);
+
+  // The settings of a shared link.
+  const s = await connected();
+  await s.press('tbHomeResetupBtn');
+  s.page.run('tbSharedConfig = radio.stored.OD222222');
+  await s.choose('ee05', 'ep75-800x480');
+  await s.press('simpleAutoInstallBtn');
+  assert.equal(s.screen(), 'done');
+  await s.go(-3);
+  assert.match(s.home().facts, /OfficeNet/);
+});
+
 test('Back and forward between the page of a display and its update keep the settings', async () => {
   const t = await connected(), packets = () => t.page.run('instances.packets.length'), all = packets();
   await t.press('tbHomeUpdateBtn');

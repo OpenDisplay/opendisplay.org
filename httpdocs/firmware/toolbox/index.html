@@ -3016,6 +3016,7 @@ async function writeConfigToDevice() {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
   }
   addLog("Config written successfully", 'success');
+  tbOwnSettings = null;   // the display has others now
   tbCommitSlideshow(slideshow);
   await bleLib.delay(1000);
   return slideshow;
