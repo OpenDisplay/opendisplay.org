@@ -77,6 +77,8 @@
 .tb-toast--success{border-left:4px solid var(--od-ok)}
 .tb-toast--info{border-left:4px solid var(--od-blue)}
 @media (prefers-reduced-motion:reduce){.tb-toast{transition:none}}
+/* A link within a message has the colour of the message: the usual blue is too pale on a light background. */
+a.tb-message-link{color:inherit;text-decoration-color:currentColor}
 /* Non-blocking notice that stays until dismissed (e.g. after the automatic key replacement). */
 .tb-notice{
   position:fixed;right:16px;bottom:16px;z-index:1990;max-width:min(460px,calc(100vw - 32px));

@@ -30,18 +30,19 @@ function locked() {
 
 /** The page with one display in the Bluetooth list. */
 async function open(firmware) {
-  const on = {};
+  const on = {}, tell = (type, event) => [...on[type] || []].forEach(handler => handler(event));
   const send = async data => {
     for (const reply of await firmware.receive(Uint8Array.from(data))) {
       characteristic.value = new DataView(Uint8Array.from(reply).buffer);
-      on.characteristicvaluechanged?.({ target: characteristic });
+      tell('characteristicvaluechanged', { target: characteristic });
     }
   };
-  const events = { addEventListener(type, handler) { on[type] = handler; }, removeEventListener(type) { delete on[type]; } };
+  const events = { addEventListener(type, handler) { (on[type] ||= new Set()).add(handler); },
+    removeEventListener(type, handler) { on[type]?.delete(handler); } };
   const characteristic = { properties: { writeWithoutResponse: true }, writeValueWithResponse: send, writeValueWithoutResponse: send,
     startNotifications: async () => {}, ...events };
   const gatt = { connected: false, async connect() { gatt.connected = true; return gatt; },
-    disconnect() { gatt.connected = false; on.gattserverdisconnected?.(); },
+    disconnect() { gatt.connected = false; tell('gattserverdisconnected'); },
     getPrimaryService: async () => ({ getCharacteristic: async () => characteristic }) };
   const p = await loadPage('firmware/toolbox/index.html', { globals: {
     fetch, performance, setTimeout: (done, ms) => setTimeout(done, ms / SPEED), clearTimeout, scrollTo() {},
@@ -57,6 +58,7 @@ async function open(firmware) {
     return tag === 'dialog' ? Object.assign(e, { showModal() { p.questions.push(e); }, close() {} }) : e;
   };
   p.connected = () => gatt.connected;
+  p.drop = () => gatt.disconnect();
   p.until = async done => {
     for (let i = 0; i < 600 && !done(); i++) await new Promise(next => setTimeout(next, 5));
     assert.ok(done(), 'log:\n' + p.$('#logDisplay').children.slice(-15).map(e => e.textContent).join('\n'));
@@ -78,6 +80,19 @@ test('a locked display is left at once, with the way to recover it, and nobody a
     assert.match(p.$(status).className, /error/);
     assert.equal(p.questions.length, 0);
   }
+});
+
+test('a display that comes back locked during the setup says so where it is seen', async () => {
+  const firmware = claimed(), p = await open(firmware);
+  firmware.handlers[0x40] = () => Uint8Array.of(0xff, 0x40, 0, 0);   // no settings yet
+  p.run('TbSec2').keyStore().addCandidate('OD111111', 'a1'.repeat(16));
+  p.$('#tbStartBleBtn').click();
+  await p.until(() => p.run('tbScreen') === 'device');   // the choice of the board
+  Object.assign(firmware, locked());
+  p.drop();   // and the page connects again by itself
+  await p.until(() => /locked/.test(p.$('#tbToast')?.textContent));
+  assert.deepEqual(says(p.$('#tbToast')), steps(Texts.text('locked')));
+  await p.until(() => !p.connected());
 });
 
 test('a display that is not locked stays connected', async () => {

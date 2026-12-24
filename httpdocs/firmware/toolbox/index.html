@@ -702,6 +702,7 @@ function tbShowText(el, message) {
   if (!at) return;
   const a = document.createElement('a');
   a.href = '../upgrade-3.html#factory-reset'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = at[0];
+  a.className = 'tb-message-link';
   el.append(a, message.slice(at.index + at[0].length));
 }
 // Short-lived message for things that used to be alert() pop-ups.
@@ -958,6 +959,7 @@ async function tbLeaveLocked() {
   bleConnectResolve = bleConnectReject = null;   // else the disconnect ends the attempt with its own message
   await bleLib.disconnect();
   if (reject) { reject(error); return; }
+  if (tbMode !== 'edit') { tbFlash(error.message); return; }   // only the editor shows its status line
   const status = document.getElementById('statusText');
   tbShowText(status, error.message);
   status.className = 'tb-devbar__status is-error';
