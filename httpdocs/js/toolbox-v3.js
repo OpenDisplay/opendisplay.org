@@ -75,9 +75,11 @@ function tbModelFirmwareFlags() {
   const p = instances && instances.packets ? instances.packets.find(x => String(x.pid) === '2') : null;
   return p && p.fields ? (V3.num(p.fields.firmware_flags) || 0) : 0;
 }
+let tbReadDamaged = false;   // the settings that were read last
 /** Called after a config was read from the device into the editor model. */
 function tbNoteDeviceConfigRead(bytes) {
   if (bytes) tbRememberStoreBindings(bytes);
+  tbReadDamaged = !!bytes && !tbIntact(bytes);
   tbReadFirmwareFlags = tbModelFirmwareFlags();
   tbClearStaleThirdParty = false;
   tbThirdPartyWriteConfirmed = false;
@@ -1030,18 +1032,27 @@ async function tbConfirmUntested(entry, panelLabel) {
   });
   return !!ans.ok;
 }
-/** What people know a display by, from its stored settings: its name and place, its board and its panel. */
-function tbKnownBy(bytes) {
+/** Whether stored settings are undamaged. What could not be restored later says nothing about the display either. */
+function tbIntact(bytes, meta = { firmware: tbFirmwareVersion }) {
+  return V3.walkConfig(bytes, tbLegacySize).ok && V3.parseBackup(V3.makeBackup(bytes, meta), tbLegacySize).ok;
+}
+/** The packets of stored settings, none if they are damaged. The settings on the page stay as they are. */
+function tbPacketsOf(bytes, meta) {
+  if (!tbIntact(bytes, meta)) return [];
   const mine = instances;
   try {
     parseRawBytes(bytes);
-    const { driverBoard, display } = V3.identifyPreset(instances.packets, simpleConfigPresets);
-    const own = instances.packets.find(p => String(p.pid) === '44' && p.fields)?.fields || {};
-    return [[own.friendly_name, own.device_location].filter(Boolean).join(', '), driverBoard?.name, display?.name].filter(Boolean);
+    return instances.packets;
   } finally {
     instances = mine;
     renderEditor();
   }
+}
+/** What people know a display by, from its stored settings: its name and place, its board and its panel. */
+function tbKnownBy(packets) {
+  const { driverBoard, display } = V3.identifyPreset(packets, simpleConfigPresets);
+  const own = packets.find(p => String(p.pid) === '44' && p.fields)?.fields || {};
+  return [[own.friendly_name, own.device_location].filter(Boolean).join(', '), driverBoard?.name, display?.name].filter(Boolean);
 }
 /**
  * Before the setup writes to a display that was picked in the Bluetooth list just now: with several
@@ -1067,7 +1078,7 @@ async function tbConfirmPickedDisplay() {
     const ans = await tbAskMigration(stored ? {
       title: 'Replace the settings of ' + name + '?',
       text: 'This display has already been set up. Its settings will be lost.',
-      lines: tbKnownBy(stored).concat(misfit || []),
+      lines: tbKnownBy(tbPacketsOf(stored)).concat(misfit || []),
       okLabel: 'Replace them'
     } : { title: 'Is ' + name + ' the right display?', text: misfit, okLabel: 'Write them anyway' });
     sure = !!ans.ok;
@@ -1462,6 +1473,7 @@ function tbUpdateLosesConfig() {
   if (t === 'nrf54' && to === 'v3') return true;
   return from !== to && (from === 'v3' || to === 'v3') && (t === 'esp32' || t === 'nrf52840');
 }
+let tbSavingForUpdate = false;   // the settings are being read and saved
 function tbRenderUpdateBackupStep() {
   const box = document.getElementById('tbUpdateBackup');
   if (!box) return;
@@ -1470,7 +1482,8 @@ function tbRenderUpdateBackupStep() {
   box.hidden = !show;
   if (!show) { tbGateInstallOnBackup(); return; }
   const identify = document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 === 'identify';
-  document.getElementById('tbUpdateSkipBackup').disabled = identify;
+  document.getElementById('tbUpdateSkipBackup').disabled = identify || tbSavingForUpdate;
+  document.getElementById('tbUpdateBackupBtn').disabled = tbSavingForUpdate;
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
   // Saving is required before every update (H1/M1): the settings-keeping ESP32 update has not run on
@@ -1481,9 +1494,46 @@ function tbRenderUpdateBackupStep() {
       : 'Installing firmware 3.x on this board erases its settings. Save them first; after the install, restore them on the last screen (the Toolbox adds the panel drive data 3.x needs).')
     : 'The update should keep the settings, but this has not been tried on a device yet. Save them first; if they are lost, restore them on the last screen.');
   const st = document.getElementById('tbUpdateBackupStatus');
-  const saved = tbBackupForConnected();
+  const saved = tbBackupForUpdate();
   st.textContent = saved ? 'Saved ' + saved.bytes.length + ' bytes from ' + (saved.meta.name || 'the display') + '.' : '';
   tbGateInstallOnBackup();
+}
+/**
+ * Before an update: is the picked board the one of the display? The installer can't tell, all ESP32-S3
+ * boards look the same to it, and with the firmware of another one a display may not start any more. The settings
+ * name the board, and firmware 3.1 and later says which build it is. Asks unless one of them agrees with the pick,
+ * and selects the board to go on with. Resolves false when the user does not want to go on.
+ */
+async function tbConfirmUpdateBoard() {
+  const picked = simpleConfigSelections.driverBoard, saved = tbBackupForConnected();
+  if (!picked) return true;
+  // Without saved settings those that were read from it count, not what was changed in the editor since.
+  const packets = saved ? tbPacketsOf(saved.bytes, saved.meta) : editorBaseline && !tbReadDamaged && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
+  const { driverBoard: own, display, power } = V3.identifyPreset(packets, simpleConfigPresets);
+  const build = board => board.installConfig?.board, runs = tbDeviceIdent?.board;
+  // All nRF52840 boards get the same firmware: without Bluetooth and with nothing known, any of them is right.
+  if (!own && !runs && !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
+  let useOwn = !!own && build(own) === build(picked);
+  if (!useOwn && (!runs || runs !== build(picked))) {
+    const name = toolboxDeviceName() || 'this display';
+    const risk = ' With the wrong firmware it may not start any more.';
+    const ans = await tbAskMigration(own ? {
+      title: 'Which board does ' + name + ' have?',
+      text: 'You picked ' + picked.name + '. The settings of this display are for another board.' + risk,
+      lines: tbKnownBy(packets),
+      okLabel: own.name, altLabel: picked.name
+    } : {
+      title: 'Is ' + picked.name + ' the right board?',
+      text: (runs ? 'The firmware for this board is not the one ' + name + ' runs now.' : 'The Toolbox can’t tell which board ' + name + ' has.') + risk,
+      lines: tbKnownBy(packets),
+      okLabel: 'Yes, it is'
+    });
+    if (!ans.ok && !ans.alt) return false;
+    useOwn = !!own && ans.ok;
+  }
+  if (useOwn && own !== picked) applySimpleSelection({ driverBoardId: own.id, displayId: display && display.id, powerId: power && power.id });
+  if (saved) saved.board = simpleConfigSelections.driverBoard.id;
+  return true;
 }
 /** tbLastBackup when it was read from the display connected now (or none is connected). */
 function tbBackupForConnected() {
@@ -1491,10 +1541,15 @@ function tbBackupForConnected() {
   const name = toolboxDeviceName();
   return !name || !tbLastBackup.meta.name || tbLastBackup.meta.name === name ? tbLastBackup : null;
 }
+/** The saved settings, once the board that is picked now was compared with them (tbConfirmUpdateBoard). */
+function tbBackupForUpdate() {
+  const saved = tbBackupForConnected();
+  return saved && saved.board === simpleConfigSelections.driverBoard?.id ? saved : null;
+}
 /** In the update flow the install buttons wait for a saved backup, or for "Install without saving". */
 function tbGateInstallOnBackup() {
   const skip = document.getElementById('tbUpdateSkipBackup');
-  const blocked = tbMode === 'update' && !tbBackupForConnected() && !(skip && skip.checked);
+  const blocked = tbMode === 'update' && !tbBackupForUpdate() && !(skip && skip.checked);
   ['installFirmwareBtn', 'installNrfBtn', 'installNrf54Btn'].forEach(id => {
     const b = document.getElementById(id);
     if (!b) return;
@@ -1720,9 +1775,31 @@ function tbInitV3() {
   on('tbHomeRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('editorBackupBtn', guard(tbBackupConfig));
   on('editorRestoreBtn', guard(() => tbRestoreConfig(null)));
-  on('tbUpdateBackupBtn', guard(async () => { await tbBackupConfig(); tbRenderUpdateBackupStep(); }));
+  on('tbUpdateBackupBtn', guard(async () => {
+    // What was ticked or saved before counts for the display of then.
+    skip.checked = false;
+    if (tbLastBackup) tbLastBackup.board = null;
+    tbSavingForUpdate = true;
+    tbRenderUpdateBackupStep();
+    try {
+      await tbBackupConfig();
+      if (await tbConfirmUpdateBoard()) return;
+      tbLastBackup = null;
+      await bleLib.disconnect();
+      const err = new Error('Nothing was installed. Go back to pick another board, or press the button again and pick another display in the list.');
+      err.tbFriendly = true;
+      throw err;
+    } finally {
+      tbSavingForUpdate = false;
+      tbRenderUpdateBackupStep();
+    }
+  }));
   const skip = document.getElementById('tbUpdateSkipBackup');
-  if (skip) skip.onchange = tbGateInstallOnBackup;
+  if (skip) skip.onchange = guard(async () => {
+    const allowed = !skip.checked || !!tbBackupForUpdate() || await tbConfirmUpdateBoard();
+    if (!allowed) skip.checked = false;   // it stays as it is now: the step can be left while the question is open
+    tbGateInstallOnBackup();
+  });
   on('tbDoneRestoreBtn', () => tbRestoreAfterUpdate(document.getElementById('tbDoneText').textContent));
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tbInitV3);

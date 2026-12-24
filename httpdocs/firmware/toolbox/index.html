@@ -5292,6 +5292,7 @@ function showScreen(name, opts) {
   tbStepLabel = current < 0 || name === 'done' ? '' : 'Step ' + (current + 1) + ' of ' + (order.length - 1);
   if (name === 'settings') updateSettingsScreen();
   if (name === 'firmware') updateFirmwareScreen();
+  else document.getElementById('tbUpdateSkipBackup').checked = false;   // it counts for one display and one board
   placeSetupOptions();
   if (name === 'start') updateStartScreen();
   if (name === 'device') {
@@ -6211,9 +6212,11 @@ function initToolboxUi() {
     if (tbHomeUpdateGuide) { window.location.href = tbHomeUpdateGuide; return; }
     // Stay connected: Back returns to this page. The install restarts the device, which ends the connection anyway.
     tbPath = 'usb';
+    const own = presetSelectionFromConfig();   // the board in its settings; without one the next page asks for it
     // Its name can be lost during the install: drop settings saved from another display while it is known.
     if (typeof tbBackupForConnected === 'function') tbLastBackup = tbBackupForConnected();
-    tbDeviceFromLink = !!simpleConfigSelections.driverBoard;
+    if (tbLastBackup) tbLastBackup.board = OpenDisplayV3.identifyPreset(tbPacketsOf(tbLastBackup.bytes, tbLastBackup.meta), simpleConfigPresets).driverBoard?.id;
+    tbDeviceFromLink = !!own;
     setMode('update', { push: true });
     // One history entry for this detour, so Back returns straight to the device's page.
     if (tbDeviceFromLink) showScreen('firmware', { replace: true });
