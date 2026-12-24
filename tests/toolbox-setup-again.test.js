@@ -184,6 +184,20 @@ test('nor after a write that took other settings to the display', async () => {
   assert.match(s.home().facts, /OfficeNet/);
 });
 
+test('storage that was chosen for the display in between is in its settings after Back', async () => {
+  const t = await connected();
+  await t.press('tbHomeResetupBtn');
+  t.page.run("setMode('edit', { push: true })");
+  t.page.run(`window.confirm = () => true;
+    var binding = { body: Uint8Array.of(1, 2), number: 9 };
+    OpenDisplayStoreBindings = { TYPE: 0xB6, equal: () => false, replace: bytes => bytes, inspect: () => ({ binding, packets: [binding] }) };
+    bleLib.stores = {}; tbBindingsView = { editable: true, ids: [], bytes: radio.stored.OD111111 }`);
+  await t.page.run('tbSaveStoreBindings()');
+  while (t.screen() !== 'home') await t.go(-1);
+  assert.match(t.home().facts, /KitchenNet/);
+  assert.deepEqual([...t.page.run('instances.packets.filter(p => p.pid == 0xB6).map(p => p.raw)')], ['0102']);
+});
+
 test('Back and forward between the page of a display and its update keep the settings', async () => {
   const t = await connected(), packets = () => t.page.run('instances.packets.length'), all = packets();
   await t.press('tbHomeUpdateBtn');

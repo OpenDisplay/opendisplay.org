@@ -731,8 +731,12 @@ async function tbSaveStoreBindings() {
     }
     const { binding, packets } = B.inspect(back);
     if (binding && packets.at(-1) !== binding) throw new Error('The device did not keep the storage bindings at the end of the configuration.');
-    instances.packets = instances.packets.filter(packet => Number(packet.pid) !== B.TYPE);
-    if (binding) instances.packets.push({ pid: String(B.TYPE), raw: V3.bytesToHex(binding.body), number: binding.number, fields: {} });
+    const held = [instances];
+    if (typeof tbOwnSettings !== 'undefined' && tbOwnSettings) held.push(tbOwnSettings.instances);   // put aside for a new setup
+    for (const settings of held) {
+      settings.packets = settings.packets.filter(packet => Number(packet.pid) !== B.TYPE);
+      if (binding) settings.packets.push({ pid: String(B.TYPE), raw: V3.bytesToHex(binding.body), number: binding.number, fields: {} });
+    }
     renderEditor();
     message = 'Storage bindings saved.';
   } catch (error) {
