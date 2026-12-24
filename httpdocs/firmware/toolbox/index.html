@@ -2248,8 +2248,14 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
           const str = (raw || '').toString();
           const encoder = new TextEncoder();
           // A text ends with a zero byte (null terminator), even if the encoded UTF-8 byte count equals
-          // fsize (possible with multi-byte characters). The Wi-Fi name and password need none.
-          const bytes = encoder.encode(str).slice(0, f.type === 'text' ? fsize - 1 : fsize);
+          // fsize (possible with multi-byte characters). The Wi-Fi name and password need none, and a cut
+          // one is useless.
+          const bytes = encoder.encode(str).slice(0, f.type === 'text' ? fsize - 1 : undefined);
+          if (bytes.length > fsize) {
+            const err = new Error(tbWifiTooLong(f.name === 'ssid' ? 'network name' : 'password', str));
+            err.tbFriendly = true;
+            throw err;
+          }
           for(let i=0;i<fsize;i++){
             packet.push(i < bytes.length ? bytes[i] : 0);
           }
