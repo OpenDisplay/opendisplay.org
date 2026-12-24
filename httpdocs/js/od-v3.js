@@ -274,6 +274,16 @@
   }
 
   /**
+   * Where the steps are for a display that another program updates over Bluetooth, or null when the Toolbox
+   * updates it. upgrade-3.html has a part for each. An E1001 moves to 3.x over USB: only its later updates count.
+   */
+  function bluetoothUpdateGuide(board, deviceGen, target = targetFromInstallType(board?.installConfig?.type)) {
+    const part = target === 'bg22' || target === 'nrf52811' ? target
+      : board?.id === 'reterminal-e1001' && deviceGen === 'v3' ? board.id : null;
+    return part && '../upgrade-3.html#' + part;
+  }
+
+  /**
    * Compare two version strings numerically, part by part. A leading "v" is ignored on either
    * side, so a "v3.0.0" release tag and a "3.0.0" one sort the same (Firmware_Unified
    * RELEASE_ARTEFACTS.md § 1 rule 5). Without this, "v3.0.0" parsed as 0 and sorted below 2.x.
@@ -1973,7 +1983,7 @@
     PID, DRIVE_PIDS, BURNED_SIZES, VERIFIED, BACKUP_FORMAT,
     num, hexToBytes, bytesToHex, normalizePid, isDrivePid, isPanelCandidatePid, isBurnedPid, hasUnreadableTail, unreadablePanelData,
     encodeDeepSleepCycle, parseDeepSleepResponse, DEEP_SLEEP_NACK,
-    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, factoryRecordUsed, nrfDfuWithRecord, hexWithRecord, downgradeWarning, compareVersions,
+    firmwareGeneration, isConfigDriven, deviceIsConfigDriven, pickerGeneration, defaultInstallGeneration, configWriteBlock, esp32V3InstallFlow, bluetoothUpdateGuide, keepSettingsManifest, FACTORY_CONFIG_MAGIC, factoryConfigRecord, factoryConfigRegion, factoryInstallManifest, factoryRecordUsed, nrfDfuWithRecord, hexWithRecord, downgradeWarning, compareVersions,
     targetFromIcType, targetFromInstallType, configSizeLimit, checkConfigSize, sec27InsertBytes, SEC27_INSERT_BYTES,
     TARGET_CLASS_LIMITS, TARGET_CLASS_LABEL, RESTRICTIVE_CLASS, targetClassFromIdent, targetClassFromTarget, deviceTargetClass,
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,

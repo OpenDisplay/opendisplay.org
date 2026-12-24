@@ -4190,7 +4190,9 @@ function updateInstallStepForBoard(board) {
     note.textContent = 'Firmware 3.x for ' + (type === 'om6626_isp' ? 'the Kodak SlideTag' : 'these Telink TLSR825x tags') + ' can\u2019t be installed from this page yet.'
       + (update ? '' : ' If the tag already runs it, continue.');
   } else if (noInstaller) {
-    note.innerHTML = 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
+    const guide = update && OpenDisplayV3.bluetoothUpdateGuide(board);
+    note.innerHTML = guide ? 'This board is updated over Bluetooth with another program, not from this page. See <a href="' + guide + '">how to update it</a>.'
+      : 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
   } else if (browserCant) {
     note.textContent = 'This browser can\u2019t install firmware. Use Chrome or Edge on a computer.' + (update ? '' : ' If the firmware is already on the device, continue.');
   }
@@ -4221,7 +4223,9 @@ function tbShowNoFirmware3(board, on) {
     note.textContent = 'Connect the display over Bluetooth so the Toolbox can check its firmware before a USB update. If the version could not be read, disconnect and reconnect.';
     tbRenderUpdateBackupStep();
   } else if (gen === 'v3') {
-    note.textContent = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead.';
+    const guide = OpenDisplayV3.bluetoothUpdateGuide(board, gen);
+    note.innerHTML = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead'
+      + (guide ? ': see <a href="' + guide + '">how to update it</a>.' : '.');
     document.getElementById('tbUpdateBackup').hidden = true;
     document.getElementById('installFirmwareBtn').disabled = true;
   } else note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
@@ -5889,9 +5893,11 @@ function tbFirmwareSource(options, tag) {
   const v = options.versions.find(x => x.tag === tag) || options.versions[0];
   return v ? tbV3Source(options, v) : null;
 }
-// "Latest" is the newest version this page can actually install for the board.
+// "Latest" is the newest version this page can actually install for the board, or that another program can over Bluetooth.
 function tbLatestFirmwareVersion(board) {
-  return tbFirmwareOptions(board).then(o => (o && o.latest) || null).catch(() => null);
+  const elsewhere = OpenDisplayV3.bluetoothUpdateGuide(board);
+  return (elsewhere ? tbV3Firmware(board.installConfig).then(v => v && v.version) : tbFirmwareOptions(board).then(o => o && o.latest))
+    .then(version => version || null).catch(() => null);
 }
 // Points the install button at the chosen version and says which one it installs.
 async function tbApplyFirmwareChoice(board) {
@@ -6010,7 +6016,8 @@ function tbInitFirmwareVersionPicker() {
 function tbCompareVersions(a, b) {
   return OpenDisplayV3.compareVersions(a, b);
 }
-// latest: null while unknown (or not checkable), otherwise the version this page would install.
+let tbHomeUpdateGuide = null; // where the steps are when another program updates the display of this page
+// latest: null while unknown (or not checkable), otherwise the newest version for the board (tbLatestFirmwareVersion).
 function renderFirmwareCard(board, latest) {
   const text = document.getElementById('tbHomeFwText');
   const btn = document.getElementById('tbHomeUpdateBtn');
@@ -6018,19 +6025,23 @@ function renderFirmwareCard(board, latest) {
   // A 2.x display: firmware 3 is the update, unless its board has no firmware 3 (nRF52811 stays on
   // Firmware_NRF). ESP32 and nRF52840 lose their settings on the way (tbUpdateLosesConfig).
   const target = typeof tbConfigTarget === 'function' ? tbConfigTarget() : 'unknown';
-  const on2x = OpenDisplayV3.firmwareGeneration(current) === 'v2' && target !== 'nrf52811';
+  const deviceGen = OpenDisplayV3.firmwareGeneration(current);
+  const on2x = deviceGen === 'v2' && target !== 'nrf52811';
   const newer = !!(latest && current && tbCompareVersions(latest, current) > 0) || (on2x && !!board);
   // nRF54 installs from this page are the mass-erasing merged .hex, so every update loses the settings.
   const alwaysErases = target === 'nrf54';
   const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
-  const keepNote = alwaysErases
+  tbHomeUpdateGuide = OpenDisplayV3.bluetoothUpdateGuide(board, deviceGen, target);
+  const keepNote = tbHomeUpdateGuide
+    ? 'This display is updated over Bluetooth with another program, not from this page.'
+    : alwaysErases
     ? 'Updating from this page erases the settings and the key; the update asks you to save them first, so you can restore them after.'
     : 'Updating should keep the settings (not yet tried on a device); the update asks you to save them first.';
   if (on2x && latest) {
     text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
       + (erases ? 'Installing it erases the settings; the update asks you to save them first, so you can restore them after.' : keepNote);
   } else if (on2x) {
-    text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
+    text.textContent = 'Version ' + current + '. Firmware 3 is available' + (tbHomeUpdateGuide ? '. ' + keepNote : ' for this board, but not installed from this page; Update the firmware shows how.');
   } else if (newer) {
     text.textContent = 'Version ' + current + '. Version ' + latest + ' is available. ' + keepNote;
   } else if (latest && current) {
@@ -6038,7 +6049,7 @@ function renderFirmwareCard(board, latest) {
   } else {
     text.textContent = (current ? 'Version ' + current + '. ' : '') + keepNote;
   }
-  btn.textContent = newer && latest ? 'Update to ' + latest : 'Update the firmware';
+  btn.textContent = tbHomeUpdateGuide ? 'How to update it' : newer && latest ? 'Update to ' + latest : 'Update the firmware';
   btn.classList.toggle('bt-btn--primary', newer);
   btn.classList.toggle('bt-btn--outline', !newer);
   document.getElementById('toolboxHome').classList.toggle('has-update', newer);
@@ -6130,6 +6141,7 @@ function initToolboxUi() {
   document.getElementById('tbHomeDisconnectBtn').onclick = () => showScreen('start');
   document.getElementById('tbSharedEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('tbHomeUpdateBtn').onclick = () => {
+    if (tbHomeUpdateGuide) { window.location.href = tbHomeUpdateGuide; return; }
     // Stay connected: Back returns to this page. The install restarts the device, which ends the connection anyway.
     tbPath = 'usb';
     // Its name can be lost during the install: drop settings saved from another display while it is known.
