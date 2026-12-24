@@ -56,9 +56,13 @@ lookup_manifest_hash() {
 FTP_HOST="$(normalize_ftp_host "$FTP_SERVER")"
 FTP_BASE_URL="ftp://${FTP_HOST}/${FTP_REMOTE_PATH}/"
 MANIFEST_URL="ftp://${FTP_HOST}/${MANIFEST_NAME}"
+# --ssl-reqd: FTP over TLS or nothing. Without it, curl logs in unencrypted.
+# --no-insecure: with a valid certificate, whatever the .curlrc of this computer says.
 CURL_OPTS=(
   --silent
   --show-error
+  --ssl-reqd
+  --no-insecure
   --ftp-pasv
   --ftp-create-dirs
   --max-time "$CURL_MAX_TIME"
@@ -92,7 +96,14 @@ if [[ "$local_total" -eq 0 ]]; then
 fi
 
 has_remote_manifest=false
-if curl "${CURL_OPTS[@]}" -o "$REMOTE_MANIFEST" "$MANIFEST_URL" 2>/dev/null && [[ -s "$REMOTE_MANIFEST" ]]; then
+manifest_error=0
+curl "${CURL_OPTS[@]}" -o "$REMOTE_MANIFEST" "$MANIFEST_URL" || manifest_error=$?
+# 78: there is no such file yet. After any other error, every single upload would fail as well.
+if [[ "$manifest_error" -ne 0 && "$manifest_error" -ne 78 ]]; then
+  error "no encrypted login to the web server (curl error ${manifest_error}), nothing was uploaded"
+  exit 1
+fi
+if [[ "$manifest_error" -eq 0 && -s "$REMOTE_MANIFEST" ]]; then
   has_remote_manifest=true
   if cmp -s "$LOCAL_MANIFEST" "$REMOTE_MANIFEST"; then
     notice "deploy skipped: remote already matches local (${local_total} files)"
@@ -119,6 +130,11 @@ mapfile -t TO_UPLOAD < <(
 upload_count="${#TO_UPLOAD[@]}"
 if [[ "$upload_count" -eq 0 ]]; then
   notice "deploy skipped: no file changes detected"
+  exit 0
+fi
+
+if [[ "${DRY_RUN:-}" == true ]]; then
+  notice "dry run: the encrypted login works, ${upload_count}/${local_total} file(s) would be uploaded"
   exit 0
 fi
 
