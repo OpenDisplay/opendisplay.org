@@ -5064,14 +5064,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const urlParams = new URLSearchParams(window.location.search);
             return urlParams.get(name);
         }
-        /** The key of the link, if it is for this display (sec2-page.js). */
-        function getEncryptionKeyFromUrl(name) {
-            return window.OpenDisplaySec2Page?.linkKey?.(name) || '';
+        /** The key of the link, if it is for this display: a connected one, or a name (sec2-page.js). */
+        function getEncryptionKeyFromUrl(display) {
+            return window.OpenDisplaySec2Page?.linkKey?.(display) || '';
         }
 
         async function ensureDeviceAuthenticated() {
             if (!bleLib || !bleLib.isConnected) throw new Error('Not connected');
-            await bleLib.ensureAuthenticated(() => getEncryptionKeyFromUrl(bleLib.device.name));
+            await bleLib.ensureAuthenticated(() => getEncryptionKeyFromUrl(bleLib.device));
         }
         
         async function readDynamicConfig() {
@@ -5174,11 +5174,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const a = document.getElementById('toolboxLink');
             if (!a) return;
             const url = new URL('../toolbox/index.html', window.location.href);
-            const connected = bleLib && bleLib.isConnected && bleLib.device && bleLib.device.name;
+            const connected = bleLib && bleLib.isConnected && bleLib.device;
             const filter = (document.getElementById('namePrefix')?.value || '').trim();
-            const device = connected || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
+            const device = (connected && connected.name) || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
             if (device) url.searchParams.set('device', device);
-            const key = getEncryptionKeyFromUrl(device).toUpperCase();
+            const key = device ? getEncryptionKeyFromUrl(connected || device).toUpperCase() : '';
             if (key && !/^0+$/.test(key)) url.searchParams.set('key', key);
             a.href = url.toString();
         }

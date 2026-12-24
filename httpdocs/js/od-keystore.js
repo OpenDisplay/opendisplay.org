@@ -427,5 +427,22 @@
     }
   }
 
-  return { KeyStore, Sec2StorageError, memoryStorage, normKey, keyFromText, keyProblem, STORE_KEY, V1_STORE_KEY, NO_ROTATE_KEY, MAX_TRY };
+  /**
+   * The display that the key in a link is for: the one that the link names (?filter=, ?device= or ?prefix=; the
+   * default filter OD is no name), else the first one connected. It is kept by its Bluetooth id: the browser may
+   * not know a name. `name` is null when the link names several.
+   */
+  function linkDisplay(search) {
+    const q = new URLSearchParams(search || '');
+    const named = (q.get('filter') || q.get('device') || q.get('prefix') || '').trim().replace(/^OD$/i, '');
+    const name = named.includes(',') ? null : named;
+    let id = null;
+    return { name, is(device) {
+      if (!device) return false;
+      if (id === null && name !== null && (device.name || '').startsWith(name)) id = device.id;
+      return device.id === id;
+    } };
+  }
+
+  return { KeyStore, Sec2StorageError, linkDisplay, memoryStorage, normKey, keyFromText, keyProblem, STORE_KEY, V1_STORE_KEY, NO_ROTATE_KEY, MAX_TRY };
 });

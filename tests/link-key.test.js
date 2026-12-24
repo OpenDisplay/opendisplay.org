@@ -26,14 +26,21 @@ const LINK_A = '?device=OD11111A&key=' + KEY_A;
 const a = () => claimed('OD11111A', KEY_A), b = () => claimed('OD22222B', KEY_B);
 
 /** A claimed display. */
-const claimed = (name, key) => display(name, new RefDevice({ uid: S.hexToBytes(name.slice(2).padStart(16, '0')), kDev: S.hexToBytes(key) }), key);
+const claimed = (name, key, uid = name.slice(2)) => display(name, new RefDevice({ uid: S.hexToBytes(uid.padStart(16, '0')), kDev: S.hexToBytes(key) }), key);
 /** A display with firmware 2.x that wants a key, and refuses every one. */
 function old(name) {
   const answers = { 0x43: [0x00, 0x43, 2, 7, 0, 0], 0x40: [0x00, 0x40, 0xfe], 0x50: [0x00, 0x50, 0x01] };
   const firmware = { logins: 0, disconnect() {}, async receive(f) { if (f[1] === 0x50) this.logins++; return answers[f[1]] ? [answers[f[1]]] : []; } };
   return display(name, firmware, null);
 }
-/** Either as Web Bluetooth shows it. */
+/** A display that wants no key: not claimed, or with firmware 2.x. It is done when its settings were read. */
+function withoutKey(name, firmware) {
+  const d = display(name, firmware, null), receive = firmware.receive.bind(firmware);
+  let read = false;
+  firmware.receive = async f => { read ||= f[1] === 0x40; return f[1] === 0x40 ? [[0xff, 0x40, 0, 0]] : receive(f); };
+  return Object.assign(d, { done: () => read });
+}
+/** Each as Web Bluetooth shows it. */
 function display(name, firmware, key) {
   const on = {};
   const send = async data => {
@@ -47,7 +54,7 @@ function display(name, firmware, key) {
   const gatt = { connected: false, async connect() { gatt.connected = true; return gatt; },
     disconnect() { gatt.connected = false; firmware.disconnect(); on.lost?.(); },
     getPrimaryService: async () => ({ getCharacteristic: async () => characteristic }) };
-  return { id: name, name, key, firmware, gatt, addEventListener(type, handler) { on.lost = handler; }, removeEventListener() { on.lost = null; } };
+  return { id: 'id of ' + name, name, key, firmware, gatt, addEventListener(type, handler) { on.lost = handler; }, removeEventListener() { on.lost = null; } };
 }
 
 /** One of the pages, opened with a link. Whoever is asked for a key types the one of the chosen display, or nothing when it has none. */
@@ -88,7 +95,7 @@ async function open(page, link) {
       asked.length = 0;
       chosen = d;
       p.$('#connectbutton').click();
-      await until('unlocked', () => (!d.name || p.$(shown).textContent === d.name) && (d.key ? d.firmware.session : asked.length));
+      await until('unlocked', () => (!d.name || p.$(shown).textContent === d.name) && (d.done ? d.done() : d.key ? d.firmware.session : asked.length));
       return [...asked];
     },
     /** The backup that the page offers for a display. */
@@ -111,11 +118,33 @@ for (const [page, [, , asksForKey]] of Object.entries(PAGES)) {
 
   test(`${page}: the key of a link that names no display is for the first one that is connected`, async () => {
     for (const link of ['?key=' + KEY_A, '?device=OD&key=' + KEY_A]) {
-      const v = await open(page, link);
-      assert.deepEqual(await v.connect(a()), []);
-      assert.match((await v.connect(b()))[0], asksForKey);
-      assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
+      for (const first of [a(), claimed('XY33333C', KEY_A)]) {   // a display can have a name of its own
+        const v = await open(page, link);
+        assert.deepEqual(await v.connect(first), []);
+        assert.match((await v.connect(b()))[0], asksForKey);
+        assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
+      }
     }
+  });
+
+  test(`${page}: the first display keeps the key of such a link also when it needs none`, async () => {
+    const unclaimed = withoutKey('OD33333C', new RefDevice({ uid: S.hexToBytes('33333c'.padStart(16, '0')) }));
+    const v = await open(page, '?key=' + KEY_A);
+    assert.deepEqual(await v.connect(unclaimed), []);
+    assert.match((await v.connect(b()))[0], asksForKey);
+    assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
+  });
+
+  test(`${page}: a link that names several displays does not say which one the key is for`, async () => {
+    const v = await open(page, LINK_A.replace('OD11111A', 'OD11111A,OD22222B'));
+    for (const d of [a(), b()]) assert.match((await v.connect(d))[0], asksForKey);
+    assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
+  });
+
+  test(`${page}: a second display whose name begins in the same way does not get the key`, async () => {
+    const v = await open(page, '?device=OD1&key=' + KEY_A);
+    assert.deepEqual(await v.connect(claimed('OD1', KEY_A, '1')), []);
+    assert.match((await v.connect(claimed('OD12', KEY_B, '2')))[0], asksForKey);
   });
 
   test(`${page}: a display with firmware 2.x is not tried with the key of another one either`, async () => {
@@ -132,12 +161,49 @@ test('the BLE Tester asks once for the key of a display whose name the browser d
     const v = await open('the BLE Tester', link);
     assert.equal((await v.connect(old(null))).length, 1, link);
   }
+  // It can be the first one that is connected as well: the key is for it then, also when it needs none.
+  for (const first of [old(null), withoutKey(null, old(null).firmware)]) {
+    const v = await open('the BLE Tester', '?key=' + KEY_A);
+    await v.connect(first);
+    assert.equal(first.firmware.logins > 0, !first.done);
+    assert.equal((await v.connect(b())).length, 1);
+    assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
+  }
+});
+
+test('the BLE Tester keeps the key that was typed for a display with firmware 2.x', async () => {
+  const v = await open('the BLE Tester', ''), d = old('OD22222B'), locked = d.firmware.receive;
+  let login = false, read = false;
+  Object.assign(d, { key: KEY_B, done: () => read });
+  // The login itself is not what this is about: any key is right, and an encrypted command only ends with 0xee.
+  Object.assign(v.p.run('OpenDisplayBLE').prototype, { encryptCommand: async bytes => Uint8Array.of(...bytes, 0xee),
+    async authenticate() { this.encryptionSession.authenticated = login = true; } });
+  Object.assign(d.firmware, { disconnect() { login = read = false; }, async receive(f) {
+    if (f[1] !== 0x40 || !login || f.at(-1) !== 0xee) return locked.call(this, f);
+    read = true;
+    return [[0xff, 0x40, 0, 0]];   // nothing stored
+  } });
+  assert.equal((await v.connect(d)).length, 1);
+  assert.deepEqual(await v.connect(d), []);
 });
 
 test('the BLE Tester hands the key on to the Toolbox only with the display it is for', async () => {
-  const v = await open('the BLE Tester', LINK_A);
-  const link = () => Object.fromEntries(new URL(v.p.$('#toolboxLink').href).searchParams);
+  let v;
+  const link = filter => {
+    if (filter) { v.p.$('#namePrefix').value = filter; v.p.run('updateToolboxLink()'); }
+    return Object.fromEntries(new URL(v.p.$('#toolboxLink').href).searchParams);
+  };
+  v = await open('the BLE Tester', '?key=' + KEY_A);
+  assert.deepEqual([link(), link('OD22222B')], [{}, { device: 'OD22222B' }], 'no display is connected yet');
+  await v.connect(a());
   assert.deepEqual(link(), { device: 'OD11111A', key: KEY_A.toUpperCase() });
+
+  v = await open('the BLE Tester', LINK_A.replace('OD11111A', 'OD11111A,OD22222B'));
+  assert.deepEqual(link(), { device: 'OD11111A,OD22222B' }, 'it may be for either');
+
+  v = await open('the BLE Tester', LINK_A);
+  assert.deepEqual(link('OD22222B'), { device: 'OD22222B' });
+  assert.deepEqual(link('OD11111A'), { device: 'OD11111A', key: KEY_A.toUpperCase() });
   await v.connect(b());
   assert.deepEqual(link(), { device: 'OD22222B' });
   await v.connect(a());

@@ -50,10 +50,11 @@
     return store;
   }
   const param = k => { try { return new URLSearchParams(g.location.search).get(k) || ''; } catch (e) { return ''; } };
-  // The display that ?key= on the page address is for: the one the address names, else the first one connected.
-  let linkName = (param('filter') || param('device') || param('prefix')).trim();
-  /** ?key= on the page address (the BLE Tester's 2.x link), if it is for this display. Its name can be unknown. */
-  function linkKey(name) { return (name || '').startsWith(linkName) ? KS.normKey(param('key')) : null; }
+  const keyDisplay = KS.linkDisplay(g.location?.search);
+  /** ?key= on the page address (the BLE Tester's 2.x link), if it is for this display: a connected one, or a name. */
+  function linkKey(display) {
+    return (typeof display === 'string' ? display === keyDisplay.name : keyDisplay.is(display)) ? KS.normKey(param('key')) : null;
+  }
   async function defaultAsk(ble, again, problem) {
     const why = problem || (again ? txt('not_authorised') : null);
     const msg = (why ? why + '\n\n' : 'This display is claimed. ') + 'Enter its key (32 hex characters):';
@@ -70,9 +71,12 @@
    */
   async function secure(ble, o = {}) {
     if (!ble || !ble.isConnected) return 'v1';
+    const k = linkKey(ble.device);   // on every connection: the first display that fits is the one the key is for
     const name = (ble.device && ble.device.name) || o.name || '';
     if (!name) return 'v1';
-    if (name.startsWith(linkName)) linkName = name;
+    const v1Key = ble.encryptionSession.masterKey;
+    /** No secure sessions: go on with the 2.x key that attachSec2() has dropped. */
+    const v1 = () => { ble.attachSec2(null); ble.encryptionSession.masterKey = v1Key; return 'v1'; };
     const ks = o.keyStore || defaultStore();
     let link = ble.sec2Link;
     if (!link || !link.transport.connected || link.session.name !== name) {
@@ -93,8 +97,7 @@
     ble.identAnswered = !!ident;
     if (!pinned && (!ident || (ident.flags != null && !ident.sec2))) {
       if (!ident) ble.log('No READ_IDENT answer (old firmware): the display is treated as having no security', 'info');
-      ble.attachSec2(null);
-      return 'v1';
+      return v1();
     }
     if (ident && ident.claimMode && !ident.claimed) ble.log(CLAIM_MODE_NOTICE, 'warning');
     let sel;
@@ -105,8 +108,7 @@
           if (await confirm({ name, fw: e.fw })) {
             await ks.locked(() => ks.unpin(name));
             ble.log(name + ' runs firmware ' + e.fw.text + ' now: no longer treated as a secure-session display in this browser', 'warning');
-            ble.attachSec2(null);
-            return 'v1';
+            return v1();
           }
         }
         ble.log(txt('seen_on_sec2'), 'error');
@@ -116,14 +118,13 @@
       link.session.mode = 'refused';
       return 'failed';
     }
-    if (sel.mode !== 'sec2') { ble.attachSec2(null); return 'v1'; }
+    if (sel.mode !== 'sec2') return v1();
     const st = sel.status;
     ble.log('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
     if (st.checking) { ble.log('Checking ownership', 'warning'); return 'failed'; }
     if (st.locked) { ble.log(txt('locked') + ' ' + OPEN_IN_TOOLBOX, 'error'); return 'failed'; }
     if (!st.claimed) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
     // A claimed display in claim mode still needs its key for anything but a new claim (Toolbox).
-    const k = linkKey(name);
     if (k) await ks.locked(() => ks.addCandidate(name, k, 'link'));
     if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
     const ask = o.ask || ((again, problem) => defaultAsk(ble, again, problem));
