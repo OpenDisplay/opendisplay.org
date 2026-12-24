@@ -54,8 +54,10 @@ test('values that only a share link can hold end as well', async () => {
   const plot = more => `{"type":"plot","visible":true,"x_start":0,"y_start":0,"x_end":400,"y_end":200,"duration":36000,${more}}`;
   for (const element of [
     plot('"xaxis":{"tick_every":"0"}'), plot('"xlegend":{"interval":null}'), plot('"yaxis":{"tick_every":"x"}'),
-    plot('"high":1e999'), plot('"low":-1e999'), plot('"duration":1e999'), plot('"x_end":1e999'),
+    plot('"low":100000000000000000,"high":100000000000000032,"yaxis":{"tick_every":1}'), plot('"high":1e999'), plot('"low":-1e999'), plot('"duration":1e999'), plot('"x_end":1e999'),
     '{"type":"rectangle_pattern","visible":true,"fill":"red","x_repeat":1e999,"y_repeat":1e999}',
+    '{"type":"rectangle_pattern","visible":true,"x_start":-1e18,"x_repeat":1e18}',
+    '{"type":"rectangle_pattern","visible":true,"y_start":-1e18,"y_repeat":1e18}',
     '{"type":"debug_grid","visible":true,"spacing":"-5"}', '{"type":"debug_grid","visible":true,"label_step":-1e999}'
   ]) {
     const design = Buffer.from(`{"elements":[${element}]}`).toString('base64url');
