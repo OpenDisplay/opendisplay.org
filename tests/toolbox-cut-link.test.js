@@ -27,7 +27,7 @@ function page() {
   };
   vm.createContext(ctx);
   vm.runInContext(storageSource() + '\n' + ['base64urlEncode', 'base64urlDecode', 'isToolboxEncodedConfigParam', 'loadConfigFromUrl',
-    'tbLoadSharedConfig', 'shareEditorConfig', 'parseRawBytes', 'collectPacketBytes', 'tbSlideshowPackets', 'comparePacketInstancesById',
+    'tbLoadSharedConfig', 'shareEditorConfig', 'tbRemoveDisplayParams', 'parseRawBytes', 'collectPacketBytes', 'tbSlideshowPackets', 'comparePacketInstancesById',
     'parseSizeToken', 'parseValueToNumber', 'parseValueToBytes', 'numToBytesLE', 'crc16ccitt', 'crc16ccittOpenDisplayOuter',
     'bytesToHex', 'hexPad'].map(cut).join('\n'), ctx);
   return { ctx, flashes, pids: () => ctx.instances.packets.map(p => p.pid).sort().join() };

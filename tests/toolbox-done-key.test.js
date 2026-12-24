@@ -23,7 +23,7 @@ function page() {
     tbMode: 'setup', tbPath: 'ble', tbInstalledName: null, tbNameWait: 0, tbPickAnyDisplay: false, tbLinkDeviceKnown: false, tbCanFindNameOverUsb: () => false,
     lastAutoInstallRedirectKeyHex: null, tbClaimedKeyHex: null, tbClaimedName: '', setupKeyHex: null, TOOLBOX_CONFIGURE_BTN_LABEL: '',
     tbAssertStorageConfig: none, tbRenderSlideshow: none, tbRenderSlideshowResult: none, updateBackButton: none, setSimpleConfigStatus: none, tbSetBusy: none, tbClearBusy: none,
-    updateProgressBar: none, updateLeaveWarning: none, updateStepStates: none, resetInstallState: none, updateSimpleConfigStatus: none,
+    updateProgressBar: none, updateLeaveWarning: none, updateStepStates: none, resetInstallState: none, updateSimpleConfigStatus: none, tbForgetDisplay: none,
     showScreen(screen) { ctx.tbScreen = screen; }
   };
   vm.createContext(ctx);
