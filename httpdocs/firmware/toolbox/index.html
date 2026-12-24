@@ -337,7 +337,7 @@
           </div>
           <div class="wifi-field">
             <label for="wifiPasswordInput">Password</label>
-            <input type="password" id="wifiPasswordInput" autocomplete="new-password" spellcheck="false" placeholder="Leave empty for open networks" aria-describedby="wifiPasswordError" />
+            <input type="password" id="wifiPasswordInput" autocomplete="new-password" spellcheck="false" placeholder="Wi-Fi password" aria-describedby="wifiPasswordError" />
             <p class="tb-field__error" id="wifiPasswordError" role="alert"></p>
           </div>
           <label class="button-feedback-check" style="display: flex;">
@@ -695,6 +695,16 @@ function adaptToolboxForPlatform() {
   }
   notice.hidden = false;
 }
+// Puts a message on the page. The words "factory reset" in it lead to the steps.
+function tbShowText(el, message) {
+  const at = /factory[- ]reset/i.exec(message);
+  el.textContent = at ? message.slice(0, at.index) : message;
+  if (!at) return;
+  const a = document.createElement('a');
+  a.href = '../upgrade-3.html#factory-reset'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = at[0];
+  a.className = 'tb-message-link';
+  el.append(a, message.slice(at.index + at[0].length));
+}
 // Short-lived message for things that used to be alert() pop-ups.
 function tbFlash(message, kind) {
   let el = document.getElementById('tbToast');
@@ -705,16 +715,18 @@ function tbFlash(message, kind) {
     el.setAttribute('role', 'alert');
     document.body.appendChild(el);
   }
-  el.textContent = message;
+  tbShowText(el, message);
   el.className = 'tb-toast is-visible tb-toast--' + (kind || 'error');
+  el.inert = false;
   clearTimeout(el._t);
-  el._t = setTimeout(function() { el.classList.remove('is-visible'); }, 5000);
+  // A link takes longer to read and to press.
+  el._t = setTimeout(function() { el.classList.remove('is-visible'); el.inert = true; }, el.querySelector('a') ? 15000 : 5000);
 }
 let lastAutoInstallRedirectKeyHex = null;
 // Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
 // screen; never put in a link (the BLE Tester reads it from this browser's key store).
 let tbClaimedKeyHex = null;
-let tbClaimedName = '';   // the display that key belongs to
+let tbClaimedName = '', tbClaimedId = null;   // the display that key belongs to
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -852,6 +864,7 @@ function ensureToolboxBleLib(namePrefix) {
       const current = ++connection;
       if (!claimed) await ensureAuthenticatedOnConnect();
       if (current !== connection) return;
+      if (bleLib.sec2Link?.session.status?.locked) return tbLeaveLocked();
       // The 2.x / 3.x gate (OpenDisplayV3.firmwareGeneration) needs this before any config is built or read.
       const version = await tbReadFirmwareVersion();
       if (current !== connection) return;
@@ -938,6 +951,18 @@ async function tbAfterClaim(screen) {
     if (row) { tbConnectTarget = null; tbClearBusy(row); updateStartScreen(); }
   }
   if (bleLib.isConnected && screen === 'home' && tbScreen === 'start' && tbMode !== 'edit') showScreen('home', { replace: true });
+}
+/** No key opens a locked display: disconnect, and say so where the connection was started. */
+async function tbLeaveLocked() {
+  const error = new Error(OpenDisplayTexts.text('locked')), reject = bleConnectReject;
+  error.tbFriendly = true;
+  bleConnectResolve = bleConnectReject = null;   // else the disconnect ends the attempt with its own message
+  await bleLib.disconnect();
+  if (reject) { reject(error); return; }
+  if (tbMode !== 'edit') { tbFlash(error.message); return; }   // only the editor shows its status line
+  const status = document.getElementById('statusText');
+  tbShowText(status, error.message);
+  status.className = 'tb-devbar__status is-error';
 }
 function preConnect() {
   if (bleLib && bleLib.isConnected) {
@@ -2077,6 +2102,12 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
   const error = document.createElement('p');
   error.className = 'tb-field__error';
   let control;
+  const mark = () => {
+    const msg = editorValidate(f, inst.fields[f.name]);
+    error.textContent = msg;
+    row.classList.toggle('is-invalid', !!msg);
+    row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+  };
   const commit = (value) => {
     if (f.name === 'flash_ic_type' && editorIsSdCard(inst.pid, value)
         && instances.packets.some(p => p !== inst && editorIsSdCard(p.pid, p.fields.flash_ic_type))) {
@@ -2086,10 +2117,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       return;
     }
     inst.fields[f.name] = value;
-    const msg = editorValidate(f, value);
-    error.textContent = msg;
-    row.classList.toggle('is-invalid', !!msg);
-    row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+    mark();
     onChange();
   };
   if (f.bits) {
@@ -2142,7 +2170,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       refresh(true);
       body.addEventListener('change', (e) => {
         const r = e.target.closest('.tb-field');
-        if (r && r.dataset.fieldName === dep) refresh(false);
+        if (r && r.dataset.fieldName === dep) { refresh(false); mark(); onChange(); }
       });
     }
     control.onchange = () => commit(control.value);
@@ -2181,7 +2209,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
   }
   row.appendChild(control);
   row.appendChild(error);
-  row.classList.toggle('is-changed', editorFieldChanged(inst, f));
+  mark();
   return row;
 }
 function comparePacketInstancesById(a, b) {
@@ -2383,7 +2411,6 @@ function exportJsonConfig() {
     config.length_prefixed_packets = raw.sort(comparePacketInstancesById)
       .map((p, i) => ({ id: p.pid, number: p.number ?? (i & 0xFF), body: '0x' + p.raw }));
   }
-  console.log('Exporting config:', config);
   const jsonString = JSON.stringify(config, null, 2);
   const blob = new Blob([jsonString], {type: 'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2647,8 +2674,6 @@ function parseRawBytes(bytes){
   }
   instances = { packets: [] };
   if (slideshowTruncated) instances.slideshowTruncated = true;
-  console.log('Parse result:', result);
-  console.log('Parsed packets:', result.packets);
   for(const p of result.packets){ 
     const idNum = parseInt(p.id,16); 
     if (p.rawLegacy != null || p.rawTail != null) {
@@ -2699,24 +2724,17 @@ function parseRawBytes(bytes){
       continue;
     }
     const inst = {uid:Date.now().toString(36)+Math.random().toString(36).slice(2,6), pid: actualKey, fields:{}};
-    console.log(`Created instance for ${actualKey}:`, inst);
     for(const f of p.fields){ 
-      console.log(`Processing field ${f.name}:`, f);
       if (f.kind === 'utf8') {
         inst.fields[f.name] = f.value;
-        console.log(`Set ${f.name} = (utf8)`);
       } else if (f.hexPayload) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = (hex)`);
       } else if(f.value!=null && typeof f.value !== 'object') {
         inst.fields[f.name] = '0x'+(Number(f.value).toString(16));
-        console.log(`Set ${f.name} = 0x${Number(f.value).toString(16)}`);
       } else if(f.raw) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = ${f.raw.replace(/ /g,'')}`);
       }
     }
-    console.log(`Final instance:`, inst);
     instances.packets.push(inst);
   }
   renderBuilderFromInstances();
@@ -3315,7 +3333,6 @@ function getWifiConfigFromUi() {
   const password = (passEl && passEl.value) || '';
   let encType = encEl ? parseInt(encEl.value, 10) : 3;
   if (!Number.isFinite(encType)) encType = 3;
-  if (!password && encType !== 0) encType = 0;
   return {
     ssid: ssid,
     password: password,
@@ -3916,7 +3933,7 @@ function updateToolboxChecklist() {
 function setSimpleConfigStatus(message, kind) {
   const el = document.getElementById('simpleConfigStatus');
   if (!el) return;
-  el.textContent = message;
+  tbShowText(el, message);
   el.className = 'toolbox-status toolbox-status--' + (kind || 'pending');
 }
 
@@ -4199,7 +4216,9 @@ function updateInstallStepForBoard(board) {
     note.textContent = 'Firmware 3.x for ' + (type === 'om6626_isp' ? 'the Kodak SlideTag' : 'these Telink TLSR825x tags') + ' can\u2019t be installed from this page yet.'
       + (update ? '' : ' If the tag already runs it, continue.');
   } else if (noInstaller) {
-    note.innerHTML = 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
+    const guide = update && OpenDisplayV3.bluetoothUpdateGuide(board);
+    note.innerHTML = guide ? 'This board is updated over Bluetooth with another program, not from this page. See <a href="' + guide + '">how to update it</a>.'
+      : 'This board isn\u2019t flashed over USB from here. See <a href="../reusing_solum_displays.html">how to flash it</a>' + (update ? '.' : ', then continue.');
   } else if (browserCant) {
     note.textContent = 'This browser can\u2019t install firmware. Use Chrome or Edge on a computer.' + (update ? '' : ' If the firmware is already on the device, continue.');
   }
@@ -4230,7 +4249,9 @@ function tbShowNoFirmware3(board, on) {
     note.textContent = 'Connect the display over Bluetooth so the Toolbox can check its firmware before a USB update. If the version could not be read, disconnect and reconnect.';
     tbRenderUpdateBackupStep();
   } else if (gen === 'v3') {
-    note.textContent = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead.';
+    const guide = OpenDisplayV3.bluetoothUpdateGuide(board, gen);
+    note.innerHTML = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead'
+      + (guide ? ': see <a href="' + guide + '">how to update it</a>.' : '.');
     document.getElementById('tbUpdateBackup').hidden = true;
     document.getElementById('installFirmwareBtn').disabled = true;
   } else note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
@@ -4297,8 +4318,13 @@ async function startSimpleAutoInstall() {
     showScreen('device');
     return;
   }
-  if (!tbSharedConfig && (!validateWifiUi() || !validateFindMyUi())) {
-    document.getElementById('configOptionsFold').open = true;
+  const optionsOk = () => !!tbSharedConfig || (validateWifiUi() && validateFindMyUi());
+  if (!optionsOk()) {
+    // After an install over USB the options are on the page before this one: show them here, below the message.
+    const options = document.getElementById('configOptionsFold'), here = document.getElementById('toolboxStep3');
+    if (options.parentNode !== here) here.appendChild(options);
+    options.open = true;
+    optionsOk();   // puts the cursor into the field, now that it can be seen
     return;
   }
   configureRunning = true;
@@ -4418,6 +4444,7 @@ function tbWantsKey() {
 function tbOnClaimed(name, keyHex) {
   tbClaimedKeyHex = keyHex || null;
   tbClaimedName = name;
+  tbClaimedId = bleLib?.device?.id;
   lastAutoInstallRedirectKeyHex = null;
   tbRenderDoneKey();
 }
@@ -4480,13 +4507,12 @@ function showDone(kind, name) {
   renderDoneName();
   showScreen('done');
 }
-/** The next display is another one: the address with its key, the name filter and the tracker code are about the last one. */
+/** The next display is another one: the address, the name filter and the tracker code are about the last one. */
 function tbForgetDisplay() {
   const url = new URL(window.location);
   if (tbFromCode) ['driver', 'display', 'power'].forEach(k => url.searchParams.delete(k));
   tbRemoveDisplayParams(url);
   window.history.replaceState(window.history.state, '', url);
-  TbSec2.forgetLinkKey();
   document.getElementById('namePrefix').value = 'OD';
   document.getElementById('findMyProvisionInput').value = '';
   updateFindMyProvisionHint();
@@ -5153,8 +5179,8 @@ function initialToolboxMode() {
   const m = getUrlParameter('mode');
   if (m === 'setup' || m === 'update' || m === 'edit') return m;
   const cfg = (getUrlParameter('config') || '').trim();
-  // Coming from the BLE Tester (device + key, no hardware choice): edit that device.
-  if ((getUrlParameter('device') || getUrlParameter('filter')) && !getUrlParameter('driver') && !cfg && !getUrlParameter('simple')) return 'edit';
+  // Coming from the BLE Tester (device + key, no hardware choice): edit that device. The code on a display (setup=) sets it up.
+  if ((getUrlParameter('device') || getUrlParameter('filter')) && !getUrlParameter('setup') && !getUrlParameter('driver') && !cfg && !getUrlParameter('simple')) return 'edit';
   return 'setup';
 }
 const TB_MODE_TEXT = {
@@ -5695,7 +5721,7 @@ async function tbConnectBluetooth() {
   const status = document.getElementById('tbStartStatus');
   const row = document.getElementById('tbStartBleBtn');
   const sub = document.getElementById('tbStartBleLabel');
-  const say = (text, kind) => { status.textContent = text; status.className = 'toolbox-status toolbox-status--' + (kind || 'pending'); };
+  const say = (text, kind) => { tbShowText(status, text); status.className = 'toolbox-status toolbox-status--' + (kind || 'pending'); };
   tbConnectTarget = row;
   tbSetBusy(row, 'Choose your display in the list\u2026');
   say('');
@@ -5912,9 +5938,11 @@ function tbFirmwareSource(options, tag) {
   const v = options.versions.find(x => x.tag === tag) || options.versions[0];
   return v ? tbV3Source(options, v) : null;
 }
-// "Latest" is the newest version this page can actually install for the board.
+// "Latest" is the newest version this page can actually install for the board, or that another program can over Bluetooth.
 function tbLatestFirmwareVersion(board) {
-  return tbFirmwareOptions(board).then(o => (o && o.latest) || null).catch(() => null);
+  const elsewhere = OpenDisplayV3.bluetoothUpdateGuide(board);
+  return (elsewhere ? tbV3Firmware(board.installConfig).then(v => v && v.version) : tbFirmwareOptions(board).then(o => o && o.latest))
+    .then(version => version || null).catch(() => null);
 }
 // Points the install button at the chosen version and says which one it installs.
 async function tbApplyFirmwareChoice(board) {
@@ -6033,7 +6061,8 @@ function tbInitFirmwareVersionPicker() {
 function tbCompareVersions(a, b) {
   return OpenDisplayV3.compareVersions(a, b);
 }
-// latest: null while unknown (or not checkable), otherwise the version this page would install.
+let tbHomeUpdateGuide = null; // where the steps are when another program updates the display of this page
+// latest: null while unknown (or not checkable), otherwise the newest version for the board (tbLatestFirmwareVersion).
 function renderFirmwareCard(board, latest) {
   const text = document.getElementById('tbHomeFwText');
   const btn = document.getElementById('tbHomeUpdateBtn');
@@ -6041,19 +6070,23 @@ function renderFirmwareCard(board, latest) {
   // A 2.x display: firmware 3 is the update, unless its board has no firmware 3 (nRF52811 stays on
   // Firmware_NRF). ESP32 and nRF52840 lose their settings on the way (tbUpdateLosesConfig).
   const target = typeof tbConfigTarget === 'function' ? tbConfigTarget() : 'unknown';
-  const on2x = OpenDisplayV3.firmwareGeneration(current) === 'v2' && target !== 'nrf52811';
+  const deviceGen = OpenDisplayV3.firmwareGeneration(current);
+  const on2x = deviceGen === 'v2' && target !== 'nrf52811';
   const newer = !!(latest && current && tbCompareVersions(latest, current) > 0) || (on2x && !!board);
   // nRF54 installs from this page are the mass-erasing merged .hex, so every update loses the settings.
   const alwaysErases = target === 'nrf54';
   const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
-  const keepNote = alwaysErases
+  tbHomeUpdateGuide = OpenDisplayV3.bluetoothUpdateGuide(board, deviceGen, target);
+  const keepNote = tbHomeUpdateGuide
+    ? 'This display is updated over Bluetooth with another program, not from this page.'
+    : alwaysErases
     ? 'Updating from this page erases the settings and the key; the update asks you to save them first, so you can restore them after.'
     : 'Updating should keep the settings (not yet tried on a device); the update asks you to save them first.';
   if (on2x && latest) {
     text.textContent = 'Version ' + current + '. Firmware ' + latest + ' is available. '
       + (erases ? 'Installing it erases the settings; the update asks you to save them first, so you can restore them after.' : keepNote);
   } else if (on2x) {
-    text.textContent = 'Version ' + current + '. Firmware 3 is available for this board, but not installed from this page; Update the firmware shows how.';
+    text.textContent = 'Version ' + current + '. Firmware 3 is available' + (tbHomeUpdateGuide ? '. ' + keepNote : ' for this board, but not installed from this page; Update the firmware shows how.');
   } else if (newer) {
     text.textContent = 'Version ' + current + '. Version ' + latest + ' is available. ' + keepNote;
   } else if (latest && current) {
@@ -6061,7 +6094,7 @@ function renderFirmwareCard(board, latest) {
   } else {
     text.textContent = (current ? 'Version ' + current + '. ' : '') + keepNote;
   }
-  btn.textContent = newer && latest ? 'Update to ' + latest : 'Update the firmware';
+  btn.textContent = tbHomeUpdateGuide ? 'How to update it' : newer && latest ? 'Update to ' + latest : 'Update the firmware';
   btn.classList.toggle('bt-btn--primary', newer);
   btn.classList.toggle('bt-btn--outline', !newer);
   document.getElementById('toolboxHome').classList.toggle('has-update', newer);
@@ -6153,6 +6186,7 @@ function initToolboxUi() {
   document.getElementById('tbHomeDisconnectBtn').onclick = () => showScreen('start');
   document.getElementById('tbSharedEditBtn').onclick = () => setMode('edit', { push: true });
   document.getElementById('tbHomeUpdateBtn').onclick = () => {
+    if (tbHomeUpdateGuide) { window.location.href = tbHomeUpdateGuide; return; }
     // Stay connected: Back returns to this page. The install restarts the device, which ends the connection anyway.
     tbPath = 'usb';
     // Its name can be lost during the install: drop settings saved from another display while it is known.

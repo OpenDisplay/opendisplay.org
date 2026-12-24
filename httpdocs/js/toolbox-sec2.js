@@ -63,6 +63,9 @@
     return { key, url: changed ? u.toString() : null };
   }
   let linkKey = null;
+  const keyDisplay = KS.linkDisplay(root.location?.search);
+  /** The key of the link, if it is for the connected display. */
+  function keyFromLink() { return keyDisplay.is(bleLib?.device) ? linkKey : null; }
   function captureUrlKey() {
     if (!root.location || !root.history) return;
     const r = takeKeyFromUrl(root.location.href);
@@ -73,9 +76,7 @@
     }
   }
   // The old reader looked at the address bar on every connect; it now gets the captured key.
-  const origUrlKey = typeof getEncryptionKeyFromUrl === 'function' ? getEncryptionKeyFromUrl : () => null;
-  root.getEncryptionKeyFromUrl = function () { return linkKey || origUrlKey(); };
-  function forgetLinkKey() { linkKey = null; }
+  root.getEncryptionKeyFromUrl = keyFromLink;
 
   // ---- setup entry (from /l/ or after the flasher) ---------------------------------------
   /** ?setup=OD1A2B3C&kind=reset (written by /l/; never a key). */
@@ -87,6 +88,8 @@
   }
 
   // ---- dialog ------------------------------------------------------------------------------
+  /** A line of text; the page adds the link to the steps of a factory reset. */
+  const showText = (el, text) => { if (typeof tbShowText === 'function') tbShowText(el, text); else el.textContent = text; };
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
    * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
@@ -100,7 +103,7 @@
     form.method = 'dialog';
     const head = doc.createElement('div'); head.className = 'bt-card__head';
     const h = doc.createElement('h2'); h.textContent = title; head.appendChild(h);
-    for (const l of [].concat(lines)) { const p = doc.createElement('p'); p.textContent = l; head.appendChild(p); }
+    for (const l of [].concat(lines)) { const p = doc.createElement('p'); showText(p, l); head.appendChild(p); }
     form.appendChild(head);
     if (code != null) {
       // Selectable text: the one way to get a key out on browsers that ignore downloads.
@@ -147,7 +150,8 @@
       form.onsubmit = e => { e.preventDefault(); if (inp) main.onclick(); };
       dlg.oncancel = e => { if (e && e.preventDefault) e.preventDefault(); done(null); };
       dlg.showModal();
-      if (inp && inp.focus) inp.focus();
+      // The browser would start with a link in the text.
+      (inp || cb || acts.children[0]).focus?.();
     });
   }
   const CANCEL = { id: 'cancel', label: 'Cancel' };
@@ -172,7 +176,8 @@
   async function askForKey(again) {
     const name = deviceName();
     const v = await ask({ title: again ? 'Ownership unconfirmed' : 'This display is claimed',
-      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.'],
+      lines: [again ? 'Enter a replacement key or leave it blank to retry saved credentials.' : 'Enter its key to continue.',
+        'If the key is lost, only a factory reset helps.'],
       input: { label: 'Key', placeholder: '32 hex characters', check: text => (again && !text.trim() ? '' : KS.keyProblem(text)) },
       buttons: [CANCEL, { id: 'ok', label: again ? 'Recover ownership' : 'Unlock', primary: true }] });
     if (!v) return false;
@@ -261,6 +266,7 @@
 
   async function onConnect() {
     if (!bleLib || !bleLib.isConnected) return 'v1';
+    keyFromLink();   // on every connection: the first display that fits is the one the key is for
     if (!(await resolveUnreadableStore())) {
       addLog('Saved keys can\u2019t be read; nothing was changed.', 'warning');
     }
@@ -285,14 +291,13 @@
     addLog('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
     if (st.checking) tbFlash('Checking ownership', 'info');
     else if (st.claimed) await openSession();
-    else if (st.locked) tbFlash(txt('locked'));
     return 'sec2';
   }
 
   /** Open a session with the stored keys, asking for one when none works. */
   async function openSession(restart = false) {
     const s = keyStore(), name = deviceName();
-    if (linkKey) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
+    if (keyFromLink()) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
     if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
     const pass = s.get(name)?.pass;
@@ -315,6 +320,31 @@
   }
 
   /**
+   * Replaces the key of the display, and the old one in what the page holds: the notices that offer
+   * a backup, its settings, which the display takes only with its present key, and the key shown
+   * after a claim.
+   */
+  async function replaceKey(ss, ui) {
+    const old = ss.key, offered = offers.filter(o => o.uid === ss.status.uidHex);
+    let res;
+    try { res = await ss.rotate(ui); } catch (e) {
+      // Without an answer only the next connection shows which of the two keys it has.
+      if (e.code === 'rotation_unconfirmed') offered.forEach(o => o.box?.remove());
+      throw e;
+    }
+    offered.forEach(o => { o.key = res.key; });
+    if (typeof editorOtherDisplay !== 'function') return res;
+    for (const { uid, pid, fields } of editorOtherDisplay() ? [] : [...(editorBaseline ? editorBaseline.values() : []), ...(instances.packets || [])]) {
+      if (String(pid) !== '39' || KS.keyFromText(fields.encryption_key) !== old) continue;
+      fields.encryption_key = res.key;
+      const input = uid && root.document.getElementById('f-' + uid + '-encryption_key');
+      if (input) { input.value = res.key; input.oninput(); }
+    }
+    if (tbClaimedKeyHex === old && tbClaimedId === bleLib.device.id) tbOnClaimed(deviceName(), res.key);
+    return res;
+  }
+
+  /**
    * P7: a key carried over from 2.x is replaced AUTOMATICALLY (maintainer decision 2026-11-11),
    * unless the owner opted out. No prompt. The new key is stored and read back before
    * ROTATE_CONFIRM (stage()); the old key stays a candidate until the new one opened a session.
@@ -329,30 +359,37 @@
       showNotice({ lines: [txt('rotation_pending'), txt('rotation_needs_storage')] });
       return;
     }
+    const uid = sess.status.uidHex;
     let res = null;
     try {
-      await link.own(async ss => { res = await ss.rotate(); await ss.readStatus(); await ss.authenticate(); });
+      await link.own(async ss => { res = await replaceKey(ss); await ss.readStatus(); await ss.authenticate(); });
       addLog('Key replaced (it was carried over from firmware 2.x).', 'success');
     } catch (e) {
       addLog('Key replacement: ' + e.message, res ? 'warning' : 'error');
       if (!res) tbFlash(e.textKey ? txt(e.textKey) : e.message);
     } finally {
-      if (res) notifyRotated(name, res.key);
+      if (res) notifyRotated(name, uid, res.key);
     }
   }
   /** The one notice after the automatic rotation: non-blocking, with a key backup action. */
-  function notifyRotated(name, keyHex) {
+  function notifyRotated(name, uid, keyHex) {
     const lines = [txt('legacy_key_rotated')];
     if (P.sec27Of && lastStored && (P.sec27Of(lastStored) || {}).flags & P.SEC_FLAG.SHOW_KEY_ON_SCREEN) lines.push(txt('rotation_done_show_key'));
-    showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
+    offerBackup(lines, name, uid, keyHex);
   }
   /**
    * After a claim in a browser that may delete the key store: say so, with a key backup action.
    * A private window looks the same to the page as a first visit, so the notice names both.
    */
-  function notifyNotKept(name, keyHex) {
-    showNotice({ lines: [txt('storage_not_persisted'), 'In a private window the key is lost when you close the window.'],
-      actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
+  function notifyNotKept(name, uid, keyHex) {
+    offerBackup([txt('storage_not_persisted'), 'In a private window the key is lost when you close the window.'], name, uid, keyHex);
+  }
+  const offers = [];
+  /** A notice with a key backup action. The key of the display can be replaced while it is on the page. */
+  function offerBackup(lines, name, uid, key) {
+    const offer = { uid, key };
+    offer.box = showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, offer.key) }] });
+    offers.push(offer);
   }
   /** A notice that stays until dismissed and blocks nothing (textContent only). */
   function showNotice({ lines, actions = [] }) {
@@ -361,7 +398,7 @@
     const box = doc.createElement('div');
     box.className = 'tb-notice';
     box.setAttribute('role', 'status');
-    for (const l of lines) { const p = doc.createElement('p'); p.textContent = l; box.appendChild(p); }
+    for (const l of lines) { const p = doc.createElement('p'); showText(p, l); box.appendChild(p); }
     const acts = doc.createElement('div'); acts.className = 'tb-actions';
     for (const a of [...actions, { label: 'Dismiss', run: null }]) {
       const b = doc.createElement('button');
@@ -474,7 +511,7 @@
         }
       }
       selection.check();
-      wrapWrites();
+      wrapConfig();
       const current = attachLink();
       const res = await current.own(ss => ss.claim(ui, selection));
       ui.close(); ui = null;
@@ -486,7 +523,7 @@
       } else {
         addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
         if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
-        if (!kept) notifyNotKept(deviceName(), res.key);
+        if (!kept) notifyNotKept(deviceName(), current.session.status.uidHex, res.key);
         if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
       }
       // connectToGATT(selection) skipped the page's onConnect; run what follows its login.
@@ -619,17 +656,25 @@
         buttons: [CANCEL, { id: 'ok', label: 'Show the key', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
-    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs.
-    if (st.claimed && P.leavesNoRecovery(P.sec27Of(blob), lastStored ? P.sec27Of(lastStored) : null)) {
+    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs. Only a claimed display keeps a
+    // reset pin that the write leaves out. Null: how it is before the write.
+    const stored27 = lastStored ? P.sec27Of(lastStored) : null;
+    if (P.leavesNoRecovery(P.sec27Of(blob), st.claimed ? stored27 : null) && !P.leavesNoRecovery(null, stored27)) {
       const a = await ask({ title: 'No way back if the key is lost', lines: [txt('no_recovery')],
         buttons: [CANCEL, { id: 'ok', label: 'Switch it off anyway', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
     return blob;
   }
-  function wrapWrites() {
+  /** Sends every read and write of the settings through this module, whoever starts it. */
+  function wrapConfig() {
     if (!bleLib || bleLib._sec2Wrapped) return;
-    const orig = bleLib.writeConfig.bind(bleLib);
+    const orig = bleLib.writeConfig.bind(bleLib), read = bleLib.readConfig.bind(bleLib);
+    bleLib.readConfig = (onComplete, onProgress) => read((bytes, error) => {
+      if (bytes) lastStored = Uint8Array.from(bytes);
+      else if (error && error.noConfig) lastStored = null;
+      if (onComplete) onComplete(bytes, error);
+    }, onProgress);
     const assertSourceIdle = () => {
       if (typeof tbSourcesOperation !== 'undefined' && tbSourcesOperation) {
         throw new Error('Wait for the slideshow source request to finish.');
@@ -656,9 +701,9 @@
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
       const st = link && link.mode === 'sec2' ? (link.session.status || {}) : null;
       if (st && s27 && s27.showKeyOnScreen && (!st.claimed || st.locked)) {
-        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why; the stored state is unknown now.
+        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why.
         addLog(txt('show_key_not_stored'), 'info'); tbFlash(txt('show_key_not_stored'), 'info');
-        lastStored = null;
+        lastStored = P.deviceStoreUnclaimed(blob);
       }
       // reconnect_wait (shared with py-opendisplay) says 3.0 restarts after a config write; Firmware_Unified
       // 5d4a4db reloads the config live instead. Either way, allow at least 30 s for a dropped link.
@@ -673,7 +718,7 @@
   // ---- hooks into the page ----------------------------------------------------------------
   const origOnConnect = typeof ensureAuthenticatedOnConnect === 'function' ? ensureAuthenticatedOnConnect : async () => {};
   root.ensureAuthenticatedOnConnect = async function () {
-    wrapWrites();
+    wrapConfig();
     const r = await onConnect();
     if (r !== 'sec2') return origOnConnect();
   };
@@ -711,7 +756,7 @@
     if (id === 'claim') return claim(bleLib.device);
     if (id === 'recover') return openSession(true);
     if (id === 'rotate') {
-      try { await link.own(async ss => { await ss.rotate({ beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
+      try { await link.own(async ss => { await replaceKey(ss, { beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
     if (id === 'unclaim') {
       if ((await ask({ title: 'Unclaim', lines: [txt('unclaim_confirm')], buttons: [CANCEL, { id: 'ok', label: 'Unclaim', primary: true }] })) !== 'ok') return;
@@ -784,5 +829,5 @@
   try { addSecurityButton(); addClaimButton(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
   root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, claim,
-    securityMenu, showKey, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, forgetLinkKey, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+    securityMenu, showKey, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);

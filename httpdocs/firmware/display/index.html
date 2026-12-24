@@ -1456,6 +1456,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 return;
             }
             for (const m of deviceDriveModes.modes) {
+                if (m.internal) continue;
                 const opt = document.createElement('option');
                 opt.value = String(m.modeIndex);
                 opt.textContent = `${m.name} — ${m.colours === null ? '?' : m.colours} colours, `
@@ -5064,26 +5065,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const urlParams = new URLSearchParams(window.location.search);
             return urlParams.get(name);
         }
-        function parseKeyFromUrl(hexStr) {
-            if (!hexStr || typeof hexStr !== 'string') return null;
-            const cleaned = hexStr.replace(/[^0-9A-Fa-f]/g, '');
-            if (cleaned.length !== 32) return null;
-            const out = new Uint8Array(16);
-            for (let i = 0; i < 16; i++) {
-                const n = parseInt(cleaned.substr(i * 2, 2), 16);
-                if (isNaN(n)) return null;
-                out[i] = n;
-            }
-            return out;
-        }
-
-        function getEncryptionKeyFromUrl() {
-            return parseKeyFromUrl(getUrlParameter('key'));
+        /** The key of the link, if it is for this display: a connected one, or a name (sec2-page.js). */
+        function getEncryptionKeyFromUrl(display) {
+            return window.OpenDisplaySec2Page?.linkKey?.(display) || '';
         }
 
         async function ensureDeviceAuthenticated() {
             if (!bleLib || !bleLib.isConnected) throw new Error('Not connected');
-            await bleLib.ensureAuthenticated(getEncryptionKeyFromUrl);
+            await bleLib.ensureAuthenticated(() => getEncryptionKeyFromUrl(bleLib.device));
         }
         
         async function readDynamicConfig() {
@@ -5186,12 +5175,13 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const a = document.getElementById('toolboxLink');
             if (!a) return;
             const url = new URL('../toolbox/index.html', window.location.href);
-            const connected = bleLib && bleLib.isConnected && bleLib.device && bleLib.device.name;
+            const connected = bleLib && bleLib.isConnected && bleLib.device;
             const filter = (document.getElementById('namePrefix')?.value || '').trim();
-            const device = connected || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
+            const device = (connected && connected.name) || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
             if (device) url.searchParams.set('device', device);
-            const key = (getUrlParameter('key') || '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-            if (key.length === 32 && !/^0+$/.test(key)) url.searchParams.set('key', key);
+            // A connected display without a name is not the one that `device` names.
+            const key = device && (!connected || connected.name) ? getEncryptionKeyFromUrl(connected || device).toUpperCase() : '';
+            if (key && !/^0+$/.test(key)) url.searchParams.set('key', key);
             a.href = url.toString();
         }
         // Name the device on the Connect button when the link (e.g. from the device page) says which one.

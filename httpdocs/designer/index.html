@@ -697,12 +697,16 @@
     const pickedDriveModes = new Map();   // device id -> the mode the user picked for it
     let deviceSchemeRefusal = null;   // why nothing can be sent to the connected display
     let deviceMount = null;   // size and rotation of the display as it hangs there: { width, height, rotation }
+    let connectedDisplay = null;   // settings of the connected display, once they are read
+    let settingsPending = false;   // the settings of the display that connects are still to come
+    let settingsRead = 0;          // the number of that read; a lost link ends it
+    let sendWaits = false;         // a click waits for the firmware version
 
     /**
      * Fill the Drive Mode selector from a parsed device config.
      *
-     * Every mode the device declares is listed, including ones that cannot be
-     * uploaded to yet -- a multi-pass mode with no measured palette is shown
+     * Every mode the device declares for pictures is listed, including ones that
+     * cannot be uploaded to yet -- a multi-pass mode with no measured palette is shown
      * disabled with the reason, rather than hidden, so an uncalibrated panel
      * looks uncalibrated instead of looking like it has fewer modes.
      *
@@ -725,6 +729,7 @@
         return;
       }
       for (const m of deviceDriveModes.modes) {
+        if (m.internal) continue;
         const opt = document.createElement('option');
         opt.value = String(m.modeIndex);
         const colours = m.colours === null ? '?' : m.colours;
@@ -1789,7 +1794,7 @@
         case 'text':
           return { ...base, value: 'Hello World', x: 10, y: 10, size: 20, color: 'black', font: 'ppb.ttf' };
         case 'multiline':
-          return { ...base, value: 'Line 1|Line 2', delimiter: '|', x: 10, y: 10, size: 20, color: 'black' };
+          return { ...base, value: 'Line 1|Line 2', delimiter: '|', x: 10, y: 10, offset_y: 50, size: 20, color: 'black' };
         case 'line':
           return { ...base, x_start: 10, x_end: 100, y_start: 10, y_end: 10, width: 1, fill: 'black' };
         case 'rectangle':
@@ -4000,6 +4005,8 @@
             loadConfigFromBLE();
           },
           onDisconnect: () => {
+            settingsPending = true;
+            settingsRead++;
             addBLELog('Device disconnected.', 'info');
             setBLEStatus("Disconnected", false);
             connectButton.textContent = 'Connect';
@@ -4021,6 +4028,7 @@
         });
         
         connectButton.textContent = 'Connecting...';
+        settingsPending = true;
         bleLib.connect(deviceFilter).catch(error => {
           connectButton.textContent = 'Connect';
           if (error.name === 'NotFoundError' || error.name === 'AbortError') {
@@ -4043,8 +4051,13 @@
       addBLELog("Reading config from device...", 'info');
       setBLEStatus("Reading config...", false);
       deviceSchemeRefusal = null;
+      connectedDisplay = null;
+      settingsPending = true;
+      const read = ++settingsRead;
       
       bleLib.readConfig((configBytes, error) => {
+        if (read !== settingsRead) return;
+        settingsPending = false;
         if (error) {
           addBLELog("Config read failed: " + error.message, 'error');
           setBLEStatus("Config read failed", false);
@@ -4076,6 +4089,7 @@
             ? [displayCfg.pixelHeight, displayCfg.pixelWidth]
             : [displayCfg.pixelWidth, displayCfg.pixelHeight];
           deviceMount = { width, height, rotation };
+          connectedDisplay = displayCfg;
           displayConfig.width = width;
           displayConfig.height = height;
           // bwry16 (10) names a drive MODE, not a pixel format: the panel is
@@ -4124,9 +4138,59 @@
       });
     }
 
+    /** Whether the design fits the connected display. Offers to change it when it does not. */
+    function designFitsDisplay(driveMode) {
+      if (!connectedDisplay) return true;
+      const schemeSelect = document.getElementById('colorSchemeSelect');
+      const schemeName = value => [...schemeSelect.options].find(o => o.value === String(value)).textContent;
+      const scheme = bleLib.baseColorScheme(connectedDisplay.colorScheme);
+      // The size as the display is mounted, or that of the panel itself, which is sent unturned.
+      const sizeFits = [deviceMount, { width: connectedDisplay.pixelWidth, height: connectedDisplay.pixelHeight }]
+        .some(size => canvas.width === size.width && canvas.height === size.height);
+      // A mode with its own pixel format is sent in that one.
+      const colorsFit = schemeSelect.value === String(scheme) || !!driveMode?.ownScheme;
+      if (sizeFits && colorsFit) return true;
+
+      const differences = [];
+      if (!sizeFits) {
+        differences.push(`Size: ${canvas.width} × ${canvas.height} pixels, the display has ${deviceMount.width} × ${deviceMount.height}.`);
+      }
+      if (!colorsFit) {
+        differences.push(`Colors: ${schemeName(schemeSelect.value)}, the display has ${schemeName(scheme)}.`);
+      }
+      if (!window.confirm(`This design does not fit the display.\n\n${differences.join('\n')}\n\n`
+        + `Change the design?${sizeFits ? '' : ' Whatever is outside the new size is cut off.'} You can check it before you send it.`)) {
+        addBLELog(`Not sent, the design does not fit the display. ${differences.join(' ')}`, 'warning');
+        setBLEStatus("Not sent", false);
+        return false;
+      }
+      if (!sizeFits) {
+        document.getElementById('displayWidth').value = deviceMount.width;
+        document.getElementById('displayHeight').value = deviceMount.height;
+      }
+      if (!colorsFit) schemeSelect.value = scheme;
+      applyDisplayConfig();
+      addBLELog("The design has the size and the colors of the display now. Check it, then send it again.", 'info');
+      setBLEStatus("Check the design, then send it again", false);
+      return false;
+    }
+
     async function sendCanvasToDisplay() {
       if (!bleLib || !bleLib.isConnected) {
         addBLELog("Cannot send to display: Not connected.", 'error');
+        return;
+      }
+      // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
+      const read = settingsRead;
+      if (!settingsPending && !designerFirmwareVersion && designerFirmwarePending) {
+        if (sendWaits) return;
+        sendWaits = true;
+        await designerFirmwarePending;
+        sendWaits = false;
+      }
+      if (settingsPending || read !== settingsRead) {   // or it connected again meanwhile
+        addBLELog("Not sent, the settings of the display are not read yet.", 'warning');
+        setBLEStatus("Still reading the settings of the display", false);
         return;
       }
       if (deviceSchemeRefusal) {
@@ -4134,16 +4198,16 @@
         setBLEStatus("Cannot send to this display", false);
         return;
       }
-      // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
-      if (!designerFirmwareVersion && designerFirmwarePending) await designerFirmwarePending;
       
       if (!canvas || canvas.width === 0 || canvas.height === 0) {
         addBLELog("Cannot send: Canvas not ready.", 'error');
         return;
       }
       
-      let colorScheme = parseInt(document.getElementById('colorSchemeSelect').value) || 0;
       const driveMode = selectedDriveMode();
+      if (!designFitsDisplay(driveMode)) return;
+
+      let colorScheme = parseInt(document.getElementById('colorSchemeSelect').value) || 0;
       const extra = {};
       // Name and temperature window, for the message when the device refuses the mode at its temperature.
       if (driveMode) extra.driveModeInfo = { name: driveMode.name, min: driveMode.tempMinC, max: driveMode.tempMaxC, ownScheme: driveMode.ownScheme };
@@ -4192,7 +4256,7 @@
         + '...', 'info');
       setBLEStatus("Sending to display...", false);
       
-      // Turned as the display is mounted; a design in another size goes out as it is.
+      // Turned as the display is mounted; a design in the size of the panel itself goes out as it is.
       const mounted = deviceMount && canvas.width === deviceMount.width && canvas.height === deviceMount.height;
       try {
         bleLib.sendCanvasToDisplay(designImage(), colorScheme, {

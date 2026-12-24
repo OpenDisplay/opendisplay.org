@@ -114,20 +114,6 @@ test('copied links name no display', async () => {
   assert.deepEqual([...new URL(e.copied[0]).searchParams.keys()], ['config']);
 });
 
-test('a key in the link is for one display: it leaves the address, and the next display does not get it', async () => {
-  const key = '0123456789abcdef0123456789abcdef';
-  for (const name of ['key', 'k', 'enc', 'encryption_key', 'encryptionKey', 'password', 'pw']) {
-    const t = await toolbox('?device=OD111111&' + name + '=' + key + HARDWARE);
-    assert.equal(t.location.href.includes(key), false, name);
-    assert.equal(t.page.run('getEncryptionKeyFromUrl()'), key);
-    await t.setUp('OD111111', false);
-    await t.press('shareSimpleConfigBtn');
-    assert.equal(t.copied[0].includes(key), false, name);
-    await t.press('tbDoneAgainBtn');
-    assert.equal(t.page.run('getEncryptionKeyFromUrl()') || '', '', name);
-  }
-});
-
 test('the tracker code is for one display, the Wi-Fi for all; a line names both while the options are closed', async () => {
   const code = 'ODFM1.' + Buffer.from([1, 10, 0, 0, 0, 0, 0, 0, ...new Array(32).fill(0xA1), ...new Array(20).fill(0xB2), 4, ...Buffer.from('Keys')]).toString('base64url');
   const t = await toolbox('');

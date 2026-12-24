@@ -87,6 +87,7 @@ function mode(index, name, scheme, min = 0, max = 0) {
   d[1] = index;
   for (let i = 0; i < name.length; i++) d[2 + i] = name.charCodeAt(i);
   [d[14], d[15], d[16], d[17], d[18]] = [scheme, 1, min, max, 1];
+  d.fill(0xff, 19, 27);   // no waveforms
   return { id: 0xae, data: d };
 }
 const settings = colorScheme => ({ packets: [

@@ -331,6 +331,7 @@ class OpenDisplayBLE {
     this.encryptionSession = {
       authenticated: false,
       masterKey: null,  // Uint8Array(16) - master encryption key
+      masterKeyFor: null, // Bluetooth ID of the display that masterKey is for
       sessionKey: null, // Uint8Array(16) - derived session key
       sessionId: null, // Uint8Array(8) - session identifier
       nonceCounter: 0, // 64-bit counter for data packets (Number, safe up to 2^53)
@@ -777,6 +778,7 @@ class OpenDisplayBLE {
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);
+      if (this.encryptionSession.masterKeyFor !== this.device.id) this.encryptionSession.masterKey = null;
       this.autoReconnectEnabled = true;
       this.log(`Found: ${this.device.name || 'Unknown device'} (${this.device.id})`, 'success');
       this.setStatus(`Found ${this.device.name || 'device'}`, false);
@@ -1818,9 +1820,9 @@ class OpenDisplayBLE {
           return;
         }
         if (!triedUrlKey && typeof getUrlKey === 'function') {
+          triedUrlKey = true;
           const urlKey = getUrlKey();
           if (urlKey) {
-            triedUrlKey = true;
             await this.setEncryptionKey(urlKey);
             await this.authenticate();
             return;
@@ -1887,6 +1889,7 @@ class OpenDisplayBLE {
     //}
     
     this.encryptionSession.masterKey = key;
+    this.encryptionSession.masterKeyFor = this.device?.id;
     this.log('Encryption key set, authentication required', 'info');
     return true;
   }
@@ -2614,8 +2617,8 @@ class OpenDisplayBLE {
     const encryptedData = ciphertext.slice(18, ciphertext.length - 12);
     const tag = ciphertext.slice(ciphertext.length - 12);
     
-    // Debug: log nonce and session info
-    const nonceHex = Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
+    // Debug: log nonce and session info. If settings came without encryption, these are their first bytes.
+    const nonceHex = header[0] === 0x00 && header[1] === 0x40 ? '...' : Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
     const sessionIdHex = Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ');
     this.log(`Decrypting response: nonce=${nonceHex}, sessionId=${sessionIdHex}`, 'info');
     
@@ -2688,7 +2691,7 @@ class OpenDisplayBLE {
     
     // Verify session_id matches
     if (!this.constantTimeCompare(nonceSessionId, this.encryptionSession.sessionId)) {
-      this.log(`Replay check: Session ID mismatch (nonce=${Array.from(nonceSessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')}, expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
+      this.log(`Replay check: Session ID mismatch (expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
       return false;
     }
     
@@ -2742,7 +2745,9 @@ class OpenDisplayBLE {
     const cmd = this.hexToBytes(hexString);
     const commandIdHex = hexString.substring(0, 4);
     const payloadHex = hexString.substring(4);
-    const logPayload = payloadHex.length > 40 ? payloadHex.substring(0, 40) + '...' : payloadHex;
+    // Settings (0041, 0042) hold the key and the Wi-Fi password: the log shows their length only.
+    const shown = cmd[0] === 0x00 && (cmd[1] === 0x41 || cmd[1] === 0x42) ? 0 : 40;
+    const logPayload = payloadHex.length > shown ? payloadHex.substring(0, shown) + '...' : payloadHex;
     this.log(`CMD> ${commandIdHex} Payload: ${logPayload} (${payloadHex.length / 2}B)`, 'info');
     
     await this.sendCommand(cmd);
@@ -2813,6 +2818,11 @@ class OpenDisplayBLE {
     
     // Built-in config read handler
     if (this.configReadState.active && this.handleConfigReadNotification(bytes)) {
+      return;
+    }
+    // Settings that come after the page stopped waiting for them.
+    if (bytes[0] === 0x00 && bytes[1] === 0x40 && bytes.length > 4) {
+      this.log(`BLE< 00 40 ... (${bytes.length}B)`, 'info');
       return;
     }
     
@@ -4783,6 +4793,13 @@ class OpenDisplayBLE {
       // 2-bit codes pack as BWRY pass frames, 3-bit codes (Spectra 6) as the display's own 4 bpp
       // frame per pass; 4-bit codes are single-pass IT8951 palettes.
       const multiOk = !!cal && (cal.codeBits === 2 || cal.codeBits === 3);
+      // A mode without a sequence draws with the waveform lut_slot[0] of a built-in controller
+      // (NATIVE_WAVEFORMS in od-v3.js).
+      const waveform = seqLen === 0 ? d[19] : null;
+      // Modes for the firmware alone, a picture sent with one is not shown: 'partial' (a reserved
+      // name) takes two pictures, the old and the new one, waveform 0 only clears the panel, and
+      // 0xFE only tells the display what it shows.
+      const internal = name.toLowerCase() === 'partial' || waveform === 0 || waveform === 0xFE;
       out.modes.push({
         experimental: (modeFlags & 0x01) !== 0, area: (modeFlags & 0x02) !== 0, fastFlag: (modeFlags & 0x04) !== 0,
         holdMask: rawHold === 0xFF ? 0 : rawHold, heldKCode: rawHeldK === 0xFF ? null : rawHeldK,
@@ -4794,12 +4811,14 @@ class OpenDisplayBLE {
         palette: cal,
         // Colour count is a property of the PALETTE, not of the pass count --
         // 3 passes give 64 possible code triples, of which a measured palette
-        // uses far fewer. Fall back to the pass-count hint only when unmeasured.
-        colours: cal ? cal.codes.length : (passes > 1 ? null : 4),
+        // uses far fewer. An unmeasured single-pass mode has those of its scheme (below),
+        // except DU4 (7): four of the 16 greys.
+        colours: cal ? cal.codes.length : waveform === 7 ? 4 : null,
+        internal,
         // A multi-pass mode without a measured palette cannot be uploaded to:
         // the per-unit colours would have to be guessed. Nor can one whose palette has
         // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
-        uploadable: passes === 1 || multiOk,
+        uploadable: !internal && (passes === 1 || multiOk),
         needs: passes === 1 || multiOk ? null
           : (cal ? cal.codeBits + '-bit codes (not supported here yet)' : 'needs calibration')
       });
@@ -4807,8 +4826,13 @@ class OpenDisplayBLE {
     // The display's standard mode cannot draw the frame of a mode with a colour scheme of its own
     // ("gray4" on a black and white display).
     const display = this.extractDisplayConfig(parsedConfig);
+    const schemeColours = { 0: 2, 1: 3, 2: 3, 3: 4, 4: 6, 5: 4, 6: 16, 7: 7, 8: 6 };
     for (const m of out.modes) {
       m.ownScheme = !!display && m.colorScheme !== 0xFF && m.colorScheme !== this.baseColorScheme(display.colorScheme);
+      if (m.colours === null && m.passes === 1) {
+        const scheme = m.colorScheme !== 0xFF ? m.colorScheme : display && this.baseColorScheme(display.colorScheme);
+        m.colours = schemeColours[scheme] ?? null;
+      }
     }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
     return out;

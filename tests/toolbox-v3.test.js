@@ -527,7 +527,7 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
     assert.equal(get('installFirmwareBtn').disabled, true);
     assert.equal(get('tbUpdateBackup').hidden, true);
     assert.equal(get('tbNoUsbInstallNote').hidden, false);
-    assert.match(get('tbNoUsbInstallNote').textContent, /No USB update.*settings.*stored images/);
+    assert.match(get('tbNoUsbInstallNote').innerHTML, /No USB update.*settings.*stored images/);
   }
   await blocked();
   board.installConfig.board = 's3-n16r8';

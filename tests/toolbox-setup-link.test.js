@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { schemaOf, cut } = require('./helpers/toolbox-compose.js');
+const { parseSetupUrl, toolboxLinkFor } = require('../httpdocs/js/od-setup-url.js');
 
 const ROOT = path.join(__dirname, '..', 'httpdocs');
 const presetsDoc = JSON.parse(fs.readFileSync(path.join(ROOT, 'firmware', 'toolbox', 'simple_config_presets.json'), 'utf8'));
@@ -38,7 +39,7 @@ function openPage(search) {
   };
   vm.createContext(ctx);
   vm.runInContext(['adaptSimpleConfigPresets', 'loadSimpleConfigFromUrl', 'getUrlParameter', 'isToolboxEncodedConfigParam',
-    'applySimpleSelection', 'handleDriverBoardChange', 'handleDisplayChange', 'handlePowerChange', 'initialScreen'].map(cut).join('\n')
+    'applySimpleSelection', 'handleDriverBoardChange', 'handleDisplayChange', 'handlePowerChange', 'initialScreen', 'initialToolboxMode'].map(cut).join('\n')
     + '\n' + fs.readFileSync(path.join(ROOT, 'js', 'toolbox-v3.js'), 'utf8'), ctx);
   ctx.adaptSimpleConfigPresets();
   for (const [id, list] of [['driverBoardSelect', ctx.simpleConfigPresets.driverBoards], ['powerSelect', ctx.simpleConfigPresets.powerOptions]]) {
@@ -87,4 +88,13 @@ test('a link that names board, display and power skips the device choice', () =>
     assert.equal(p.ctx.initialScreen(), 'start');
     assert.equal(p.ctx.tbDeviceFromLink, known, search);
   }
+});
+
+test('the code on a display opens the setup, also when it does not name the hardware', () => {
+  for (const code of ['?f=1&k=2&i=111111&t=1&v=3.4.0', '?f=1&k=1&i=111111&t=1&v=3.4.0']) {
+    const link = toolboxLinkFor(parseSetupUrl('https://opendisplay.org/l/' + code), null, 'https://opendisplay.org/firmware/toolbox/index.html');
+    assert.match(link, /[?&]device=OD111111/);
+    assert.equal(openPage(new URL(link).search).ctx.initialToolboxMode(), 'setup', code);
+  }
+  assert.equal(openPage('?device=OD111111').ctx.initialToolboxMode(), 'edit', '"Change hardware configuration"');
 });
