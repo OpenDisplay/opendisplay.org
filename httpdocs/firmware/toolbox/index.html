@@ -4480,12 +4480,13 @@ function showDone(kind, name) {
   renderDoneName();
   showScreen('done');
 }
-/** The next display is another one: the address, the name filter and the tracker code are about the last one. */
+/** The next display is another one: the address with its key, the name filter and the tracker code are about the last one. */
 function tbForgetDisplay() {
   const url = new URL(window.location);
   if (tbFromCode) ['driver', 'display', 'power'].forEach(k => url.searchParams.delete(k));
   tbRemoveDisplayParams(url);
   window.history.replaceState(window.history.state, '', url);
+  TbSec2.forgetLinkKey();
   document.getElementById('namePrefix').value = 'OD';
   document.getElementById('findMyProvisionInput').value = '';
   updateFindMyProvisionHint();

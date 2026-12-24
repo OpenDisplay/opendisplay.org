@@ -75,6 +75,7 @@
   // The old reader looked at the address bar on every connect; it now gets the captured key.
   const origUrlKey = typeof getEncryptionKeyFromUrl === 'function' ? getEncryptionKeyFromUrl : () => null;
   root.getEncryptionKeyFromUrl = function () { return linkKey || origUrlKey(); };
+  function forgetLinkKey() { linkKey = null; }
 
   // ---- setup entry (from /l/ or after the flasher) ---------------------------------------
   /** ?setup=OD1A2B3C&kind=reset (written by /l/; never a key). */
@@ -783,5 +784,5 @@
   try { addSecurityButton(); addClaimButton(); addNoRotateOption(); applySetupParams(); } catch (e) { /* page without these elements */ }
 
   root.TbSec2 = { takeKeyFromUrl, setupParams, stripSecrets, checkWrite, onConnect, openSession, claim,
-    securityMenu, showKey, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
+    securityMenu, showKey, leaveSetupModeWithoutKey, keyStore, maybeRotate, showNotice, forgetLinkKey, _state: () => ({ link, lastStored, pendingSecrets, linkKey }) };
 })(typeof window !== 'undefined' ? window : globalThis);
