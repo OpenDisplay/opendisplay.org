@@ -13,6 +13,7 @@ function mode(index, name, { experimental = false } = {}) {
   for (let i = 0; i < name.length; i++) d[2 + i] = name.charCodeAt(i);
   d[14] = 0xff;
   d[15] = 1;
+  d.fill(0xff, 19, 27);   // no waveforms
   return { id: 0xae, data: [...d, 1, experimental ? 1 : 0] };
 }
 const MODES = [mode(0, 'full'), mode(2, 'fast', { experimental: true }), mode(3, 'gray4')];
