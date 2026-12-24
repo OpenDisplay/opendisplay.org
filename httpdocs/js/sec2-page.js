@@ -49,10 +49,11 @@
     store = new KS.KeyStore({ storage, persisted: () => (ns && ns.persisted ? ns.persisted() : Promise.resolve(false)) });
     return store;
   }
-  /** ?key= on the page address (the BLE Tester's 2.x link), as a candidate. */
-  function urlKey() {
-    try { return KS.normKey(new URLSearchParams(g.location.search).get('key') || ''); } catch (e) { return null; }
-  }
+  const param = k => { try { return new URLSearchParams(g.location.search).get(k) || ''; } catch (e) { return ''; } };
+  // The display that ?key= on the page address is for: the one the address names, else the first one connected.
+  let linkName = (param('filter') || param('device') || param('prefix')).trim();
+  /** ?key= on the page address (the BLE Tester's 2.x link), if it is for this display. Its name can be unknown. */
+  function linkKey(name) { return (name || '').startsWith(linkName) ? KS.normKey(param('key')) : null; }
   async function defaultAsk(ble, again, problem) {
     const why = problem || (again ? txt('not_authorised') : null);
     const msg = (why ? why + '\n\n' : 'This display is claimed. ') + 'Enter its key (32 hex characters):';
@@ -71,6 +72,7 @@
     if (!ble || !ble.isConnected) return 'v1';
     const name = (ble.device && ble.device.name) || o.name || '';
     if (!name) return 'v1';
+    if (name.startsWith(linkName)) linkName = name;
     const ks = o.keyStore || defaultStore();
     let link = ble.sec2Link;
     if (!link || !link.transport.connected || link.session.name !== name) {
@@ -121,7 +123,7 @@
     if (st.locked) { ble.log(txt('locked') + ' ' + OPEN_IN_TOOLBOX, 'error'); return 'failed'; }
     if (!st.claimed) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
     // A claimed display in claim mode still needs its key for anything but a new claim (Toolbox).
-    const k = urlKey();
+    const k = linkKey(name);
     if (k) await ks.locked(() => ks.addCandidate(name, k, 'link'));
     if (st.claimMode && !ks.hasAnyKey(name)) ble.log(OPEN_IN_TOOLBOX, 'info');
     const ask = o.ask || ((again, problem) => defaultAsk(ble, again, problem));
@@ -151,5 +153,5 @@
     return 'failed';
   }
 
-  return { secure, OPEN_IN_TOOLBOX, CLAIM_MODE_NOTICE };
+  return { secure, linkKey, OPEN_IN_TOOLBOX, CLAIM_MODE_NOTICE };
 });

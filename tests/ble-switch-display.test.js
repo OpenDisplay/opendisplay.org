@@ -200,6 +200,19 @@ test('what the previous display shows and measured is not taken for the one chos
   assert.deepEqual([ble.isConnected, ble.driveFrameState, ble.partialState.etag, ble.lastPanelTempC], [true, null, 0, null]);
 });
 
+test('the key of the previous display is not tried at the one chosen now', async () => {
+  const { ble, a, b, bluetooth } = await connected();
+  const has = () => !!ble.encryptionSession.masterKey;
+  await ble.setEncryptionKey('42'.repeat(16));
+  await ble.disconnect();
+  await ble.connect('OD');
+  assert.deepEqual([ble.device, has()], [a, true]);
+  await ble.disconnect();
+  bluetooth.choose = () => b;
+  await ble.connect('OD');
+  assert.deepEqual([ble.device, has()], [b, false]);
+});
+
 test('a display chosen after all attempts for the previous one failed is reconnected as well', async () => {
   const { ble, a, b, bluetooth } = await connected();
   a.away = true;

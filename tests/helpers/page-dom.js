@@ -166,6 +166,7 @@ async function loadPage(file, { search = '', saved = {}, globals = {} } = {}) {
     Option: function (text, value) { return Object.assign(new El(page, 'option'), { textContent: text, value }); },
     localStorage: { getItem: k => page.storage.get(k) ?? null, setItem: (k, v) => { page.storage.set(k, String(v)); }, removeItem: k => { page.storage.delete(k); } },
     document: { addEventListener, body, head: new El(page, 'head'), documentElement: body, getElementById: id => body.querySelector('#' + id), createElement: tag => new El(page, tag),
+      createTextNode: text => ({ remove() {}, toString: () => String(text) }),
       querySelector: sel => body.querySelector(sel), querySelectorAll: sel => body.querySelectorAll(sel) },
     ...globals
   });

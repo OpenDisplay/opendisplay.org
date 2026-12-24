@@ -5064,26 +5064,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const urlParams = new URLSearchParams(window.location.search);
             return urlParams.get(name);
         }
-        function parseKeyFromUrl(hexStr) {
-            if (!hexStr || typeof hexStr !== 'string') return null;
-            const cleaned = hexStr.replace(/[^0-9A-Fa-f]/g, '');
-            if (cleaned.length !== 32) return null;
-            const out = new Uint8Array(16);
-            for (let i = 0; i < 16; i++) {
-                const n = parseInt(cleaned.substr(i * 2, 2), 16);
-                if (isNaN(n)) return null;
-                out[i] = n;
-            }
-            return out;
-        }
-
-        function getEncryptionKeyFromUrl() {
-            return parseKeyFromUrl(getUrlParameter('key'));
+        /** The key of the link, if it is for this display (sec2-page.js). */
+        function getEncryptionKeyFromUrl(name) {
+            return window.OpenDisplaySec2Page?.linkKey?.(name) || '';
         }
 
         async function ensureDeviceAuthenticated() {
             if (!bleLib || !bleLib.isConnected) throw new Error('Not connected');
-            await bleLib.ensureAuthenticated(getEncryptionKeyFromUrl);
+            await bleLib.ensureAuthenticated(() => getEncryptionKeyFromUrl(bleLib.device.name));
         }
         
         async function readDynamicConfig() {
@@ -5190,8 +5178,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const filter = (document.getElementById('namePrefix')?.value || '').trim();
             const device = connected || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
             if (device) url.searchParams.set('device', device);
-            const key = (getUrlParameter('key') || '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
-            if (key.length === 32 && !/^0+$/.test(key)) url.searchParams.set('key', key);
+            const key = getEncryptionKeyFromUrl(device).toUpperCase();
+            if (key && !/^0+$/.test(key)) url.searchParams.set('key', key);
             a.href = url.toString();
         }
         // Name the device on the Connect button when the link (e.g. from the device page) says which one.

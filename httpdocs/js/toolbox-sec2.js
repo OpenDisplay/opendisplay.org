@@ -46,11 +46,12 @@
   /**
    * Take a key from the query (the names getEncryptionKeyFromUrl() accepts) and return the URL
    * without it. `k` is ignored when the query is a setup URL (f=…): there it is the kind.
-   * @returns {{key:string|null, url:string|null}} url = the cleaned href, or null when unchanged
+   * @returns {{key:string|null, url:string|null, name:string}} url = the cleaned href, or null when
+   *   unchanged; name = the display that the link names
    */
   function takeKeyFromUrl(href) {
     let u;
-    try { u = new URL(href); } catch (e) { return { key: null, url: null }; }
+    try { u = new URL(href); } catch (e) { return { key: null, url: null, name: '' }; }
     const isSetup = u.searchParams.has('f');
     let key = null, changed = false;
     for (const name of KEY_PARAMS) {
@@ -60,12 +61,15 @@
       if (v && !key) key = v;
       if (v) { u.searchParams.delete(name); changed = true; }
     }
-    return { key, url: changed ? u.toString() : null };
+    const name = u.searchParams.get('filter') || u.searchParams.get('device') || u.searchParams.get('prefix') || '';
+    return { key, url: changed ? u.toString() : null, name: name.trim() };
   }
   let linkKey = null;
+  let linkName = '';   // the display that the key is for: the one the link names, else the first one connected
   function captureUrlKey() {
     if (!root.location || !root.history) return;
     const r = takeKeyFromUrl(root.location.href);
+    linkName = r.name;
     if (r.key) {
       linkKey = r.key;
       try { root.history.replaceState(root.history.state, '', r.url); } catch (e) { /* file:// */ }
@@ -74,7 +78,7 @@
   }
   // The old reader looked at the address bar on every connect; it now gets the captured key.
   const origUrlKey = typeof getEncryptionKeyFromUrl === 'function' ? getEncryptionKeyFromUrl : () => null;
-  root.getEncryptionKeyFromUrl = function () { return linkKey || origUrlKey(); };
+  root.getEncryptionKeyFromUrl = function () { return deviceName().startsWith(linkName) ? linkKey || origUrlKey() : null; };
 
   // ---- setup entry (from /l/ or after the flasher) ---------------------------------------
   /** ?setup=OD1A2B3C&kind=reset (written by /l/; never a key). */
@@ -260,6 +264,7 @@
 
   async function onConnect() {
     if (!bleLib || !bleLib.isConnected) return 'v1';
+    if (deviceName().startsWith(linkName)) linkName = deviceName();
     if (!(await resolveUnreadableStore())) {
       addLog('Saved keys can\u2019t be read; nothing was changed.', 'warning');
     }
@@ -291,7 +296,7 @@
   /** Open a session with the stored keys, asking for one when none works. */
   async function openSession(restart = false) {
     const s = keyStore(), name = deviceName();
-    if (linkKey) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
+    if (linkKey && name.startsWith(linkName)) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
     if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
     const pass = s.get(name)?.pass;
