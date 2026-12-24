@@ -13,7 +13,7 @@ const fetch = async file => {
   const text = fs.readFileSync(path.join(TOOLBOX, String(file).replace('https://opendisplay.org/firmware/toolbox/', '')), 'utf8');
   return { ok: true, text: async () => text, json: async () => JSON.parse(text) };
 };
-/** The Bluetooth library. `radio.next` is the display that the user takes from the list; its `taken` runs right then. */
+/** The Bluetooth library. `radio.next` is the display that the user takes from the list; its `taken` runs right then, `reading` when its settings are read. */
 const LIBRARY = `OpenDisplayBLE = class {
   static isAuthError() { return false; }
   constructor(handlers) { Object.assign(this, handlers, { isConnected: false, device: null }); }
@@ -26,7 +26,7 @@ const LIBRARY = `OpenDisplayBLE = class {
   }
   async readActionInfo() { return Uint8Array.of(0xFF, 0x4C); }
   async readFirmwareVersion(done) { const [major, minor, patch] = this.device.version || [3, 4, 0]; done({ major, minor, patch }); }
-  readConfig(done) { if (this.device.settings) done(this.device.settings, null); else done(null, new Error('Config read timed out')); }
+  readConfig(done) { this.device.reading?.(); if (this.device.settings) done(this.device.settings, null); else done(null, new Error('Config read timed out')); }
 }; ensureAuthenticatedOnConnect = async () => {};
 tbAskMigration = async question => { asked.push(JSON.parse(JSON.stringify(question))); return { ok: answer.now === 'ok', alt: answer.now === 'alt' }; };`;
 
@@ -153,6 +153,15 @@ test('damaged settings name no board either', async () => {
     const checksum = body => { const sum = t.page.run('crc16ccittOpenDisplayOuter')(Uint8Array.from(body)); return [...body, sum & 255, sum >> 8]; };
     await t.update('ee04', { settings: Uint8Array.from(change([...t.settings('ee04')], checksum)) });
     assert.equal(t.asked.length, questions, what);
+
+    const home = await toolbox();
+    home.radio.next = { id: 'OD111111', name: 'OD111111', settings: t.radio.next.settings };
+    await home.press('tbStartBleBtn');
+    if (home.screen() !== 'home') continue;
+    await home.press('tbHomeUpdateBtn');
+    if (home.screen() === 'device') await home.pick('ee04');
+    await home.tick('tbUpdateSkipBackup', true);
+    assert.equal(home.asked.filter(question => /board/.test(question.title)).length, questions, what + ', from the page of the display');
   }
 });
 
@@ -267,12 +276,14 @@ test('what was allowed for one display does not count for the next one', async (
     await t.tick('tbUpdateSkipBackup', true);
     assert.deepEqual([t.asked.length, t.allowed()[1], t.offered()], [0, board === 'nrf54l15-xiao', board === 'nrf54l15-xiao' ? null : 's3-n32r8']);
     await t.page.run('bleLib.disconnect()');
-    let meanwhile;
-    t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other, taken() { meanwhile = [...t.allowed(), t.offered()]; } };
+    const meanwhile = [], look = () => { meanwhile.push([...t.allowed(), t.offered(), ...['tbUpdateSkipBackup', 'tbUpdateBackupBtn'].map(id => t.page.$('#' + id).disabled)]); };
+    t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other, taken: look, reading: look };
     t.answer.now = 'no';
     await t.press('tbUpdateBackupBtn');
     assert.deepEqual([t.asked.length, ...t.allowed(), t.offered()], [next === 'cannot be read' ? 0 : 1, false, false, null], next + ' ' + board);
-    assert.deepEqual(meanwhile, [false, false, null], 'closed before it is read, too');
+    assert.ok(meanwhile.length > 1);
+    for (const then of meanwhile) assert.deepEqual(then, [false, false, null, true, true], 'closed until it is read and compared');
+    assert.equal(t.page.$('#tbUpdateBackupBtn').disabled, false);
     assert.deepEqual([t.page.$('#tbUpdateBackupStatus').textContent, t.page.run('tbBackupForConnected()')], ['', null]);
   }
 });

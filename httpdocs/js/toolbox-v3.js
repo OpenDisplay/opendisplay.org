@@ -75,9 +75,11 @@ function tbModelFirmwareFlags() {
   const p = instances && instances.packets ? instances.packets.find(x => String(x.pid) === '2') : null;
   return p && p.fields ? (V3.num(p.fields.firmware_flags) || 0) : 0;
 }
+let tbReadDamaged = false;   // the settings that were read last
 /** Called after a config was read from the device into the editor model. */
 function tbNoteDeviceConfigRead(bytes) {
   if (bytes) tbRememberStoreBindings(bytes);
+  tbReadDamaged = !!bytes && !tbIntact(bytes);
   tbReadFirmwareFlags = tbModelFirmwareFlags();
   tbClearStaleThirdParty = false;
   tbThirdPartyWriteConfirmed = false;
@@ -1023,10 +1025,13 @@ async function tbConfirmUntested(entry, panelLabel) {
   });
   return !!ans.ok;
 }
+/** Whether stored settings are undamaged. What could not be restored later says nothing about the display either. */
+function tbIntact(bytes, meta = { firmware: tbFirmwareVersion }) {
+  return V3.walkConfig(bytes, tbLegacySize).ok && V3.parseBackup(V3.makeBackup(bytes, meta), tbLegacySize).ok;
+}
 /** The packets of stored settings, none if they are damaged. The settings on the page stay as they are. */
-function tbPacketsOf(bytes, meta = { firmware: tbFirmwareVersion }) {
-  // What could not be restored later says nothing about the display either.
-  if (!V3.walkConfig(bytes, tbLegacySize).ok || !V3.parseBackup(V3.makeBackup(bytes, meta), tbLegacySize).ok) return [];
+function tbPacketsOf(bytes, meta) {
+  if (!tbIntact(bytes, meta)) return [];
   const mine = instances;
   try {
     parseRawBytes(bytes);
@@ -1461,6 +1466,7 @@ function tbUpdateLosesConfig() {
   if (t === 'nrf54' && to === 'v3') return true;
   return from !== to && (from === 'v3' || to === 'v3') && (t === 'esp32' || t === 'nrf52840');
 }
+let tbSavingForUpdate = false;   // the settings are being read and saved
 function tbRenderUpdateBackupStep() {
   const box = document.getElementById('tbUpdateBackup');
   if (!box) return;
@@ -1468,7 +1474,8 @@ function tbRenderUpdateBackupStep() {
   box.hidden = !show;
   if (!show) { tbGateInstallOnBackup(); return; }
   const identify = document.getElementById('tbNoUsbInstallNote')?.dataset?.noV3 === 'identify';
-  document.getElementById('tbUpdateSkipBackup').disabled = identify;
+  document.getElementById('tbUpdateSkipBackup').disabled = identify || tbSavingForUpdate;
+  document.getElementById('tbUpdateBackupBtn').disabled = tbSavingForUpdate;
   const loses = tbUpdateLosesConfig();
   const down = V3.downgradeWarning(V3.firmwareGeneration(tbFirmwareVersion), tbInstallGeneration);
   // Saving is required before every update (H1/M1): the settings-keeping ESP32 update has not run on
@@ -1494,7 +1501,7 @@ async function tbConfirmUpdateBoard() {
   // All nRF52840 boards get the same firmware: without Bluetooth, where nothing is known, any of them is right.
   if (!picked || !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
   // Without saved settings those that were read from it count, not what was changed in the editor since.
-  const packets = saved ? tbPacketsOf(saved.bytes, saved.meta) : editorBaseline && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
+  const packets = saved ? tbPacketsOf(saved.bytes, saved.meta) : editorBaseline && !tbReadDamaged && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
   const { driverBoard: own, display, power } = V3.identifyPreset(packets, simpleConfigPresets);
   const build = board => board.installConfig?.board, runs = tbDeviceIdent?.board;
   let useOwn = !!own && build(own) === build(picked);
@@ -1763,7 +1770,8 @@ function tbInitV3() {
     // What was ticked or saved before counts for the display of then.
     skip.checked = false;
     if (tbLastBackup) tbLastBackup.board = null;
-    tbGateInstallOnBackup();
+    tbSavingForUpdate = true;
+    tbRenderUpdateBackupStep();
     try {
       await tbBackupConfig();
       if (await tbConfirmUpdateBoard()) return;
@@ -1773,6 +1781,7 @@ function tbInitV3() {
       err.tbFriendly = true;
       throw err;
     } finally {
+      tbSavingForUpdate = false;
       tbRenderUpdateBackupStep();
     }
   }));
