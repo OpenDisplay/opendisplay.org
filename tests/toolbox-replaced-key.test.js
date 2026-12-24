@@ -202,3 +202,12 @@ test('the key shown after a claim follows', async () => {
   await e.replaceKey();
   assert.equal(shown(), e.key());
 });
+
+test('it stays when another display that had the same key gets a new one', async () => {
+  const e = await openEditor();
+  e.page.run(`tbOnClaimed('${NAME}', '${KEY}')`);
+  await e.next(claimed('1112131415161718'), 'Configuration read from the device.');
+  await e.replaceKey();
+  assert.notEqual(e.key(), KEY);
+  assert.equal(e.text('tbDoneKeyValue').toLowerCase(), KEY);
+});

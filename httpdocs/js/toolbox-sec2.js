@@ -334,7 +334,7 @@
       const input = uid && root.document.getElementById('f-' + uid + '-encryption_key');
       if (input) { input.value = res.key; input.oninput(); }
     }
-    if (tbClaimedKeyHex === old) tbOnClaimed(deviceName(), res.key);
+    if (tbClaimedKeyHex === old && tbClaimedId === bleLib.device.id) tbOnClaimed(deviceName(), res.key);
     return res;
   }
 

@@ -714,7 +714,7 @@ let lastAutoInstallRedirectKeyHex = null;
 // Firmware 3 (SEC2): the key the claim made (toolbox-sec2.js tbOnClaimed). Shown on the done
 // screen; never put in a link (the BLE Tester reads it from this browser's key store).
 let tbClaimedKeyHex = null;
-let tbClaimedName = '';   // the display that key belongs to
+let tbClaimedName = '', tbClaimedId = null;   // the display that key belongs to
 function addLog(message, type = 'info') {
   const logDisplay = document.getElementById('logDisplay');
   if (!logDisplay) return;
@@ -4409,6 +4409,7 @@ function tbWantsKey() {
 function tbOnClaimed(name, keyHex) {
   tbClaimedKeyHex = keyHex || null;
   tbClaimedName = name;
+  tbClaimedId = bleLib?.device?.id;
   lastAutoInstallRedirectKeyHex = null;
   tbRenderDoneKey();
 }
