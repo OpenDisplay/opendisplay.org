@@ -2742,7 +2742,9 @@ class OpenDisplayBLE {
     const cmd = this.hexToBytes(hexString);
     const commandIdHex = hexString.substring(0, 4);
     const payloadHex = hexString.substring(4);
-    const logPayload = payloadHex.length > 40 ? payloadHex.substring(0, 40) + '...' : payloadHex;
+    // Settings (0041, 0042) hold the key and the Wi-Fi password: the log shows their length only.
+    const shown = /^004[12]$/.test(commandIdHex) ? 0 : 40;
+    const logPayload = payloadHex.length > shown ? payloadHex.substring(0, shown) + '...' : payloadHex;
     this.log(`CMD> ${commandIdHex} Payload: ${logPayload} (${payloadHex.length / 2}B)`, 'info');
     
     await this.sendCommand(cmd);
@@ -2813,6 +2815,11 @@ class OpenDisplayBLE {
     
     // Built-in config read handler
     if (this.configReadState.active && this.handleConfigReadNotification(bytes)) {
+      return;
+    }
+    // Settings that come after the page stopped waiting for them.
+    if (bytes[0] === 0x00 && bytes[1] === 0x40 && bytes.length > 4) {
+      this.log(`BLE< 00 40 ... (${bytes.length}B)`, 'info');
       return;
     }
     

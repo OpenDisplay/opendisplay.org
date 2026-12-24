@@ -2383,7 +2383,6 @@ function exportJsonConfig() {
     config.length_prefixed_packets = raw.sort(comparePacketInstancesById)
       .map((p, i) => ({ id: p.pid, number: p.number ?? (i & 0xFF), body: '0x' + p.raw }));
   }
-  console.log('Exporting config:', config);
   const jsonString = JSON.stringify(config, null, 2);
   const blob = new Blob([jsonString], {type: 'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2646,8 +2645,6 @@ function parseRawBytes(bytes){
   }
   instances = { packets: [] };
   if (slideshowTruncated) instances.slideshowTruncated = true;
-  console.log('Parse result:', result);
-  console.log('Parsed packets:', result.packets);
   for(const p of result.packets){ 
     const idNum = parseInt(p.id,16); 
     if (p.rawLegacy != null || p.rawTail != null) {
@@ -2698,24 +2695,17 @@ function parseRawBytes(bytes){
       continue;
     }
     const inst = {uid:Date.now().toString(36)+Math.random().toString(36).slice(2,6), pid: actualKey, fields:{}};
-    console.log(`Created instance for ${actualKey}:`, inst);
     for(const f of p.fields){ 
-      console.log(`Processing field ${f.name}:`, f);
       if (f.kind === 'utf8') {
         inst.fields[f.name] = f.value;
-        console.log(`Set ${f.name} = (utf8)`);
       } else if (f.hexPayload) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = (hex)`);
       } else if(f.value!=null && typeof f.value !== 'object') {
         inst.fields[f.name] = '0x'+(Number(f.value).toString(16));
-        console.log(`Set ${f.name} = 0x${Number(f.value).toString(16)}`);
       } else if(f.raw) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = ${f.raw.replace(/ /g,'')}`);
       }
     }
-    console.log(`Final instance:`, inst);
     instances.packets.push(inst);
   }
   renderBuilderFromInstances();
