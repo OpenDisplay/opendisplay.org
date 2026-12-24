@@ -5132,8 +5132,8 @@ function initialToolboxMode() {
   const m = getUrlParameter('mode');
   if (m === 'setup' || m === 'update' || m === 'edit') return m;
   const cfg = (getUrlParameter('config') || '').trim();
-  // Coming from the BLE Tester (device + key, no hardware choice): edit that device.
-  if ((getUrlParameter('device') || getUrlParameter('filter')) && !getUrlParameter('driver') && !cfg && !getUrlParameter('simple')) return 'edit';
+  // Coming from the BLE Tester (device + key, no hardware choice): edit that device. The code on a display (setup=) sets it up.
+  if ((getUrlParameter('device') || getUrlParameter('filter')) && !getUrlParameter('setup') && !getUrlParameter('driver') && !cfg && !getUrlParameter('simple')) return 'edit';
   return 'setup';
 }
 const TB_MODE_TEXT = {
