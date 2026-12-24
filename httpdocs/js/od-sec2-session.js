@@ -361,7 +361,7 @@
       const st = this.status;
       if (expectedUid && st?.uidHex !== expectedUid) fail('wrong_uid');
       if (st?.checking) fail('checking', null, reasons[1]);
-      if (st?.locked) fail('locked', null, reasons[2]);
+      if (st?.locked) fail('locked', 'locked', reasons[2]);
       if (st?.claimed) return this.authenticate({ selection: op.selection });
       // Firmware before the Bluetooth claim (3.4.x): its own claim, SEC_CLAIM 0x0055, is retired here.
       if (st && !st.capable) fail('unsupported', 'claim_needs_update', reasons[9]);
@@ -374,7 +374,7 @@
         if (ready[2] === 0x91 && ready.length === 7) {
           const reason = ready[4], wait = S.readU16le(ready, 5);
           if (!reason || reason > 9 || !!wait !== (reason === 8)) fail('malformed');
-          fail('refused', reason === 9 ? 'secure_link_refused' : null, reasons[reason] + (wait ? ' (' + wait + ' s)' : ''));
+          fail('refused', { 2: 'locked', 9: 'secure_link_refused' }[reason] || null, reasons[reason] + (wait ? ' (' + wait + ' s)' : ''));
         }
         if (ready[2] !== 0x90) fail('malformed');
         cc.ready(ready.slice(4));

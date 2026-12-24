@@ -28,6 +28,7 @@
   const txt = k => T.text(k);
   const g = typeof self !== 'undefined' ? self : globalThis;
   const OPEN_IN_TOOLBOX = 'To set up or claim this display, open it in the Toolbox.';
+  const RESET_STEPS = 'The steps: https://opendisplay.org/firmware/upgrade-3.html#factory-reset';
   const CLAIM_MODE_NOTICE = 'This display is in setup (claim mode) and refuses images until setup ends. Try again later.';
   /** parseReadIdent() from od-v3.js when loaded; else the few fields this page needs. */
   function parseIdent(raw) {
@@ -54,7 +55,7 @@
     try { return KS.normKey(new URLSearchParams(g.location.search).get('key') || ''); } catch (e) { return null; }
   }
   async function defaultAsk(ble, again, problem) {
-    const why = problem || (again ? txt('not_authorised') : null);
+    const why = problem || (again ? txt('not_authorised') + ' ' + RESET_STEPS : null);
     const msg = (why ? why + '\n\n' : 'This display is claimed. ') + 'Enter its key (32 hex characters):';
     if (typeof ble.requestKey === 'function') return ble.requestKey(why);
     return typeof g.prompt === 'function' ? g.prompt(msg) : null;
@@ -118,7 +119,7 @@
     const st = sel.status;
     ble.log('Security: SEC2, ' + st.stateName + (st.claimMode ? ', claim mode' : ''), 'info');
     if (st.checking) { ble.log('Checking ownership', 'warning'); return 'failed'; }
-    if (st.locked) { ble.log(txt('locked') + ' ' + OPEN_IN_TOOLBOX, 'error'); return 'failed'; }
+    if (st.locked) { ble.log(txt('locked') + ' ' + RESET_STEPS, 'error'); return 'failed'; }
     if (!st.claimed) { ble.log(OPEN_IN_TOOLBOX, 'info'); return 'open'; }
     // A claimed display in claim mode still needs its key for anything but a new claim (Toolbox).
     const k = urlKey();

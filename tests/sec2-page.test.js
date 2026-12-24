@@ -264,3 +264,20 @@ test('third refusal exhausts the pass, replacement waits for a new link', async 
   assert.equal(await r.secure(), 'sec2');
   assert.equal(r.keyStore.get(NAME).confirmed, S.bytesToHex(KEY));
 });
+
+test('a text that names a factory reset has the address of its steps', async () => {
+  const address = /factory[- ]reset.* https:\/\/opendisplay\.org\/firmware\/upgrade-3\.html#factory-reset$/;
+  // Its key record is damaged: no key opens it.
+  const locked = setup(), status = locked.dev.status();
+  status[3] = S.STATE.LOCKED;
+  locked.dev.status = () => status;
+  assert.equal(await locked.secure(), 'failed');
+  assert.match(locked.logs.at(-1)[1], address);
+  assert.deepEqual(locked.asked, []);
+  // The question after a key that does not fit.
+  const wrong = setup({ kDev: KEY }, { keys: ['ab'.repeat(16)] });
+  let question = '';
+  wrong.ble.requestKey = async why => { question = why; return null; };
+  assert.equal(await Page.secure(wrong.ble, { keyStore: wrong.keyStore, recover: async () => true }), 'failed');
+  assert.match(question, address);
+});

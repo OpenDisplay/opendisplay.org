@@ -95,6 +95,7 @@ function world({ dev, answers = [], href = 'https://opendisplay.org/firmware/too
     function ensureToolboxBleLib() { return bleLib; }
     function addLog(m, t) { __logs.push([t, m]); }
     function tbFlash(m, k) { __flashes.push(m); }
+    function tbShowText(el, text) { el.textContent = text; }
     function toolboxDeviceName() { return bleLib && bleLib.device ? bleLib.device.name : ''; }
     function tbSavedKey(name) { try { return JSON.parse(localStorage.getItem('opendisplay.deviceKeys'))[name] || ''; } catch (e) { return ''; } }
     var v1AuthCalls = 0;
@@ -440,12 +441,18 @@ test('M10: Security > Forget the key asks first; Cancel keeps it, Forget deletes
   const kDev = new Uint8Array(16).fill(0x42);
   const run = async second => {
     const dev = new RefDevice({ uid: S.hexToBytes('0102030405060708'), kDev });
+    let onCancel = 0;
     const w = world({ dev, v1Keys: { [NAME]: S.bytesToHex(kDev) }, answers: [
       () => ({ button: 'forget' }),
-      dlg => { assert.match(dlg.text(), /cannot be brought back/); return { button: second }; }
+      dlg => {
+        assert.match(dlg.text(), /cannot be brought back/);
+        dlg.all().find(x => x.dataset.id === 'cancel').focus = () => { onCancel++; };
+        return { button: second };
+      }
     ] });
     await w.connect();
     await w.TbSec2.securityMenu();
+    assert.equal(onCancel, 1, 'the keyboard starts there, not at the link in the text');
     return w.TbSec2.keyStore().hasAnyKey(NAME);
   };
   assert.equal(await run('cancel'), true, 'Cancel keeps the key');
