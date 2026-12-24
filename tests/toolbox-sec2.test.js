@@ -358,7 +358,7 @@ test('SHOW_KEY on an unclaimed display: the device stores 0; that is explained, 
   const stored = P.sec27Of(dev.config);
   assert.ok(stored && !stored.showKeyOnScreen, 'the device stored the bit as 0');
   assert.ok(w.flashes.some(m => /only while it is claimed/.test(m) && /Nothing failed/.test(m)));
-  assert.equal(w.TbSec2._state().lastStored, null, 'a later write asks again');
+  assert.ok(P.showKeyRequested(blob, w.TbSec2._state().lastStored), 'a later write asks again');
 });
 
 test('H2: the no-recovery warning reads the 0x27 packet, not a byte of the whole config', async () => {

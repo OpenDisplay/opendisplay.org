@@ -476,7 +476,7 @@
         }
       }
       selection.check();
-      wrapWrites();
+      wrapConfig();
       const current = attachLink();
       const res = await current.own(ss => ss.claim(ui, selection));
       ui.close(); ui = null;
@@ -621,17 +621,25 @@
         buttons: [CANCEL, { id: 'ok', label: 'Show the key', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
-    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs.
-    if (st.claimed && P.leavesNoRecovery(P.sec27Of(blob), lastStored ? P.sec27Of(lastStored) : null)) {
+    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs. Only a claimed display keeps a
+    // reset pin that the write leaves out. Null: how it is before the write.
+    const stored27 = lastStored ? P.sec27Of(lastStored) : null;
+    if (P.leavesNoRecovery(P.sec27Of(blob), st.claimed ? stored27 : null) && !P.leavesNoRecovery(null, stored27)) {
       const a = await ask({ title: 'No way back if the key is lost', lines: [txt('no_recovery')],
         buttons: [CANCEL, { id: 'ok', label: 'Switch it off anyway', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
     return blob;
   }
-  function wrapWrites() {
+  /** Sends every read and write of the settings through this module, whoever starts it. */
+  function wrapConfig() {
     if (!bleLib || bleLib._sec2Wrapped) return;
-    const orig = bleLib.writeConfig.bind(bleLib);
+    const orig = bleLib.writeConfig.bind(bleLib), read = bleLib.readConfig.bind(bleLib);
+    bleLib.readConfig = (onComplete, onProgress) => read((bytes, error) => {
+      if (bytes) lastStored = Uint8Array.from(bytes);
+      else if (error && error.noConfig) lastStored = null;
+      if (onComplete) onComplete(bytes, error);
+    }, onProgress);
     const assertSourceIdle = () => {
       if (typeof tbSourcesOperation !== 'undefined' && tbSourcesOperation) {
         throw new Error('Wait for the slideshow source request to finish.');
@@ -658,9 +666,9 @@
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
       const st = link && link.mode === 'sec2' ? (link.session.status || {}) : null;
       if (st && s27 && s27.showKeyOnScreen && (!st.claimed || st.locked)) {
-        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why; the stored state is unknown now.
+        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why.
         addLog(txt('show_key_not_stored'), 'info'); tbFlash(txt('show_key_not_stored'), 'info');
-        lastStored = null;
+        lastStored = P.deviceStoreUnclaimed(blob);
       }
       // reconnect_wait (shared with py-opendisplay) says 3.0 restarts after a config write; Firmware_Unified
       // 5d4a4db reloads the config live instead. Either way, allow at least 30 s for a dropped link.
@@ -675,7 +683,7 @@
   // ---- hooks into the page ----------------------------------------------------------------
   const origOnConnect = typeof ensureAuthenticatedOnConnect === 'function' ? ensureAuthenticatedOnConnect : async () => {};
   root.ensureAuthenticatedOnConnect = async function () {
-    wrapWrites();
+    wrapConfig();
     const r = await onConnect();
     if (r !== 'sec2') return origOnConnect();
   };
