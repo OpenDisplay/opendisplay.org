@@ -2145,7 +2145,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       refresh(true);
       body.addEventListener('change', (e) => {
         const r = e.target.closest('.tb-field');
-        if (r && r.dataset.fieldName === dep) refresh(false);
+        if (r && r.dataset.fieldName === dep) { refresh(false); mark(); onChange(); }
       });
     }
     control.onchange = () => commit(control.value);

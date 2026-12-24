@@ -47,6 +47,17 @@ test('a value that does not fit stays marked when a part is added or removed', a
   assert.deepEqual(e.page.$$('.tb-field').filter(row => row.classList.contains('is-changed')).map(row => row.dataset.fieldName), ['pixel_width']);
 });
 
+test('the mark goes with a board that another manufacturer does not have', async () => {
+  const e = await editor();
+  e.page.run("instances.packets.find(p => p.pid == 2).fields.board_type = '300'; renderEditor()");   // as from an imported file
+  assert.deepEqual([e.marked(), e.canWrite()], [['board_type: Between 0 and 255.'], false]);
+  const manufacturer = e.page.$$('select').find(s => s.id.endsWith('-manufacturer_id'));
+  manufacturer.value = '2';
+  manufacturer.fire('change');
+  manufacturer.closest('.tb-packet').fire('change', { target: manufacturer });   // events do not travel up in the stand-in DOM
+  assert.deepEqual([e.marked(), e.canWrite()], [[], true]);
+});
+
 test('nothing is marked in the settings of any board or panel', async () => {
   const e = await editor(), ids = list => e.page.run(`simpleConfigPresets.${list}.map(p => p.id).join()`).split(',');
   const boards = ids('driverBoards'), panels = ids('displays');
