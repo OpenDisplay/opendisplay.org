@@ -1023,12 +1023,14 @@ async function tbConfirmUntested(entry, panelLabel) {
   });
   return !!ans.ok;
 }
-/** The packets of stored settings. The settings on the page stay as they are. */
+/** The packets of stored settings, none if they are damaged. The settings on the page stay as they are. */
 function tbPacketsOf(bytes) {
   const mine = instances;
   try {
     parseRawBytes(bytes);
     return instances.packets;
+  } catch (e) {
+    return [];
   } finally {
     instances = mine;
     renderEditor();
@@ -1482,15 +1484,17 @@ function tbRenderUpdateBackupStep() {
   tbGateInstallOnBackup();
 }
 /**
- * Before an update: is the picked board the one of the connected display? The installer can't tell, all ESP32-S3
+ * Before an update: is the picked board the one of the display? The installer can't tell, all ESP32-S3
  * boards look the same to it, and with the firmware of another one a display may not start any more. The settings
  * name the board, and firmware 3.1 and later says which build it is. Asks unless one of them agrees with the pick,
  * and selects the board to go on with. Resolves false when the user does not want to go on.
  */
 async function tbConfirmUpdateBoard() {
   const picked = simpleConfigSelections.driverBoard, saved = tbBackupForConnected();
-  if (!picked || !tbConnected()) return true;
-  const packets = saved ? tbPacketsOf(saved.bytes) : instances.from && instances.from.id === bleLib.device.id ? instances.packets : [];
+  // All nRF52840 boards get the same firmware: without Bluetooth, where nothing is known, any of them is right.
+  if (!picked || !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
+  // Without saved settings those that were read from it count, not what was changed in the editor since.
+  const packets = saved ? tbPacketsOf(saved.bytes) : editorBaseline && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
   const { driverBoard: own, display, power } = V3.identifyPreset(packets, simpleConfigPresets);
   const build = board => board.installConfig?.board, runs = tbDeviceIdent?.board;
   let useOwn = !!own && build(own) === build(picked);
@@ -1756,15 +1760,18 @@ function tbInitV3() {
   on('editorBackupBtn', guard(tbBackupConfig));
   on('editorRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('tbUpdateBackupBtn', guard(async () => {
-    await tbBackupConfig();
-    if (!(await tbConfirmUpdateBoard())) {
+    skip.checked = false;   // it was ticked for the display that was connected then
+    try {
+      await tbBackupConfig();
+      if (await tbConfirmUpdateBoard()) return;
       tbLastBackup = null;
       await bleLib.disconnect();
       const err = new Error('Nothing was installed. Go back to pick another board, or press the button again and pick another display in the list.');
       err.tbFriendly = true;
       throw err;
+    } finally {
+      tbRenderUpdateBackupStep();
     }
-    tbRenderUpdateBackupStep();
   }));
   const skip = document.getElementById('tbUpdateSkipBackup');
   if (skip) skip.onchange = guard(async () => {

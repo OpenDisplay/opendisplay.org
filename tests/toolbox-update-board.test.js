@@ -35,7 +35,7 @@ async function toolbox() {
   const radio = { next: null, lists: 0 }, asked = [], answer = { now: 'ok' };
   const page = await loadPage('firmware/toolbox/index.html', { globals: { fetch, radio, asked, answer, scrollTo() {},
     Blob: class { constructor(parts) { this.text = parts.join(''); } },
-    navigator: { userAgent: 'node', serial: {}, bluetooth: { getAvailability: async () => true, addEventListener() {}, requestDevice() {} } },
+    navigator: { userAgent: 'node', serial: {}, usb: {}, bluetooth: { getAvailability: async () => true, addEventListener() {}, requestDevice() {} } },
     MutationObserver: class { observe() {} }, history: { replaceState() {}, pushState() {} } } });
   const settled = async () => { for (let i = 0; i < 20; i++) await page.settled(); };
   await settled();
@@ -67,6 +67,8 @@ async function toolbox() {
       radio.next = { id: 'OD111111', name: 'OD111111', ...display };
       await t.press('tbUpdateBackupBtn');
     },
+    /** Whether "Install without saving" is ticked, and whether an nRF board could be installed now. */
+    allowed: () => [page.$('#tbUpdateSkipBackup').checked, ['Nrf', 'Nrf54'].some(chip => { const button = page.$('#install' + chip + 'Btn'); return button.style.display === 'block' && !button.disabled; })],
     /** The build that the install button would install now, or null. */
     offered() {
       const url = page.$('#firmwareInstallButton').getAttribute('manifest');
@@ -121,8 +123,9 @@ test('no question for a display that runs the firmware of the picked board, also
 });
 
 test('settings that name no board: the page asks if the picked one is right', async () => {
-  for (const [picked, build, questions] of [['ee04', '', 1], ['reterminal-sticky', 's3-n16r8', 1], ['ee04', 's3-n16r8', 0], ['tlsr-tag-20-bwry', '', 1]]) for (const now of ['ok', 'no']) {
-    const t = await toolbox(), settings = t.settings('ee04', false);
+  const damaged = Uint8Array.of(2, 0);
+  for (const [picked, build, questions, stored] of [['ee04', '', 1], ['reterminal-sticky', 's3-n16r8', 1], ['ee04', 's3-n16r8', 0], ['tlsr-tag-20-bwry', '', 1], ['ee04', '', 1, damaged]]) for (const now of ['ok', 'no']) {
+    const t = await toolbox(), settings = stored || t.settings('ee04', false);
     t.answer.now = now;
     await t.update(picked, { build, settings });
     assert.equal(t.asked.length, questions, build);   // a display that runs this firmware already needs no question
@@ -194,11 +197,79 @@ test('from the page of a display: its own board without a question, and never th
 });
 
 test('settings saved on the page of a display count for its update', async () => {
-  const t = await toolbox(), settings = t.settings('ee04');
+  // Without the presets the pins still tell the board of a Sticky; the user picks it on the next page.
+  for (const [board, named, build] of [['ee04', true, 's3-n16r8'], ['reterminal-sticky', false, 's3-n32r8']]) {
+    const t = await toolbox(), settings = t.settings(board, named);
+    t.radio.next = { id: 'OD111111', name: 'OD111111', settings };
+    await t.press('tbStartBleBtn');
+    await t.press('tbHomeBackupBtn');
+    await t.press('tbHomeUpdateBtn');
+    if (!named) await t.pick(board);
+    assert.match(t.page.$('#tbUpdateBackupStatus').textContent, /^Saved \d+ bytes from OD111111\.$/);
+    assert.deepEqual([t.asked.length, t.offered()], [0, build]);
+  }
+});
+
+test('an update without Bluetooth: the page asks if it has not read the settings, and again for the next update', async () => {
+  const t = await toolbox(), settings = t.settings('nrf54l15-xiao');
   t.radio.next = { id: 'OD111111', name: 'OD111111', settings };
   await t.press('tbStartBleBtn');
-  await t.press('tbHomeBackupBtn');
   await t.press('tbHomeUpdateBtn');
-  assert.match(t.page.$('#tbUpdateBackupStatus').textContent, /^Saved \d+ bytes from OD111111\.$/);
-  assert.deepEqual([t.asked.length, t.offered()], [0, 's3-n16r8']);
+  await t.page.run('bleLib.disconnect()');
+  await t.tick('tbUpdateSkipBackup', true);
+  assert.deepEqual([t.asked.length, ...t.allowed()], [0, true, true]);
+
+  t.page.run("setMode('setup'); showScreen('start')");
+  await t.press('tbGoUpdateBtn');
+  await t.pick('nrf54l15-xiao');
+  for (const now of ['no', 'ok']) {
+    t.answer.now = now;
+    await t.tick('tbUpdateSkipBackup', true);
+    assert.match(t.asked.at(-1).text, /^The Toolbox can’t tell which board this display has\. /);
+    assert.deepEqual(t.allowed(), [now === 'ok', now === 'ok']);
+  }
+  t.page.run("setMode('setup'); showScreen('start')");
+  await t.press('tbGoUpdateBtn');
+  await t.press('tbPartsContinueBtn');   // the same board is still picked
+  assert.deepEqual([t.screen(), t.asked.length, ...t.allowed()], ['firmware', 2, false, false]);
+
+  t.page.run("setMode('setup'); showScreen('start')");
+  await t.press('tbGoUpdateBtn');
+  await t.pick('en04');
+  await t.tick('tbUpdateSkipBackup', true);
+  assert.deepEqual([t.asked.length, ...t.allowed()], [2, true, true], 'no question: all nRF52840 boards get the same firmware');
+  await t.press('tbUpdateBackupBtn');   // but the settings of this display are for an nRF54
+  assert.deepEqual([t.asked.at(-1).title, t.board()], ['Which board does OD111111 have?', 'nrf54l15-xiao']);
+});
+
+test('what was allowed for one display does not count for the next one', async () => {
+  for (const next of ['cannot be read', 'has another board']) for (const board of ['nrf54l15-xiao', 'reterminal-sticky']) {
+    const t = await toolbox(), own = t.settings(board), other = t.settings('nrf54lm20-xiao');
+    await t.update(board, { settings: own });
+    await t.tick('tbUpdateSkipBackup', true);
+    assert.deepEqual([t.asked.length, t.allowed()[1], t.offered()], [0, board === 'nrf54l15-xiao', board === 'nrf54l15-xiao' ? null : 's3-n32r8']);
+    await t.page.run('bleLib.disconnect()');
+    t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other };
+    t.answer.now = 'no';
+    await t.press('tbUpdateBackupBtn');
+    assert.deepEqual([t.asked.length, ...t.allowed(), t.offered()], [next === 'cannot be read' ? 0 : 1, false, false, null], next + ' ' + board);
+    assert.deepEqual([t.page.$('#tbUpdateBackupStatus').textContent, t.page.run('tbBackupForConnected()')], ['', null]);
+  }
+});
+
+test('a board that was only chosen in the editor is not the one of the display', async () => {
+  for (const saved of [true, false]) {
+    const t = await toolbox(), settings = t.settings('ee04');
+    t.radio.next = { id: 'OD111111', name: 'OD111111', settings };
+    await t.press('tbStartBleBtn');
+    if (saved) await t.press('tbHomeBackupBtn');
+    await t.press('tbHomeEditBtn');
+    t.page.$('#editorPresetSelect').value = 'reterminal-sticky';
+    t.page.$('#editorPresetSelect').fire('change');
+    t.page.run("setMode('setup', { fromHistory: true }); renderDeviceHome(); showScreen('home', { fromHistory: true })");   // Back
+    await t.press('tbHomeUpdateBtn');
+    assert.deepEqual([t.screen(), t.board(), t.offered()], ['firmware', 'reterminal-sticky', null]);
+    if (saved) await t.press('tbUpdateBackupBtn'); else await t.tick('tbUpdateSkipBackup', true);
+    assert.deepEqual([t.asked.map(question => question.title).join(), t.board(), t.offered()], ['Which board does OD111111 have?', 'ee04', 's3-n16r8']);
+  }
 });

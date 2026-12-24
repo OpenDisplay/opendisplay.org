@@ -3941,8 +3941,6 @@ function resetInstallState() {
   toolboxFirmwareInstalled = false;
   toolboxDeviceConfigured = false;
   installSkipped = false;
-  const skipBackup = document.getElementById('tbUpdateSkipBackup');   // ticked for the board that was picked then
-  if (skipBackup) skipBackup.checked = false;
   updateLeaveWarning();
 }
 function markToolboxFirmwareInstalled(opts) {
@@ -4477,6 +4475,8 @@ function resetSetupFlow() {
   document.getElementById('tbAlmostDone').hidden = true;
   // A backup belongs to the display it was read from: the next device starts without one (M2).
   if (typeof tbLastBackup !== 'undefined') tbLastBackup = null;
+  const skipBackup = document.getElementById('tbUpdateSkipBackup');
+  if (skipBackup) skipBackup.checked = false;
   tbInstalledName = null;
   tbNameWait++;
   if (typeof tbUpdatedName !== 'undefined') tbUpdatedName = null;
@@ -5226,6 +5226,7 @@ function showScreen(name, opts) {
   tbStepLabel = current < 0 || name === 'done' ? '' : 'Step ' + (current + 1) + ' of ' + (order.length - 1);
   if (name === 'settings') updateSettingsScreen();
   if (name === 'firmware') updateFirmwareScreen();
+  else document.getElementById('tbUpdateSkipBackup').checked = false;   // it counts for one display and one board
   placeSetupOptions();
   if (name === 'start') updateStartScreen();
   if (name === 'device') {
@@ -6135,7 +6136,7 @@ function initToolboxUi() {
     const own = presetSelectionFromConfig();   // the board in its settings; without one the next page asks for it
     // Its name can be lost during the install: drop settings saved from another display while it is known.
     if (typeof tbBackupForConnected === 'function') tbLastBackup = tbBackupForConnected();
-    if (own && tbLastBackup) tbLastBackup.board = own.driverBoard.id;
+    if (tbLastBackup) tbLastBackup.board = OpenDisplayV3.identifyPreset(tbPacketsOf(tbLastBackup.bytes), simpleConfigPresets).driverBoard?.id;
     tbDeviceFromLink = !!own;
     setMode('update', { push: true });
     // One history entry for this detour, so Back returns straight to the device's page.
