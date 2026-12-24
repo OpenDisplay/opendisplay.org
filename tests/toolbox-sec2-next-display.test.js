@@ -1,5 +1,5 @@
 // The warnings before a config write ("Show the key", "No way back") compare it with what this page
-// last wrote to the same display. What it wrote to another one must not switch them off.
+// last read from or wrote to the same display. Another display's settings must not switch them off.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,8 +20,8 @@ function config(name, flags) {
   security[0] = 1; security.set(S.hexToBytes(keyOf(name)), 1); security[19] = flags;
   return P.buildBlob([{ number: 0, type: 0x01, body: new Uint8Array(22) }, { number: 0, type: 0x27, body: security }]);
 }
-function display(name, fw) {
-  if (fw !== 2) return new RefDevice({ uid: S.hexToBytes(keyOf(name).slice(16)), kDev: S.hexToBytes(keyOf(name)) });
+function display(name, fw, flags) {
+  if (fw !== 2) return new RefDevice({ uid: S.hexToBytes(keyOf(name).slice(16)), kDev: S.hexToBytes(keyOf(name)), config: flags === undefined ? null : config(name, flags) });
   const dev = new RefDevice({ fw: [2, 7, 0] });
   dev._plaintext = async cmd => (cmd === 0x0043 ? [Uint8Array.of(0x00, 0x43, 2, 7, 0, 0)] : []);
   dev.handlers[0x0041] = () => Uint8Array.of(0x00, 0x41);
@@ -69,6 +69,7 @@ function page(displays) {
         characteristic: { properties: { writeWithoutResponse: true }, writeValueWithResponse: send, writeValueWithoutResponse: send } });
       await vm.runInContext('ensureAuthenticatedOnConnect()', ctx);
     },
+    read: () => new Promise((resolve, reject) => ble.readConfig((bytes, error) => (error ? reject(error) : resolve(Uint8Array.from(bytes))))),
     async write(blob) { asked.length = 0; await ble.writeConfig(blob); return [...asked]; }
   };
 }
@@ -95,4 +96,33 @@ test('the same display is not asked again after a reconnect', async () => {
   assert.deepEqual(await p.write(config('OD00000A', SHOW_KEY_ON_SCREEN)), [SHOW]);
   await p.connect('OD00000A');
   assert.deepEqual(await p.write(config('OD00000A', SHOW_KEY_ON_SCREEN)), []);
+});
+
+test('settings read from the display and written back ask nothing: only what is newly switched on does', async () => {
+  for (const [flag, question] of [[SHOW_KEY_ON_SCREEN, SHOW], [NO_RESET_PATTERN, NO_WAY_BACK]]) {
+    const p = page({ OD00000A: display('OD00000A', 3, flag) });
+    await p.connect('OD00000A');
+    assert.deepEqual(await p.write(await p.read()), []);
+    assert.deepEqual(await p.write(config('OD00000A', 0)), []);
+    await p.read();
+    assert.deepEqual(await p.write(config('OD00000A', flag)), [question]);
+    assert.deepEqual(await p.write(config('OD00000A', flag)), [], 'once is enough');
+  }
+});
+
+test('a display that has lost its settings asks again', async () => {
+  const dev = display('OD00000A', 3, SHOW_KEY_ON_SCREEN), p = page({ OD00000A: dev });
+  await p.connect('OD00000A');
+  await p.read();
+  dev.handlers[0x0040] = () => Uint8Array.of(0xff, 0x40, 0, 0);   // nothing stored
+  await assert.rejects(p.read(), { noConfig: true });
+  assert.deepEqual(await p.write(config('OD00000A', SHOW_KEY_ON_SCREEN)), [SHOW]);
+});
+
+test('the way back is switched off before the display is claimed: the question comes then', async () => {
+  const p = page({ OD00000A: new RefDevice({ uid: S.hexToBytes(keyOf('OD00000A').slice(16)) }) });
+  await p.connect('OD00000A');
+  assert.deepEqual(await p.write(config('OD00000A', 0)), []);
+  assert.deepEqual(await p.write(config('OD00000A', NO_RESET_PATTERN)), [NO_WAY_BACK]);
+  assert.deepEqual(await p.write(config('OD00000A', NO_RESET_PATTERN)), []);
 });
