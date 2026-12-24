@@ -1021,7 +1021,9 @@ async function readDeviceConfig(onProgress) {
     }
     addLog('Config read failed: ' + (error && error.message ? error.message : error), 'error');
     // Only "nothing stored" may lead to a new setup: it replaces all settings of the display.
-    return error && error.noConfig ? 'empty' : 'error';
+    if (!error || !error.noConfig) return 'error';
+    tbOwnSettings = null;
+    return 'empty';
   }
 }
 async function editorReadConfig() {
@@ -1663,9 +1665,16 @@ function editorSnapshot(inst) {
 // What the display has stored, while "Set it up again for different hardware" makes new settings for it: Back shows it again.
 let tbOwnSettings = null;
 function tbPutSettingsAside() {
-  tbOwnSettings = { instances, editorBaseline };
+  tbOwnSettings = { instances, editorBaseline, hardware: { ...simpleConfigSelections } };
   instances = { packets: [] };
   editorBaseline = null;
+}
+function tbTakeSettingsBack() {
+  const { driverBoard, display, power } = tbOwnSettings.hardware;
+  ({ instances, editorBaseline } = tbOwnSettings);
+  document.getElementById('powerSelect').value = '';
+  handlePowerChange();
+  applySimpleSelection({ driverBoardId: driverBoard?.id, displayId: display?.id, powerId: power?.id });
 }
 function editorMarkClean() {
   tbOwnSettings = null;   // read or written just now: what was put aside is out of date
@@ -5307,7 +5316,7 @@ window.addEventListener('popstate', (e) => {
     return;
   }
   if (st.tbScreen === 'home') {
-    if (tbOwnSettings && tbOwnSettings.instances.from?.id === bleLib.device?.id) ({ instances, editorBaseline } = tbOwnSettings);
+    if (tbOwnSettings && tbOwnSettings.instances.from?.id === bleLib.device?.id) tbTakeSettingsBack();
     tbOwnSettings = null;
     renderDeviceHome();
   } else if (tbScreen === 'home' && tbScreenNeedsConnection(st.tbScreen)) tbPutSettingsAside();   // forward to the new setup

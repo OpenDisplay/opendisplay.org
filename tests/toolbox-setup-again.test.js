@@ -28,8 +28,11 @@ const LIBRARY = `OpenDisplayBLE = class {
   async delay() {}
 }; ensureAuthenticatedOnConnect = async () => {}; tbAskMigration = async () => ({ ok: true });`;
 
-/** The Toolbox with OD111111 connected: an EE04 called "Kitchen", with Wi-Fi. OD222222 is an EE05 called "Office". */
-async function connected() {
+/**
+ * The Toolbox with OD111111 connected: an EE04 called "Kitchen", with Wi-Fi. Unless `named`, its settings do not say
+ * which hardware it has. OD222222 is an EE05 called "Office".
+ */
+async function connected(named = true) {
   const radio = { next: '', stored: {} }, visits = [];
   let at = 0, popstate;
   const page = await loadPage('firmware/toolbox/index.html', { globals: { fetch, radio, scrollTo() {}, MutationObserver: class { observe() {} },
@@ -42,14 +45,15 @@ async function connected() {
   page.$('#tbStartOptions').prepend = () => {};
   page.run("document.querySelector = steps => steps.split(' ').reduce((at, step) => at && at.querySelector(step), document.body)");
   page.run(LIBRARY);
-  const settingsOf = (board, name) => page.run(`applySimpleSelection({ driverBoardId: '${board}', displayId: 'ep75-800x480', powerId: 'battery-2000' });
+  const settingsOf = (board, name, named = true) => page.run(`applySimpleSelection({ driverBoardId: '${board}', displayId: 'ep75-800x480', powerId: 'battery-2000' });
     instances = { packets: [] }; mergeSimpleConfigToFull(); instances.packets.find(p => p.pid == 44).fields.friendly_name = '${name}';
+    if (!${named}) for (const part of ['driver', 'display', 'power']) instances.packets.find(p => p.pid == 2).fields['simple_config_' + part + '_index'] = '0';
     instances.packets.push({ pid: '38', fields: { ssid: '${name}Net', password: 'secret', encryption_type: '0x3' } }); Uint8Array.from(collectPacketBytes())`);
-  radio.stored = { OD111111: settingsOf('ee04', 'Kitchen'), OD222222: settingsOf('ee05', 'Office') };
-  page.run('clearBuilder(); simpleConfigSelections = {}');
+  radio.stored = { OD111111: settingsOf('ee04', 'Kitchen', named), OD222222: settingsOf('ee05', 'Office') };
+  page.run("clearBuilder(); document.getElementById('powerSelect').value = ''; handlePowerChange(); applySimpleSelection({})");
   const nameField = () => page.$$('input').find(i => i.id.endsWith('-friendly_name'));
   const t = {
-    page, settled,
+    page, radio, settled,
     screen: () => page.run('tbScreen'),
     async press(id) { assert.equal(page.$('#' + id).disabled, false, id); page.$('#' + id).click(); await settled(); },
     /** Back and forward in the browser, by this many pages. */
@@ -63,10 +67,11 @@ async function connected() {
       await t.press('tbPartsContinueBtn');
       assert.equal(t.screen(), 'settings');
     },
-    /** What the page of the display says, and the board a firmware update from there is for. */
+    /** What the page of the display says, and the hardware a firmware update or a new setup from there starts with. */
     home() {
       assert.equal(t.screen(), 'home');
-      return { title: page.$('#tbHomeTitle').textContent, facts: page.$('#tbHomeFacts').textContent, board: page.run('simpleConfigSelections.driverBoard?.id') };
+      const chosen = ['driverBoardSelect', 'displaySelect', 'powerSelect'].map(id => page.$('#' + id).value);
+      return { title: page.$('#tbHomeTitle').textContent, facts: page.$('#tbHomeFacts').textContent, board: page.run('simpleConfigSelections.driverBoard?.id'), chosen };
     },
     /** The editor, opened from the page of the display, and back again. */
     async editor() {
@@ -81,8 +86,8 @@ async function connected() {
 }
 
 test('Back shows the settings of the display again, right away and after other hardware was chosen', async () => {
-  for (const chosen of [false, true]) {
-    const t = await connected();
+  for (const named of [true, false]) for (const chosen of [false, true]) {
+    const t = await connected(named);
     const before = t.home();
     assert.match(before.facts, /KitchenNet/);
     await t.press('tbHomeResetupBtn');
@@ -126,14 +131,37 @@ test('the settings of one display are not shown for the next one', async () => {
   assert.equal((await t.editor()).name, 'Office');
 });
 
-test('nor when the history leads to the page of a display while another one is connected', async () => {
+test('nor when the history leads to the page of a display while one without settings is connected', async () => {
+  for (const next of ['OD333333', 'OD111111']) {   // another one, and the same one after a reset
+    const t = await connected();
+    await t.press('tbHomeResetupBtn');
+    await t.choose('ee04', 'ep75-800x480');
+    t.page.run('bleLib.disconnect()'); await t.settled();
+    await t.go(-1);
+    assert.equal(t.screen(), 'start');
+    t.radio.stored = {};
+    await t.connect(next, 'device');
+    await t.go(-2);
+    assert.doesNotMatch(t.home().facts, /KitchenNet/);
+  }
+});
+
+test('nor for another display that was connected in the editor', async () => {
   const t = await connected();
   await t.press('tbHomeResetupBtn');
-  await t.choose('ee04', 'ep75-800x480');
+  t.page.run("setMode('edit')");
   t.page.run('bleLib.disconnect()'); await t.settled();
-  await t.go(-1);
-  assert.equal(t.screen(), 'start');
-  await t.connect('OD333333', 'device');   // it has no settings
-  await t.go(-2);
+  t.radio.next = 'OD222222';
+  await t.press('connectbutton');
+  assert.equal(t.page.run('bleLib.device.name'), 'OD222222');
+  while (t.screen() !== 'home') await t.go(-1);
   assert.doesNotMatch(t.home().facts, /KitchenNet/);
+});
+
+test('Back and forward between the page of a display and its update keep the settings', async () => {
+  const t = await connected(), packets = () => t.page.run('instances.packets.length'), all = packets();
+  await t.press('tbHomeUpdateBtn');
+  await t.go(-1);
+  await t.go(1);
+  assert.deepEqual([t.screen(), packets()], ['firmware', all]);
 });
