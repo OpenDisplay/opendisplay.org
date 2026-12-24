@@ -120,6 +120,15 @@ test('a reset pin that is left out stays a way back only on a claimed display', 
   }
 });
 
+test('an unclaimed display stores all but the request to show the key: only that is asked again', async () => {
+  const p = page({ OD00000A: new RefDevice({ uid: S.hexToBytes(keyOf('OD00000A').slice(16)) }) });
+  await p.connect('OD00000A');
+  for (const asked of [[SHOW, NO_WAY_BACK], [SHOW]]) {
+    assert.deepEqual(await p.write(config('OD00000A', SHOW_KEY_ON_SCREEN | NO_RESET_PATTERN)), asked);
+  }
+  assert.deepEqual(await p.write(config('OD00000A', NO_RESET_PATTERN)), []);
+});
+
 test('a display that has lost its settings asks again', async () => {
   const dev = display('OD00000A', 3, SHOW_KEY_ON_SCREEN), p = page({ OD00000A: dev });
   await p.connect('OD00000A');

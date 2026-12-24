@@ -663,9 +663,9 @@
       const s27 = P.sec27Of ? P.sec27Of(blob) : null;
       const st = link && link.mode === 'sec2' ? (link.session.status || {}) : null;
       if (st && s27 && s27.showKeyOnScreen && (!st.claimed || st.locked)) {
-        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why; the stored state is unknown now.
+        // Stored as 0 (rev 5 § 10.3): not a failed write. Tell why.
         addLog(txt('show_key_not_stored'), 'info'); tbFlash(txt('show_key_not_stored'), 'info');
-        lastStored = null;
+        lastStored = P.deviceStoreUnclaimed(blob);
       }
       // reconnect_wait (shared with py-opendisplay) says 3.0 restarts after a config write; Firmware_Unified
       // 5d4a4db reloads the config live instead. Either way, allow at least 30 s for a dropped link.
