@@ -1498,12 +1498,13 @@ function tbRenderUpdateBackupStep() {
  */
 async function tbConfirmUpdateBoard() {
   const picked = simpleConfigSelections.driverBoard, saved = tbBackupForConnected();
-  // All nRF52840 boards get the same firmware: without Bluetooth, where nothing is known, any of them is right.
-  if (!picked || !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
+  if (!picked) return true;
   // Without saved settings those that were read from it count, not what was changed in the editor since.
   const packets = saved ? tbPacketsOf(saved.bytes, saved.meta) : editorBaseline && !tbReadDamaged && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
   const { driverBoard: own, display, power } = V3.identifyPreset(packets, simpleConfigPresets);
   const build = board => board.installConfig?.board, runs = tbDeviceIdent?.board;
+  // All nRF52840 boards get the same firmware: without Bluetooth and with nothing known, any of them is right.
+  if (!own && !runs && !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
   let useOwn = !!own && build(own) === build(picked);
   if (!useOwn && (!runs || runs !== build(picked))) {
     const name = toolboxDeviceName() || 'this display';
@@ -1787,7 +1788,8 @@ function tbInitV3() {
   }));
   const skip = document.getElementById('tbUpdateSkipBackup');
   if (skip) skip.onchange = guard(async () => {
-    skip.checked = skip.checked && (!!tbBackupForUpdate() || await tbConfirmUpdateBoard());
+    const allowed = !skip.checked || !!tbBackupForUpdate() || await tbConfirmUpdateBoard();
+    if (!allowed) skip.checked = false;   // it stays as it is now: the step can be left while the question is open
     tbGateInstallOnBackup();
   });
   on('tbDoneRestoreBtn', () => tbRestoreAfterUpdate(document.getElementById('tbDoneText').textContent));

@@ -28,7 +28,7 @@ const LIBRARY = `OpenDisplayBLE = class {
   async readFirmwareVersion(done) { const [major, minor, patch] = this.device.version || [3, 4, 0]; done({ major, minor, patch }); }
   readConfig(done) { this.device.reading?.(); if (this.device.settings) done(this.device.settings, null); else done(null, new Error('Config read timed out')); }
 }; ensureAuthenticatedOnConnect = async () => {};
-tbAskMigration = async question => { asked.push(JSON.parse(JSON.stringify(question))); return { ok: answer.now === 'ok', alt: answer.now === 'alt' }; };`;
+tbAskMigration = async question => { asked.push(JSON.parse(JSON.stringify(question))); answer.meanwhile?.(); return { ok: answer.now === 'ok', alt: answer.now === 'alt' }; };`;
 
 /** The Toolbox on its start page. `answer.now`: what the user says to the questions, which are kept in `asked`. */
 async function toolbox() {
@@ -192,6 +192,16 @@ test('settings that cannot be read: the page asks before an install without savi
   }
 });
 
+test('a yes to a question that is older than the step allows nothing', async () => {
+  const t = await toolbox();
+  await t.update('reterminal-sticky', {});
+  t.answer.meanwhile = () => t.page.run("showScreen('device')");   // Back while the question is open
+  await t.tick('tbUpdateSkipBackup', true);
+  assert.equal(t.asked.length, 1);
+  await t.pick('ee04');
+  assert.deepEqual([t.page.$('#tbUpdateSkipBackup').checked, t.offered()], [false, null]);
+});
+
 test('settings that are still on the page from another display do not count', async () => {
   const t = await toolbox(), settings = t.settings('ee04');
   t.radio.next = { id: 'OD222222', name: 'OD222222', settings };
@@ -245,6 +255,11 @@ test('an update without Bluetooth: the page asks if it has not read the settings
   await t.page.run('bleLib.disconnect()');
   await t.tick('tbUpdateSkipBackup', true);
   assert.deepEqual([t.asked.length, ...t.allowed()], [0, true, true]);
+  t.page.run("showScreen('device')");   // Back, and a board with another chip
+  await t.pick('en04');
+  t.answer.now = 'no';
+  await t.tick('tbUpdateSkipBackup', true);
+  assert.deepEqual([t.asked.at(-1).title, ...t.allowed()], ['Which board does OD111111 have?', false, false], 'the page has read what it is');
 
   t.page.run("setMode('setup'); showScreen('start')");
   await t.press('tbGoUpdateBtn');
@@ -258,13 +273,13 @@ test('an update without Bluetooth: the page asks if it has not read the settings
   t.page.run("setMode('setup'); showScreen('start')");
   await t.press('tbGoUpdateBtn');
   await t.press('tbPartsContinueBtn');   // the same board is still picked
-  assert.deepEqual([t.screen(), t.asked.length, ...t.allowed()], ['firmware', 2, false, false]);
+  assert.deepEqual([t.screen(), t.asked.length, ...t.allowed()], ['firmware', 3, false, false]);
 
   t.page.run("setMode('setup'); showScreen('start')");
   await t.press('tbGoUpdateBtn');
   await t.pick('en04');
   await t.tick('tbUpdateSkipBackup', true);
-  assert.deepEqual([t.asked.length, ...t.allowed()], [2, true, true], 'no question: all nRF52840 boards get the same firmware');
+  assert.deepEqual([t.asked.length, ...t.allowed()], [3, true, true], 'no question: all nRF52840 boards get the same firmware');
   await t.press('tbUpdateBackupBtn');   // but the settings of this display are for an nRF54
   assert.deepEqual([t.asked.at(-1).title, t.board()], ['Which board does OD111111 have?', 'nrf54l15-xiao']);
 });
