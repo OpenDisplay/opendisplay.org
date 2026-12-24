@@ -337,7 +337,7 @@
           </div>
           <div class="wifi-field">
             <label for="wifiPasswordInput">Password</label>
-            <input type="password" id="wifiPasswordInput" autocomplete="new-password" spellcheck="false" placeholder="Leave empty for open networks" aria-describedby="wifiPasswordError" />
+            <input type="password" id="wifiPasswordInput" autocomplete="new-password" spellcheck="false" placeholder="Wi-Fi password" aria-describedby="wifiPasswordError" />
             <p class="tb-field__error" id="wifiPasswordError" role="alert"></p>
           </div>
           <label class="button-feedback-check" style="display: flex;">
@@ -3323,7 +3323,6 @@ function getWifiConfigFromUi() {
   const password = (passEl && passEl.value) || '';
   let encType = encEl ? parseInt(encEl.value, 10) : 3;
   if (!Number.isFinite(encType)) encType = 3;
-  if (!password && encType !== 0) encType = 0;
   return {
     ssid: ssid,
     password: password,
@@ -4307,8 +4306,13 @@ async function startSimpleAutoInstall() {
     showScreen('device');
     return;
   }
-  if (!tbSharedConfig && (!validateWifiUi() || !validateFindMyUi())) {
-    document.getElementById('configOptionsFold').open = true;
+  const optionsOk = () => !!tbSharedConfig || (validateWifiUi() && validateFindMyUi());
+  if (!optionsOk()) {
+    // After an install over USB the options are on the page before this one: show them here, below the message.
+    const options = document.getElementById('configOptionsFold'), here = document.getElementById('toolboxStep3');
+    if (options.parentNode !== here) here.appendChild(options);
+    options.open = true;
+    optionsOk();   // puts the cursor into the field, now that it can be seen
     return;
   }
   configureRunning = true;
