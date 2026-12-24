@@ -97,6 +97,26 @@ test('no question when the settings of the display could not be read', async () 
   }
 });
 
+test('after a lost link nothing is sent before the settings are read again', async () => {
+  const { page, sent, send } = await connected();
+  let settings;
+  const { isConnected, readFirmwareVersion, parseConfigBytes, sendCanvasToDisplay } = page.run('bleLib');
+  page.run('window').OpenDisplayBrowser = { ensureWebBluetoothAvailable: async () => true };
+  page.run('bleLib = null; OpenDisplayBLE.prototype.connect = async () => {}; connectBLE()');
+  await page.settled();
+  const ble = Object.assign(page.run('bleLib'), { isConnected, readFirmwareVersion, parseConfigBytes, sendCanvasToDisplay, readConfig: done => { settings = done; } });
+  ble.onConnect();
+  settings([0], null);
+  ble.onDisconnect();   // and it connects by itself again
+  await send();
+  ble.onConnect();
+  await send();
+  assert.deepEqual(sent, []);
+  settings([0], null);
+  await send();
+  assert.equal(sent.length, 1);
+});
+
 test('nothing is sent before the settings of the display are read', async () => {
   const { page, asked, sent, send, set, design } = await connected(), ble = page.run('bleLib');
   let connect, settings;

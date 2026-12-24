@@ -4002,6 +4002,7 @@
             loadConfigFromBLE();
           },
           onDisconnect: () => {
+            settingsPending = true;
             addBLELog('Device disconnected.', 'info');
             setBLEStatus("Disconnected", false);
             connectButton.textContent = 'Connect';
