@@ -1456,6 +1456,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 return;
             }
             for (const m of deviceDriveModes.modes) {
+                if (m.internal) continue;
                 const opt = document.createElement('option');
                 opt.value = String(m.modeIndex);
                 opt.textContent = `${m.name} — ${m.colours === null ? '?' : m.colours} colours, `

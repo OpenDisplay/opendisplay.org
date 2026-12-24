@@ -701,8 +701,8 @@
     /**
      * Fill the Drive Mode selector from a parsed device config.
      *
-     * Every mode the device declares is listed, including ones that cannot be
-     * uploaded to yet -- a multi-pass mode with no measured palette is shown
+     * Every mode the device declares for pictures is listed, including ones that
+     * cannot be uploaded to yet -- a multi-pass mode with no measured palette is shown
      * disabled with the reason, rather than hidden, so an uncalibrated panel
      * looks uncalibrated instead of looking like it has fewer modes.
      *
@@ -725,6 +725,7 @@
         return;
       }
       for (const m of deviceDriveModes.modes) {
+        if (m.internal) continue;
         const opt = document.createElement('option');
         opt.value = String(m.modeIndex);
         const colours = m.colours === null ? '?' : m.colours;

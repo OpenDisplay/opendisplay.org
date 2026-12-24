@@ -4783,6 +4783,13 @@ class OpenDisplayBLE {
       // 2-bit codes pack as BWRY pass frames, 3-bit codes (Spectra 6) as the display's own 4 bpp
       // frame per pass; 4-bit codes are single-pass IT8951 palettes.
       const multiOk = !!cal && (cal.codeBits === 2 || cal.codeBits === 3);
+      // A mode without a sequence draws with the waveform lut_slot[0] of a built-in controller
+      // (NATIVE_WAVEFORMS in od-v3.js).
+      const waveform = seqLen === 0 ? d[19] : null;
+      // Modes for the firmware alone, a picture sent with one is not shown: 'partial' (a reserved
+      // name) takes two pictures, the old and the new one, waveform 0 only clears the panel, and
+      // 0xFE only tells the display what it shows.
+      const internal = name.toLowerCase() === 'partial' || waveform === 0 || waveform === 0xFE;
       out.modes.push({
         experimental: (modeFlags & 0x01) !== 0, area: (modeFlags & 0x02) !== 0, fastFlag: (modeFlags & 0x04) !== 0,
         holdMask: rawHold === 0xFF ? 0 : rawHold, heldKCode: rawHeldK === 0xFF ? null : rawHeldK,
@@ -4794,12 +4801,14 @@ class OpenDisplayBLE {
         palette: cal,
         // Colour count is a property of the PALETTE, not of the pass count --
         // 3 passes give 64 possible code triples, of which a measured palette
-        // uses far fewer. Fall back to the pass-count hint only when unmeasured.
-        colours: cal ? cal.codes.length : (passes > 1 ? null : 4),
+        // uses far fewer. An unmeasured single-pass mode has those of its scheme (below),
+        // except DU4 (7): four of the 16 greys.
+        colours: cal ? cal.codes.length : waveform === 7 ? 4 : null,
+        internal,
         // A multi-pass mode without a measured palette cannot be uploaded to:
         // the per-unit colours would have to be guessed. Nor can one whose palette has
         // 3-bit codes (Spectra 6): encodeCanvasMultipass packs 2-bit pass frames only.
-        uploadable: passes === 1 || multiOk,
+        uploadable: !internal && (passes === 1 || multiOk),
         needs: passes === 1 || multiOk ? null
           : (cal ? cal.codeBits + '-bit codes (not supported here yet)' : 'needs calibration')
       });
@@ -4807,8 +4816,13 @@ class OpenDisplayBLE {
     // The display's standard mode cannot draw the frame of a mode with a colour scheme of its own
     // ("gray4" on a black and white display).
     const display = this.extractDisplayConfig(parsedConfig);
+    const schemeColours = { 0: 2, 1: 3, 2: 3, 3: 4, 4: 6, 5: 4, 6: 16, 7: 7, 8: 6 };
     for (const m of out.modes) {
       m.ownScheme = !!display && m.colorScheme !== 0xFF && m.colorScheme !== this.baseColorScheme(display.colorScheme);
+      if (m.colours === null && m.passes === 1) {
+        const scheme = m.colorScheme !== 0xFF ? m.colorScheme : display && this.baseColorScheme(display.colorScheme);
+        m.colours = schemeColours[scheme] ?? null;
+      }
     }
     out.modes.sort((a, b) => a.modeIndex - b.modeIndex);
     return out;
