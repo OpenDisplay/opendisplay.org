@@ -2064,8 +2064,8 @@ class OpenDisplayBLE {
     const encryptedData = ciphertext.slice(18, ciphertext.length - 12);
     const tag = ciphertext.slice(ciphertext.length - 12);
     
-    // Debug: log nonce and session info
-    const nonceHex = Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
+    // Debug: log nonce and session info. If settings came without encryption, these are their first bytes.
+    const nonceHex = header[0] === 0x00 && header[1] === 0x40 ? '...' : Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
     const sessionIdHex = Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ');
     this.log(`Decrypting response: nonce=${nonceHex}, sessionId=${sessionIdHex}`, 'info');
     
@@ -2138,7 +2138,7 @@ class OpenDisplayBLE {
     
     // Verify session_id matches
     if (!this.constantTimeCompare(nonceSessionId, this.encryptionSession.sessionId)) {
-      this.log(`Replay check: Session ID mismatch (nonce=${Array.from(nonceSessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')}, expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
+      this.log(`Replay check: Session ID mismatch (expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
       return false;
     }
     

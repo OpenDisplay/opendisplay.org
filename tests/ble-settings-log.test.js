@@ -52,6 +52,14 @@ for (const file of ['js/ble-common.js', 'firmware/rollback/js/ble-common.js']) {
     assert.match(log.join('\n'), /\(204B\)/);
   });
 
+  test(`${file}: so are settings that come without encryption while the page expects them encrypted`, async () => {
+    const { ble, log, says } = connected(file);
+    Object.assign(ble.encryptionSession, { authenticated: true, sessionKey: {}, sessionId: new Uint8Array(8) });
+    await says(0x00, 0x40, 0x01, 0x00, ...settings(200));
+    assert.doesNotMatch(log.join('\n'), /a7/i);
+    assert.match(log.join('\n'), /Session ID mismatch[^]*\(204B\)/);
+  });
+
   test(`${file}: other commands and answers are in the log as before`, async () => {
     const { ble, log, says } = connected(file);
     await ble.sendHexCommand('0053' + 'a7'.repeat(30));
