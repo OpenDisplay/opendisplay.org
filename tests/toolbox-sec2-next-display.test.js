@@ -110,6 +110,16 @@ test('settings read from the display and written back ask nothing: only what is 
   }
 });
 
+test('a reset pin that is left out stays a way back only on a claimed display', async () => {
+  const unclaimed = new RefDevice({ uid: S.hexToBytes(keyOf('OD00000A').slice(16)) });
+  for (const [device, asked] of [[unclaimed, [NO_WAY_BACK]], [display('OD00000A'), []]]) {
+    const p = page({ OD00000A: device });
+    await p.connect('OD00000A');
+    assert.deepEqual(await p.write(config('OD00000A', NO_RESET_PATTERN | RESET_PIN_ENABLED)), []);
+    assert.deepEqual(await p.write(config('OD00000A', NO_RESET_PATTERN)), asked);
+  }
+});
+
 test('a display that has lost its settings asks again', async () => {
   const dev = display('OD00000A', 3, SHOW_KEY_ON_SCREEN), p = page({ OD00000A: dev });
   await p.connect('OD00000A');

@@ -618,9 +618,10 @@
         buttons: [CANCEL, { id: 'ok', label: 'Show the key', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
     }
-    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs. Null: how it is before the write.
+    // leavesNoRecovery() takes the 0x27 bodies (parsed), not whole config blobs. Only a claimed display keeps a
+    // reset pin that the write leaves out. Null: how it is before the write.
     const stored27 = lastStored ? P.sec27Of(lastStored) : null;
-    if (P.leavesNoRecovery(P.sec27Of(blob), stored27) && !P.leavesNoRecovery(null, stored27)) {
+    if (P.leavesNoRecovery(P.sec27Of(blob), st.claimed ? stored27 : null) && !P.leavesNoRecovery(null, stored27)) {
       const a = await ask({ title: 'No way back if the key is lost', lines: [txt('no_recovery')],
         buttons: [CANCEL, { id: 'ok', label: 'Switch it off anyway', primary: true }] });
       if (a !== 'ok') { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
