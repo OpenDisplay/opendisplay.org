@@ -450,6 +450,67 @@
     return problems;
   }
 
+  // ---- secrets that stay in the display ---------------------------------------
+  // From READ_IDENT level 11 on a display does not return its Wi-Fi password and its Find My keys: they
+  // read as 0, and one bit each says which of them it stores. Written back like that, it keeps them. Its
+  // Wi-Fi password may have up to 61 bytes: `password` (32), then `password_ext`, the last 29 of the packet.
+  const SECRETS_LEVEL = 11, WIFI_PASSWORD = 32, WIFI_PASSWORD_EXT = 131, WIFI_SIZE = 160;
+  const STAYING = {
+    0x26: { set: WIFI_PASSWORD_EXT, fields: [['password', WIFI_PASSWORD, 32]] },
+    0x2D: { set: 3, fields: [['eik', 8, 32], ['net_a_adv_key', 40, 28], ['advertisement_key', 76, 20]] }
+  };
+  /** The names of the secrets in this packet body that the display stores but did not return. */
+  function storedSecrets(id, body) {
+    const s = STAYING[id], b = body instanceof Uint8Array ? body : hexToBytes(body);
+    if (!s || b.length <= s.set) return [];
+    return s.fields.filter(([, at, size], i) => (b[s.set] >> i & 1) && b.subarray(at, at + size).every(v => !v)).map(f => f[0]);
+  }
+  /** The same for one field of a packet in the editor model. */
+  function secretStored(p, name) {
+    const f = p.fields || {}, pid = String(p.pid);
+    if (pid === '38' && name === 'password') return !f.password && hexToBytes(f.reserved)[WIFI_PASSWORD_EXT - 65] === 1;
+    const bit = pid === '45' ? STAYING[0x2D].fields.findIndex(x => x[0] === name) : -1;
+    return bit >= 0 && !nonzeroHex(f[name]) && !!(num(f.reserved0) >> bit & 1);
+  }
+  /** The Wi-Fi fields of a JSON file: py-opendisplay has a name for the sign, which belongs into `reserved`. */
+  function takePasswordStored({ password_stored: stored, ...fields }) {
+    if (stored !== '1') return fields;
+    const reserved = new Uint8Array(WIFI_SIZE - 65);
+    reserved.set(hexToBytes(String(fields.reserved || '').replace(/^0x/i, '')).subarray(0, reserved.length));
+    reserved[WIFI_PASSWORD_EXT - 65] = 1;
+    return { ...fields, reserved: bytesToHex(reserved) };
+  }
+  /** The body of a written packet as the display returns it: what it stores without returning it is 0. */
+  function asReturned(p, back) {
+    const a = hexToBytes(p.body), b = hexToBytes(back.body), s = STAYING[p.id];
+    if (a.length !== b.length || a.length <= s.set) return p.body;
+    const kept = storedSecrets(p.id, b);
+    for (const [name, at, size] of s.fields) if (kept.includes(name)) a.fill(0, at, at + size);
+    if (p.id === 0x26 && kept.length) a.fill(0, WIFI_PASSWORD_EXT);
+    if (p.id === 0x2D || kept.length) a[s.set] = b[s.set];
+    return bytesToHex(a);
+  }
+  /** How many bytes of a text a settings field takes. The Wi-Fi name and password need no zero byte at the end. */
+  function textMax(f, ident) {
+    const size = num(f.size);
+    if (f.name === 'password' && ident && ident.protoMinor >= SECRETS_LEVEL) return 61;
+    return f.type === 'text' ? size - 1 : size;
+  }
+  /** All bytes of a Wi-Fi password that fills its 32 bytes at `at`. */
+  function longWifiPassword(bytes, at) {
+    const ext = at - WIFI_PASSWORD + WIFI_PASSWORD_EXT;
+    const all = Uint8Array.from([...bytes.slice(at, at + 32), ...bytes.slice(ext, ext + 29)]);
+    return all.includes(0) ? all.slice(0, all.indexOf(0)) : all;
+  }
+  /** Put what follows the first 32 bytes of the password into a 0x26 body. An empty one leaves the sign of a read. */
+  function putLongWifiPassword(body, password) {
+    const rest = new TextEncoder().encode(password || '').slice(32);
+    const sign = !password && body[WIFI_PASSWORD_EXT] === 1;
+    for (let i = 0; i < WIFI_SIZE - WIFI_PASSWORD_EXT; i++) body[WIFI_PASSWORD_EXT + i] = rest[i] || 0;
+    if (sign) body[WIFI_PASSWORD_EXT] = 1;
+    return body;
+  }
+
   // ---- target classes (drive interpreter limits) ------------------------------
   /**
    * The od_epd interpreter differs per target, so drive data is derived per class
@@ -1677,7 +1738,12 @@
     const candidates = w => w.packets.filter(p => isPanelCandidatePid(p.id)).map(key).join(',');
     if (candidates(wa) !== candidates(wb)) return { equal: false, reason: 'alternate panel data differs' };
     const not27 = p => p.id !== 0x27;
-    const ka = wa.packets.filter(not27).map(key).sort(), kb = wb.packets.filter(not27).map(key).sort();
+    const back = wb.packets.slice();
+    const sent = wa.packets.filter(not27).map(p => {
+      const at = STAYING[p.id] ? back.findIndex(b => b.id === p.id) : -1;
+      return at < 0 ? p : { id: p.id, body: asReturned(p, back.splice(at, 1)[0]) };
+    });
+    const ka = sent.map(key).sort(), kb = wb.packets.filter(not27).map(key).sort();
     if (ka.length !== kb.length) return { equal: false, reason: `packet count differs (${ka.length} written, ${kb.length} read back)` };
     for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return { equal: false, reason: 'packet 0x' + Number(ka[i].split(':')[0]).toString(16) + ' differs' };
     if ((wa.tail && wa.tail.bytes) !== (wb.tail && wb.tail.bytes)) return { equal: false, reason: 'trailing bytes differ' };
@@ -1979,6 +2045,7 @@
     FW_TARGET, FW_TARGET_NAME, targetFromIdent, limitsFromIdent,
     walkSequence, checkDrivePacketsFit,
     panelNeedsDriveData, displayPanelIcType, nrf52811PanelFor, targetSupportsEncryption, checkSecretsSupported, secretProblems,
+    storedSecrets, secretStored, takePasswordStored, textMax, longWifiPassword, putLongWifiPassword,
     parseModeBody, nativeWaveformName, dropModesNeedingWindow, isNativeModePacket,
     buildDriveDb, driveEntryFor, nativeControllerFor, nativeDriveEntry, driveAvailability, badgeText,
     drivePacketsOf, hasPanelPacket, syncDrivePackets,

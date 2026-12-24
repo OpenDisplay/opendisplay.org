@@ -528,6 +528,11 @@
   // The page and toolbox-v3.js ask through this name after their config writes.
   root.tbLeaveSetupModeWithoutKey = leaveSetupModeWithoutKey;
 
+  function readStored() {
+    return new Promise((resolve, reject) => {
+      bleLib.readConfig((bytes, e) => (e ? reject(e) : resolve(bytes))).catch(reject);
+    });
+  }
   async function writeSecretsAfterClaim() {
     const a = await ask({ title: 'Secrets', lines: ['Write the WiFi password and FindMy keys now, encrypted?'],
       buttons: [{ id: 'later', label: 'Later' }, { id: 'ok', label: 'Write them', primary: true }] });
@@ -535,10 +540,7 @@
     await bleLib.untilAnswering();   // after a claim the display draws its start screen first
     let blob = pendingSecrets;
     try {
-      const stored = await new Promise((resolve, reject) => {
-        bleLib.readConfig((bytes, e) => (e ? reject(e) : resolve(bytes))).catch(reject);
-      });
-      blob = addSecrets(stored, blob);
+      blob = addSecrets(await readStored(), blob);
     } catch (e) {
       if (!e.noConfig) {
         tbFlash('The settings could not be read, so the WiFi password and FindMy keys were not written. Enter them again under Change settings.');
@@ -556,6 +558,54 @@
   }
 
   // ---- config writes ---------------------------------------------------------------------
+  /**
+   * Settings read from a display with READ_IDENT level 11, also those of a file, do not hold its WiFi
+   * password and FindMy keys: they only say that it has them. The display keeps the keys, and the password
+   * for the same network. When it does not have them, ask here, where the settings go to the display.
+   */
+  async function completeSecrets(blob) {
+    const V3 = root.OpenDisplayV3, w = P.walk(blob), find = (packets, type) => packets.find(p => p.type === type);
+    const wifi = w.ok ? find(w.packets, P.PKT_WIFI) : null, findMy = w.ok ? find(w.packets, P.PKT_FINDMY) : null;
+    const without = p => !!p && V3.storedSecrets(p.type, p.body).length > 0;
+    const max = V3.textMax({ name: 'password', size: 32 }, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent);
+    const tooLong = 'This display takes a WiFi password of up to ' + max + ' characters.';
+    if (max < 61 && wifi && wifi.body[63] && wifi.body[131]) {
+      const e = new Error(tooLong + ' Update its firmware for a longer one. Nothing was written.'); e.tbFriendly = true; throw e;
+    }
+    if (!without(wifi) && !without(findMy)) return blob;
+    const now = await readStored().then(b => P.walk(b).packets, e => { if (e.noConfig) return []; throw e; });
+    const there = find(now, P.PKT_WIFI), keys = find(now, P.PKT_FINDMY);
+    // A name of 32 bytes and the same name cut to 31 are one network, because clients have cut it.
+    const sameNetwork = (a, b) => {
+      const size = a[31] && b[31] ? 32 : 31;
+      return a[64] === b[64] && S.equal(a.subarray(0, size), b.subarray(0, size));
+    };
+    const askWifi = without(wifi) && !(without(there) && sameNetwork(there.body, wifi.body));
+    // The EIK and the advertisement key are one pair: a new one of them replaces both.
+    const has = keys ? V3.storedSecrets(keys.type, keys.body) : [];
+    const newPair = !!findMy && [[8, 40], [76, 96]].some(([from, to]) => findMy.body.subarray(from, to).some(v => v));
+    const kept = name => has.includes(name) && (name === 'net_a_adv_key' || !newPair);
+    const lines = [];
+    if (askWifi) {
+      const name = new TextDecoder().decode(wifi.body.subarray(0, 32)).split('\0')[0];
+      lines.push('These settings do not hold the password of “' + name + '”, because a display does not give it out. Enter it again, or leave it empty to go on without it.');
+    }
+    if (without(findMy) && !V3.storedSecrets(findMy.type, findMy.body).every(kept)) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
+    // Only a display says what it has.
+    if (without(wifi)) wifi.body.fill(0, 131);
+    if (without(findMy)) findMy.body[3] = 0;
+    if (lines.length) {
+      const a = await ask({ title: askWifi ? 'WiFi password' : 'FindMy keys', lines,
+        input: askWifi ? { label: 'Password', check: v => (new TextEncoder().encode(v).length > max ? tooLong : '') } : null,
+        buttons: [CANCEL, { id: 'ok', label: 'Continue', primary: true }] });
+      if (!a) { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
+      if (askWifi) {
+        wifi.body.set(new TextEncoder().encode(a.value).subarray(0, 32), 32);
+        V3.putLongWifiPassword(wifi.body, a.value);
+      }
+    }
+    return P.buildBlob(w.packets, { version: blob[2], header: blob.subarray(0, 2) });
+  }
   /** The config without WiFi / FindMy packets and with a zero 0x27 key. */
   function stripSecrets(blob) {
     const w = P.walk(blob);
@@ -637,7 +687,8 @@
     bleLib.writeConfig = async function (bytes, onComplete, bindingEdit) {
       assertSourceIdle();
       if (!bindingEdit && typeof tbGuardStorageBindings === 'function') bytes = await tbGuardStorageBindings(bytes);
-      let blob = await checkWrite(bytes);
+      // A change of the storage bindings writes back exactly what the display returned.
+      let blob = await checkWrite(bindingEdit ? bytes : await completeSecrets(Uint8Array.from(bytes)));
       if (bindingEdit) blob = await tbGuardStorageBindings(blob, bindingEdit);
       assertSourceIdle();
       try {

@@ -353,6 +353,7 @@
               <option value="0">Open (no password)</option>
             </select>
           </div>
+          <p class="encryption-hint">Claim the display in a place you trust. If somebody may have recorded the claim, change the Wi-Fi password.</p>
         </div>
       </div>
       <div class="esp-deep-sleep-option" id="espDeepSleepGroup" style="display: none;">
@@ -1735,7 +1736,7 @@ function editorValidate(fieldDef, value) {
   const size = parseSizeToken(fieldDef.size);
   if (fieldDef.type === 'text' || fieldDef.name === 'ssid' || fieldDef.name === 'password') {
     const len = new TextEncoder().encode(String(value)).length;
-    const max = fieldDef.type === 'text' ? size - 1 : size;   // the Wi-Fi name and password need no zero byte at the end
+    const max = OpenDisplayV3.textMax(fieldDef, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent);
     return size && len > max ? 'At most ' + max + ' bytes.' : '';
   }
   if (fieldDef.type === 'bytes' || fieldDef.name === 'encryption_key' || size > 8) {
@@ -2156,7 +2157,7 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
     control.autocomplete = 'off';
     const raw = inst.fields[f.name];
     if (isText) {
-      control.placeholder = 'Text, up to ' + (f.type === 'text' ? size - 1 : size) + ' bytes';
+      control.placeholder = 'Text, up to ' + OpenDisplayV3.textMax(f, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent) + ' bytes';
       control.value = raw || '';
     } else if (isBytes) {
       control.placeholder = size ? size * 2 + ' hex characters' : 'hex bytes';
@@ -2167,6 +2168,10 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       control.placeholder = opts.compact ? '' : 'Number (or 0x…)';
       const n = parseValueToNumber(raw);
       control.value = n == null ? (raw || '') : String(n);
+    }
+    if (OpenDisplayV3.secretStored(inst, f.name)) {
+      control.value = '';
+      control.placeholder = f.name === 'password' ? 'Stored on the display. Leave it empty to keep it.' : 'Stored on the display. Leave all keys empty to keep them.';
     }
     // An emptied pin field means no pin, not pin 0.
     control.oninput = () => commit(!control.value.trim() && editorIsPinField(f) ? '255' : control.value);
@@ -2249,10 +2254,11 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
           const encoder = new TextEncoder();
           // A text ends with a zero byte (null terminator), even if the encoded UTF-8 byte count equals
           // fsize (possible with multi-byte characters). The Wi-Fi name and password need none, and a cut
-          // one is useless.
+          // one is useless. Whether this display takes a long password is asked before the write.
           const bytes = encoder.encode(str).slice(0, f.type === 'text' ? fsize - 1 : undefined);
-          if (bytes.length > fsize) {
-            const err = new Error(tbWifiTooLong(f.name === 'ssid' ? 'network name' : 'password', str));
+          const max = OpenDisplayV3.textMax(f, { protoMinor: 11 });
+          if (bytes.length > max) {
+            const err = new Error(tbWifiTooLong(f.name === 'ssid' ? 'network name' : 'password', str, max));
             err.tbFriendly = true;
             throw err;
           }
@@ -2286,6 +2292,7 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
         }
       }
     }
+    if (pidNum === 0x26) packet.splice(2, packet.length, ...OpenDisplayV3.putLongWifiPassword(packet.slice(2), inst.fields.password));
     for(const b of packet) pktBytes.push(b);
     seq++;
   }
@@ -2370,6 +2377,8 @@ function exportJsonConfig() {
           if (parseSizeToken(f.size) === 1) fields[f.name] = String(editorFlashByte(fields[f.name]));
         });
       }
+      // The name py-opendisplay has for it in its files.
+      if (OpenDisplayV3.secretStored(inst, 'password')) fields = { ...fields, password_stored: '1' };
       return {
         id: inst.pid,
         name: schema.packet_types[inst.pid]?.name || 'Unknown',
@@ -2394,6 +2403,7 @@ function exportJsonConfig() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+  if (packets.some(p => Object.keys(p.fields || {}).some(name => OpenDisplayV3.secretStored(p, name)))) tbFlash(TB_NOT_IN_FILE, 'info');
 }
 document.getElementById('importJsonBtn').onclick = ()=>{
   const input = document.createElement('input');
@@ -2553,6 +2563,7 @@ function importJsonConfig(config) {
       pid: packetConfig.id,
       fields: packetConfig.fields || {}
     };
+    if (String(inst.pid) === '38') inst.fields = OpenDisplayV3.takePasswordStored(inst.fields);
     instances.packets.push(inst);
   }
   if (list !== undefined && (!Array.isArray(list) || raw.includes(null))) {
@@ -2623,7 +2634,7 @@ function parseRawBytes(bytes){
             const valBytes = view.slice(cur, cur+s);
             if (f.type === 'text' || f.name === 'ssid' || f.name === 'password') {
               const z = valBytes.indexOf(0);
-              const slice = z >= 0 ? valBytes.slice(0, z) : valBytes;
+              const slice = z >= 0 ? valBytes.slice(0, z) : f.name === 'password' ? OpenDisplayV3.longWifiPassword(view, cur) : valBytes;
               const text = new TextDecoder('utf-8', { fatal: false }).decode(slice);
               pkt.fields.push({ name: f.name, raw: bytesToHex(valBytes), value: text, kind: 'utf8' });
               cur += s;
@@ -3427,17 +3438,18 @@ function initFindMyOptionUi() {
   updateFindMyProvisionHint();
 }
 
-const TB_WIFI_BYTES = 32;   // room for the name and for the password in the settings
-function tbWifiTooLong(what, value) {
+const TB_WIFI_BYTES = 32;   // room for the name in the settings
+function tbWifiTooLong(what, value, max) {
   const bytes = new TextEncoder().encode(value).length;
-  if (bytes <= TB_WIFI_BYTES) return '';
-  return 'This ' + what + ' is too long. The display takes up to ' + TB_WIFI_BYTES + ' characters'
+  if (bytes <= max) return '';
+  return 'This ' + what + ' is too long. The display takes up to ' + max + ' characters'
     + (bytes > value.length ? ' (accents and emoji count more than once).' : '.');
 }
 /** Shows what is wrong with the Wi-Fi name and password below their fields. Returns the first problem. */
 function updateWifiErrors() {
   const cfg = getWifiConfigFromUi();
-  const errors = { wifiSsid: tbWifiTooLong('network name', cfg.ssid), wifiPassword: tbWifiTooLong('password', cfg.password) };
+  const passwordMax = OpenDisplayV3.textMax({ name: 'password', size: 32 }, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent);
+  const errors = { wifiSsid: tbWifiTooLong('network name', cfg.ssid, TB_WIFI_BYTES), wifiPassword: tbWifiTooLong('password', cfg.password, passwordMax) };
   for (const [id, text] of Object.entries(errors)) document.getElementById(id + 'Error').textContent = text;
   const id = Object.keys(errors).find(id => errors[id]);
   return id ? { field: document.getElementById(id + 'Input'), text: errors[id] } : null;

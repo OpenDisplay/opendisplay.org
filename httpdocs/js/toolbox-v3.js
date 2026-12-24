@@ -1327,6 +1327,7 @@ function tbDownload(name, text) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+const TB_NOT_IN_FILE = 'The display does not give out its Wi-Fi password and its Find My keys, so the file does not hold them. After a reset you have to enter them again.';
 /** Read the device's config and save it to a file (and keep it for the update flow). */
 async function tbBackupConfig() {
   if (!bleLib || !bleLib.isConnected) await connectToBleDevice();
@@ -1351,6 +1352,7 @@ async function tbBackupConfig() {
   tbLastBackup = { bytes, meta, savedAt: Date.now() };
   tbDownload(V3.backupFileName(meta.name), text);
   addLog('Configuration saved to a file (' + bytes.length + ' bytes). It contains the encryption key: keep it private.', 'success');
+  if (V3.walkConfig(bytes, tbLegacySize).packets.some(p => V3.storedSecrets(p.id, p.body).length)) tbFlash(TB_NOT_IN_FILE, 'info');
   return tbLastBackup;
 }
 function tbPickFile() {
