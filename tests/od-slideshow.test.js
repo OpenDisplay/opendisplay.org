@@ -433,7 +433,7 @@ test('setting up another device discards the slideshow draft and the previous de
 test('setting up different hardware starts without the previous board’s table or draft', () => {
   const { context, el } = world();
   const handler = cut('initToolboxUi').match(/document\.getElementById\('tbHomeResetupBtn'\)\.onclick = [\s\S]*?\n  };/)[0];
-  vm.runInContext(handler, context);
+  vm.runInContext(cut('tbPutSettingsAside') + '\n' + handler, context);
   context.parseRawBytes(config(table(TIMER)));
   context.tbStageSlideshow({ onWake: true });
   el('tbHomeResetupBtn').onclick();

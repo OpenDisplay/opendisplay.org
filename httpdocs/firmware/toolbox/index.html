@@ -1046,7 +1046,9 @@ async function readDeviceConfig(onProgress) {
     }
     addLog('Config read failed: ' + (error && error.message ? error.message : error), 'error');
     // Only "nothing stored" may lead to a new setup: it replaces all settings of the display.
-    return error && error.noConfig ? 'empty' : 'error';
+    if (!error || !error.noConfig) return 'error';
+    tbOwnSettings = null;
+    return 'empty';
   }
 }
 async function editorReadConfig() {
@@ -1685,7 +1687,22 @@ function editorSnapshot(inst) {
   if (def) def.fields.forEach(f => { out[f.name] = editorNormalize(f, inst.fields[f.name]); });
   return out;
 }
+// What the display has stored, while "Set it up again for different hardware" makes new settings for it: Back shows it again.
+let tbOwnSettings = null;
+function tbPutSettingsAside() {
+  tbOwnSettings = { instances, editorBaseline, hardware: { ...simpleConfigSelections } };
+  instances = { packets: [] };
+  editorBaseline = null;
+}
+function tbTakeSettingsBack() {
+  const { driverBoard, display, power } = tbOwnSettings.hardware;
+  ({ instances, editorBaseline } = tbOwnSettings);
+  document.getElementById('powerSelect').value = '';
+  handlePowerChange();
+  applySimpleSelection({ driverBoardId: driverBoard?.id, displayId: display?.id, powerId: power?.id });
+}
 function editorMarkClean() {
+  tbOwnSettings = null;   // read or written just now: what was put aside is out of date
   editorBaseline = new Map();
   if (schema && instances.packets) instances.packets.forEach(inst => editorBaseline.set(inst.uid, { pid: inst.pid, fields: editorSnapshot(inst) }));
   instances.from = bleLib && bleLib.device && { id: bleLib.device.id, name: toolboxDeviceName() };
@@ -3017,6 +3034,7 @@ async function writeConfigToDevice() {
     await bleLib.writeConfig(new Uint8Array(packetBytes));
   }
   addLog("Config written successfully", 'success');
+  tbOwnSettings = null;   // the display has others now
   tbCommitSlideshow(slideshow);
   await bleLib.delay(1000);
   return slideshow;
@@ -5325,7 +5343,11 @@ window.addEventListener('popstate', (e) => {
     status.className = 'toolbox-status toolbox-status--pending';
     return;
   }
-  if (st.tbScreen === 'home') renderDeviceHome();
+  if (st.tbScreen === 'home') {
+    if (tbOwnSettings && tbOwnSettings.instances.from?.id === bleLib.device?.id) tbTakeSettingsBack();
+    tbOwnSettings = null;
+    renderDeviceHome();
+  } else if (tbScreen === 'home' && tbScreenNeedsConnection(st.tbScreen)) tbPutSettingsAside();   // forward to the new setup
   showScreen(st.tbScreen, { fromHistory: true });
 });
 // On the later screens, a line under the progress says which device this is about.
@@ -6175,8 +6197,7 @@ function initToolboxUi() {
     if (tbDeviceFromLink) showScreen('firmware', { replace: true });
   };
   document.getElementById('tbHomeResetupBtn').onclick = () => {
-    instances = { packets: [] };
-    editorBaseline = null;
+    tbPutSettingsAside();
     tbDeviceFromLink = false;
     showScreen('device');
   };
