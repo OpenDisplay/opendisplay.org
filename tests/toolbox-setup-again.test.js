@@ -169,6 +169,9 @@ test('nor after a write that took other settings to the display', async () => {
   assert.match(t.page.$('#tbToast').textContent, /could not be read back/);
   while (t.screen() !== 'home') await t.go(-1);
   assert.match(t.home().facts, /OfficeNet/);
+  await t.press('tbHomeResetupBtn');
+  await t.go(-1);
+  assert.match(t.home().facts, /OfficeNet/, 'they are its own now');
 
   // The settings of a shared link.
   const s = await connected();

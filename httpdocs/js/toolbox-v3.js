@@ -548,7 +548,9 @@ async function tbWriteBytesAndVerify(bytes, expectDrive) {
   tbAssertConfigFits(bytes);
   bleLib.lastWrittenConfig = null;
   await tbWriteRawConfig(bytes);
-  if (typeof tbOwnSettings !== 'undefined') tbOwnSettings = null;   // the display has others now
+  // The settings on the page are the display's own now, also if they can't be read back.
+  if (typeof tbOwnSettings !== 'undefined') tbOwnSettings = null;
+  instances.from = bleLib.device && { id: bleLib.device.id, name: toolboxDeviceName() };
   // The security layer may adjust the 0x27 packet before it is sent; compare with what was sent.
   const written = bleLib.lastWrittenConfig || bytes;
   const back = await tbReadBackAfterWrite();
