@@ -2614,8 +2614,8 @@ class OpenDisplayBLE {
     const encryptedData = ciphertext.slice(18, ciphertext.length - 12);
     const tag = ciphertext.slice(ciphertext.length - 12);
     
-    // Debug: log nonce and session info
-    const nonceHex = Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
+    // Debug: log nonce and session info. If settings came without encryption, these are their first bytes.
+    const nonceHex = header[0] === 0x00 && header[1] === 0x40 ? '...' : Array.from(nonce).map(b => b.toString(16).padStart(2, '0')).join(' ');
     const sessionIdHex = Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ');
     this.log(`Decrypting response: nonce=${nonceHex}, sessionId=${sessionIdHex}`, 'info');
     
@@ -2688,7 +2688,7 @@ class OpenDisplayBLE {
     
     // Verify session_id matches
     if (!this.constantTimeCompare(nonceSessionId, this.encryptionSession.sessionId)) {
-      this.log(`Replay check: Session ID mismatch (nonce=${Array.from(nonceSessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')}, expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
+      this.log(`Replay check: Session ID mismatch (expected=${Array.from(this.encryptionSession.sessionId).map(b => b.toString(16).padStart(2, '0')).join(' ')})`, 'error');
       return false;
     }
     
@@ -2742,7 +2742,9 @@ class OpenDisplayBLE {
     const cmd = this.hexToBytes(hexString);
     const commandIdHex = hexString.substring(0, 4);
     const payloadHex = hexString.substring(4);
-    const logPayload = payloadHex.length > 40 ? payloadHex.substring(0, 40) + '...' : payloadHex;
+    // Settings (0041, 0042) hold the key and the Wi-Fi password: the log shows their length only.
+    const shown = cmd[0] === 0x00 && (cmd[1] === 0x41 || cmd[1] === 0x42) ? 0 : 40;
+    const logPayload = payloadHex.length > shown ? payloadHex.substring(0, shown) + '...' : payloadHex;
     this.log(`CMD> ${commandIdHex} Payload: ${logPayload} (${payloadHex.length / 2}B)`, 'info');
     
     await this.sendCommand(cmd);
@@ -2813,6 +2815,11 @@ class OpenDisplayBLE {
     
     // Built-in config read handler
     if (this.configReadState.active && this.handleConfigReadNotification(bytes)) {
+      return;
+    }
+    // Settings that come after the page stopped waiting for them.
+    if (bytes[0] === 0x00 && bytes[1] === 0x40 && bytes.length > 4) {
+      this.log(`BLE< 00 40 ... (${bytes.length}B)`, 'info');
       return;
     }
     

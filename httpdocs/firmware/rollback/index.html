@@ -2050,8 +2050,6 @@ document.getElementById('exportJsonBtn').onclick = ()=>{
     version: schema.version || 1,
     minor_version: schema.minor_version || 0,
     packets: instances.packets.map(inst => {
-      // Log each packet's fields for debugging
-      console.log(`Exporting packet ${inst.pid}:`, inst.fields);
       return {
         id: inst.pid,
         name: schema.packet_types[inst.pid]?.name || 'Unknown',
@@ -2061,7 +2059,6 @@ document.getElementById('exportJsonBtn').onclick = ()=>{
     exported_at: new Date().toISOString(),
     exported_by: 'OpenDisplay Toolbox'
   };
-  console.log('Exporting config:', config);
   const jsonString = JSON.stringify(config, null, 2);
   const blob = new Blob([jsonString], {type: 'application/json'});
   const url = URL.createObjectURL(blob);
@@ -2272,8 +2269,6 @@ function parseRawBytes(bytes){
       pktIndex++;
   }
   instances.packets = [];
-  console.log('Parse result:', result);
-  console.log('Parsed packets:', result.packets);
   for(const p of result.packets){ 
     const idNum = parseInt(p.id,16); 
     const pidKey = '0x' + idNum.toString(16).padStart(2,'0').toUpperCase(); 
@@ -2308,24 +2303,17 @@ function parseRawBytes(bytes){
       continue;
     }
     const inst = {uid:Date.now().toString(36)+Math.random().toString(36).slice(2,6), pid: actualKey, fields:{}};
-    console.log(`Created instance for ${actualKey}:`, inst);
     for(const f of p.fields){ 
-      console.log(`Processing field ${f.name}:`, f);
       if (f.kind === 'utf8') {
         inst.fields[f.name] = f.value;
-        console.log(`Set ${f.name} = (utf8)`);
       } else if (f.hexPayload) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = (hex)`);
       } else if(f.value!=null && typeof f.value !== 'object') {
         inst.fields[f.name] = '0x'+(Number(f.value).toString(16));
-        console.log(`Set ${f.name} = 0x${Number(f.value).toString(16)}`);
       } else if(f.raw) {
         inst.fields[f.name] = f.raw.replace(/ /g,'');
-        console.log(`Set ${f.name} = ${f.raw.replace(/ /g,'')}`);
       }
     }
-    console.log(`Final instance:`, inst);
     instances.packets.push(inst);
   }
   renderBuilderFromInstances();
