@@ -71,10 +71,10 @@ const listed = async search => { const t = await toolbox(search); await t.press(
 
 test('"Set up another device" lists all displays again, also after the page is loaded again', async () => {
   // The code on the screen of a display, and the other links that name one. Its hardware is not that of the next one either.
-  for (const link of ['?device=OD111111&setup=OD111111' + HARDWARE, '?setup=OD111111&kind=reset&newer=1',
+  for (const link of ['?device=OD111111&setup=OD111111' + HARDWARE, '?setup=OD111111&simple=ee04:ep75-800x480:battery-2000', '?setup=OD111111&kind=reset&newer=1',
     '?mode=setup&device=OD111111', '?mode=setup&filter=OD111111', '?mode=setup&prefix=OD111111']) {
     const t = await toolbox(link);
-    await t.setUp('OD111111', !link.includes('driver'));
+    await t.setUp('OD111111', !link.includes('ee04'));
     await t.press('tbDoneAgainBtn');
     assert.equal(t.screen(), 'start');
     assert.equal(t.address(), '', link);

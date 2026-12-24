@@ -4510,7 +4510,7 @@ function showDone(kind, name) {
 /** The next display is another one: the address, the name filter and the tracker code are about the last one. */
 function tbForgetDisplay() {
   const url = new URL(window.location);
-  if (tbFromCode) ['driver', 'display', 'power'].forEach(k => url.searchParams.delete(k));
+  if (tbFromCode) ['driver', 'display', 'power', 'simple'].forEach(k => url.searchParams.delete(k));
   tbRemoveDisplayParams(url);
   window.history.replaceState(window.history.state, '', url);
   document.getElementById('namePrefix').value = 'OD';
