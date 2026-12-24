@@ -113,6 +113,9 @@ test('it says when the FindMy keys are missing, also when the display has only o
     assert.doesNotMatch(w.asked[0], /password/);
     assert.equal(w.sent.length, 1);
   }
+  const half = world([system, tracker({ 3: [7] })], { answer: '' });
+  await half.write(tracker({ 3: [7], 8: Array(32).fill(5) }));
+  assert.match(half.asked[0], /FindMy keys are not in these settings/, 'a new EIK also replaces the advertisement key');
   const has = world([system, tracker({ 3: [7] })]);
   await has.write(tracker({ 3: [2] }));
   assert.equal(has.asked.length, 0);

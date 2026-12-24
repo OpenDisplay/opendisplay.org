@@ -581,13 +581,16 @@
       return a[64] === b[64] && S.equal(a.subarray(0, size), b.subarray(0, size));
     };
     const askWifi = without(wifi) && !(without(there) && sameNetwork(there.body, wifi.body));
-    const kept = keys ? V3.storedSecrets(keys.type, keys.body) : [];
+    // The EIK and the advertisement key are one pair: a new one of them replaces both.
+    const has = keys ? V3.storedSecrets(keys.type, keys.body) : [];
+    const newPair = !!findMy && [[8, 40], [76, 96]].some(([from, to]) => findMy.body.subarray(from, to).some(v => v));
+    const kept = name => has.includes(name) && (name === 'net_a_adv_key' || !newPair);
     const lines = [];
     if (askWifi) {
       const name = new TextDecoder().decode(wifi.body.subarray(0, 32)).split('\0')[0];
       lines.push('These settings do not hold the password of “' + name + '”, because a display does not give it out. Enter it again, or leave it empty to go on without it.');
     }
-    if (without(findMy) && !V3.storedSecrets(findMy.type, findMy.body).every(name => kept.includes(name))) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
+    if (without(findMy) && !V3.storedSecrets(findMy.type, findMy.body).every(kept)) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
     // Only a display says what it has.
     if (without(wifi)) wifi.body.fill(0, 131);
     if (without(findMy)) findMy.body[3] = 0;
