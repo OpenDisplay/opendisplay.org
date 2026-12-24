@@ -18,7 +18,12 @@ function connected(file) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(HTTPDOCS, file), 'utf8') + ';this.OpenDisplayBLE = OpenDisplayBLE;', ctx);
   const ble = new ctx.OpenDisplayBLE({}), log = [], written = [];
-  const says = (...bytes) => ble.handleNotification({ target: { value: new DataView(Uint8Array.from(bytes).buffer) } });
+  // An answer can be a part of a larger buffer.
+  const says = async (...bytes) => {
+    ble.characteristic.value = new DataView(Uint8Array.of(9, 9, ...bytes, 9).buffer, 2, bytes.length);
+    await (ble._onNotification || (event => ble.handleNotification(event)))({ target: ble.characteristic });
+    await ble._rxChain;
+  };
   const write = async data => { written.push(data.length); await says(0x00, data[1]); };
   Object.assign(ble, { isConnected: true, log: text => log.push(text), setStatus() {}, onNotification: (bytes, hex) => log.push('BLE< ' + hex),
     characteristic: { properties: { writeWithoutResponse: true }, writeValueWithResponse: write, writeValueWithoutResponse: write } });
@@ -34,6 +39,10 @@ for (const file of ['js/ble-common.js', 'firmware/rollback/js/ble-common.js']) {
       assert.doesNotMatch(log.join('\n'), /a7/i);
       assert.deepEqual(log.map(line => /^CMD> (\w+) .*\((\d+)B\)$/.exec(line)).filter(Boolean).map(([, command, bytes]) => command + ' ' + bytes), pieces);
     }
+    const { ble, log, written } = connected(file);
+    await ble.sendHexCommand('00 42 ' + 'a7'.repeat(16));   // spaces are allowed
+    assert.equal(written.length, 1);
+    assert.doesNotMatch(log.join('\n'), /a7/i);
   });
 
   test(`${file}: so are settings that come after the page stopped waiting for them`, async () => {

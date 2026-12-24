@@ -2193,7 +2193,7 @@ class OpenDisplayBLE {
     const commandIdHex = hexString.substring(0, 4);
     const payloadHex = hexString.substring(4);
     // Settings (0041, 0042) hold the key and the Wi-Fi password: the log shows their length only.
-    const shown = /^004[12]$/.test(commandIdHex) ? 0 : 40;
+    const shown = cmd[0] === 0x00 && (cmd[1] === 0x41 || cmd[1] === 0x42) ? 0 : 40;
     const logPayload = payloadHex.length > shown ? payloadHex.substring(0, shown) + '...' : payloadHex;
     this.log(`CMD> ${commandIdHex} Payload: ${logPayload} (${payloadHex.length / 2}B)`, 'info');
     
@@ -2207,7 +2207,7 @@ class OpenDisplayBLE {
     const value = event.target.value;
     if (!value || value.byteLength === 0) return;
     
-    let bytes = new Uint8Array(value.buffer);
+    let bytes = new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
     
     // Check if response is encrypted
     // Minimum encrypted response size: 2 (header) + 16 (nonce) + 1 (length byte) + 0 (min payload) + 12 (tag) = 31 bytes
