@@ -320,6 +320,31 @@
   }
 
   /**
+   * Replaces the key of the display, and the old one in what the page holds: the notices that offer
+   * a backup, its settings, which the display takes only with its present key, and the key shown
+   * after a claim.
+   */
+  async function replaceKey(ss, ui) {
+    const old = ss.key, offered = offers.filter(o => o.uid === ss.status.uidHex);
+    let res;
+    try { res = await ss.rotate(ui); } catch (e) {
+      // Without an answer only the next connection shows which of the two keys it has.
+      if (e.code === 'rotation_unconfirmed') offered.forEach(o => o.box?.remove());
+      throw e;
+    }
+    offered.forEach(o => { o.key = res.key; });
+    if (typeof editorOtherDisplay !== 'function') return res;
+    for (const { uid, pid, fields } of editorOtherDisplay() ? [] : [...(editorBaseline ? editorBaseline.values() : []), ...(instances.packets || [])]) {
+      if (String(pid) !== '39' || KS.keyFromText(fields.encryption_key) !== old) continue;
+      fields.encryption_key = res.key;
+      const input = uid && root.document.getElementById('f-' + uid + '-encryption_key');
+      if (input) { input.value = res.key; input.oninput(); }
+    }
+    if (tbClaimedKeyHex === old && tbClaimedId === bleLib.device.id) tbOnClaimed(deviceName(), res.key);
+    return res;
+  }
+
+  /**
    * P7: a key carried over from 2.x is replaced AUTOMATICALLY (maintainer decision 2026-11-11),
    * unless the owner opted out. No prompt. The new key is stored and read back before
    * ROTATE_CONFIRM (stage()); the old key stays a candidate until the new one opened a session.
@@ -334,30 +359,37 @@
       showNotice({ lines: [txt('rotation_pending'), txt('rotation_needs_storage')] });
       return;
     }
+    const uid = sess.status.uidHex;
     let res = null;
     try {
-      await link.own(async ss => { res = await ss.rotate(); await ss.readStatus(); await ss.authenticate(); });
+      await link.own(async ss => { res = await replaceKey(ss); await ss.readStatus(); await ss.authenticate(); });
       addLog('Key replaced (it was carried over from firmware 2.x).', 'success');
     } catch (e) {
       addLog('Key replacement: ' + e.message, res ? 'warning' : 'error');
       if (!res) tbFlash(e.textKey ? txt(e.textKey) : e.message);
     } finally {
-      if (res) notifyRotated(name, res.key);
+      if (res) notifyRotated(name, uid, res.key);
     }
   }
   /** The one notice after the automatic rotation: non-blocking, with a key backup action. */
-  function notifyRotated(name, keyHex) {
+  function notifyRotated(name, uid, keyHex) {
     const lines = [txt('legacy_key_rotated')];
     if (P.sec27Of && lastStored && (P.sec27Of(lastStored) || {}).flags & P.SEC_FLAG.SHOW_KEY_ON_SCREEN) lines.push(txt('rotation_done_show_key'));
-    showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
+    offerBackup(lines, name, uid, keyHex);
   }
   /**
    * After a claim in a browser that may delete the key store: say so, with a key backup action.
    * A private window looks the same to the page as a first visit, so the notice names both.
    */
-  function notifyNotKept(name, keyHex) {
-    showNotice({ lines: [txt('storage_not_persisted'), 'In a private window the key is lost when you close the window.'],
-      actions: [{ label: 'Back up this key', run: () => showKey(name, keyHex) }] });
+  function notifyNotKept(name, uid, keyHex) {
+    offerBackup([txt('storage_not_persisted'), 'In a private window the key is lost when you close the window.'], name, uid, keyHex);
+  }
+  const offers = [];
+  /** A notice with a key backup action. The key of the display can be replaced while it is on the page. */
+  function offerBackup(lines, name, uid, key) {
+    const offer = { uid, key };
+    offer.box = showNotice({ lines, actions: [{ label: 'Back up this key', run: () => showKey(name, offer.key) }] });
+    offers.push(offer);
   }
   /** A notice that stays until dismissed and blocks nothing (textContent only). */
   function showNotice({ lines, actions = [] }) {
@@ -491,7 +523,7 @@
       } else {
         addLog(txt('claimed_ok'), 'success'); tbFlash(txt('claimed_ok'), 'info');
         if (typeof tbOnClaimed === 'function') tbOnClaimed(deviceName(), res.key);
-        if (!kept) notifyNotKept(deviceName(), res.key);
+        if (!kept) notifyNotKept(deviceName(), current.session.status.uidHex, res.key);
         if (pendingSecrets && pendingUid === current.session.status.uidHex) await writeSecretsAfterClaim();
       }
       // connectToGATT(selection) skipped the page's onConnect; run what follows its login.
@@ -724,7 +756,7 @@
     if (id === 'claim') return claim(bleLib.device);
     if (id === 'recover') return openSession(true);
     if (id === 'rotate') {
-      try { await link.own(async ss => { await ss.rotate({ beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
+      try { await link.own(async ss => { await replaceKey(ss, { beforeOnlyKey }); await ss.readStatus(); await ss.authenticate(); }); tbFlash('Key replaced.', 'info'); } catch (e) { tbFlash(e.textKey ? txt(e.textKey) : e.message); }
     }
     if (id === 'unclaim') {
       if ((await ask({ title: 'Unclaim', lines: [txt('unclaim_confirm')], buttons: [CANCEL, { id: 'ok', label: 'Unclaim', primary: true }] })) !== 'ok') return;
