@@ -1789,7 +1789,7 @@
         case 'text':
           return { ...base, value: 'Hello World', x: 10, y: 10, size: 20, color: 'black', font: 'ppb.ttf' };
         case 'multiline':
-          return { ...base, value: 'Line 1|Line 2', delimiter: '|', x: 10, y: 10, size: 20, color: 'black' };
+          return { ...base, value: 'Line 1|Line 2', delimiter: '|', x: 10, y: 10, offset_y: 50, size: 20, color: 'black' };
         case 'line':
           return { ...base, x_start: 10, x_end: 100, y_start: 10, y_end: 10, width: 1, fill: 'black' };
         case 'rectangle':

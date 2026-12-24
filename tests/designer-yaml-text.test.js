@@ -32,3 +32,9 @@ test('the texts and colours inside a plot keep theirs', async () => {
   };
   assert.deepEqual(await output([plot]), [plot]);
 });
+
+test('a new multi-line text has its line distance in the output, Home Assistant draws none without it', async () => {
+  const page = await loadPage('designer/index.html');
+  page.run("addElement('multiline')");
+  assert.match(page.$('#yamlOutput').value, /^  offset_y: 50$/m);
+});
