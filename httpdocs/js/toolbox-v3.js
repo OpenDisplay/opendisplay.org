@@ -1024,13 +1024,13 @@ async function tbConfirmUntested(entry, panelLabel) {
   return !!ans.ok;
 }
 /** The packets of stored settings, none if they are damaged. The settings on the page stay as they are. */
-function tbPacketsOf(bytes) {
+function tbPacketsOf(bytes, meta = { firmware: tbFirmwareVersion }) {
+  // What could not be restored later says nothing about the display either.
+  if (!V3.walkConfig(bytes, tbLegacySize).ok || !V3.parseBackup(V3.makeBackup(bytes, meta), tbLegacySize).ok) return [];
   const mine = instances;
   try {
     parseRawBytes(bytes);
     return instances.packets;
-  } catch (e) {
-    return [];
   } finally {
     instances = mine;
     renderEditor();
@@ -1494,7 +1494,7 @@ async function tbConfirmUpdateBoard() {
   // All nRF52840 boards get the same firmware: without Bluetooth, where nothing is known, any of them is right.
   if (!picked || !tbConnected() && picked.installConfig?.type === 'nrf52840') return true;
   // Without saved settings those that were read from it count, not what was changed in the editor since.
-  const packets = saved ? tbPacketsOf(saved.bytes) : editorBaseline && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
+  const packets = saved ? tbPacketsOf(saved.bytes, saved.meta) : editorBaseline && !editorOtherDisplay() ? [...editorBaseline.values()] : [];
   const { driverBoard: own, display, power } = V3.identifyPreset(packets, simpleConfigPresets);
   const build = board => board.installConfig?.board, runs = tbDeviceIdent?.board;
   let useOwn = !!own && build(own) === build(picked);
@@ -1760,7 +1760,10 @@ function tbInitV3() {
   on('editorBackupBtn', guard(tbBackupConfig));
   on('editorRestoreBtn', guard(() => tbRestoreConfig(null)));
   on('tbUpdateBackupBtn', guard(async () => {
-    skip.checked = false;   // it was ticked for the display that was connected then
+    // What was ticked or saved before counts for the display of then.
+    skip.checked = false;
+    if (tbLastBackup) tbLastBackup.board = null;
+    tbGateInstallOnBackup();
     try {
       await tbBackupConfig();
       if (await tbConfirmUpdateBoard()) return;
@@ -1775,7 +1778,7 @@ function tbInitV3() {
   }));
   const skip = document.getElementById('tbUpdateSkipBackup');
   if (skip) skip.onchange = guard(async () => {
-    skip.checked = skip.checked && await tbConfirmUpdateBoard();
+    skip.checked = skip.checked && (!!tbBackupForUpdate() || await tbConfirmUpdateBoard());
     tbGateInstallOnBackup();
   });
   on('tbDoneRestoreBtn', () => tbRestoreAfterUpdate(document.getElementById('tbDoneText').textContent));

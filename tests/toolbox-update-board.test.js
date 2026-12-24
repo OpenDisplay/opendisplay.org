@@ -13,11 +13,11 @@ const fetch = async file => {
   const text = fs.readFileSync(path.join(TOOLBOX, String(file).replace('https://opendisplay.org/firmware/toolbox/', '')), 'utf8');
   return { ok: true, text: async () => text, json: async () => JSON.parse(text) };
 };
-/** The Bluetooth library. `radio.next` is the display that the user takes from the list. */
+/** The Bluetooth library. `radio.next` is the display that the user takes from the list; its `taken` runs right then. */
 const LIBRARY = `OpenDisplayBLE = class {
   static isAuthError() { return false; }
   constructor(handlers) { Object.assign(this, handlers, { isConnected: false, device: null }); }
-  async connect() { radio.lists++; this.device = radio.next; this.isConnected = true; this.onConnect(); }
+  async connect() { radio.lists++; this.device = radio.next; this.device.taken?.(); this.isConnected = true; this.onConnect(); }
   async disconnect() { if (this.isConnected) await null; this.isConnected = false; this.onDisconnect(); }
   async untilAnswering() {}
   async readIdent() {
@@ -94,6 +94,10 @@ test('the page asks when the settings of the display are for another board', asy
     assert.ok(question.okLabel.includes(NAME.ee04) && question.altLabel.includes(NAME['reterminal-sticky']));
     assert.deepEqual([t.board(), t.offered()], { ok: ['ee04', 's3-n16r8'], alt: ['reterminal-sticky', 's3-n32r8'], no: ['reterminal-sticky', null] }[now], now);
     if (now === 'ok') assert.equal(t.parts(), (version[0] > 2 ? 'ep75-800x480' : '') + ',battery-2000');   // no panel is offered for 2.x
+    if (now === 'alt') {
+      await t.tick('tbUpdateSkipBackup', true);
+      assert.deepEqual([t.asked.length, t.offered()], [1, 's3-n32r8'], 'the same question does not come again');
+    }
     if (now !== 'no') continue;
     assert.match(t.page.$('#tbToast').textContent, /^Nothing was installed\./);
     assert.equal(t.page.run('bleLib.isConnected'), false, 'the next press opens the list again');
@@ -123,9 +127,8 @@ test('no question for a display that runs the firmware of the picked board, also
 });
 
 test('settings that name no board: the page asks if the picked one is right', async () => {
-  const damaged = Uint8Array.of(2, 0);
-  for (const [picked, build, questions, stored] of [['ee04', '', 1], ['reterminal-sticky', 's3-n16r8', 1], ['ee04', 's3-n16r8', 0], ['tlsr-tag-20-bwry', '', 1], ['ee04', '', 1, damaged]]) for (const now of ['ok', 'no']) {
-    const t = await toolbox(), settings = stored || t.settings('ee04', false);
+  for (const [picked, build, questions] of [['ee04', '', 1], ['reterminal-sticky', 's3-n16r8', 1], ['ee04', 's3-n16r8', 0], ['tlsr-tag-20-bwry', '', 1]]) for (const now of ['ok', 'no']) {
+    const t = await toolbox(), settings = t.settings('ee04', false);
     t.answer.now = now;
     await t.update(picked, { build, settings });
     assert.equal(t.asked.length, questions, build);   // a display that runs this firmware already needs no question
@@ -135,6 +138,21 @@ test('settings that name no board: the page asks if the picked one is right', as
     }
     assert.equal(t.board(), picked);
     assert.equal(t.offered(), questions && now === 'no' ? null : { ee04: 's3-n16r8', 'reterminal-sticky': 's3-n32r8' }[picked] || null, now);
+  }
+});
+
+test('damaged settings name no board either', async () => {
+  const secured = [9, 0x27, 1, ...new Array(16).fill(0xAA), ...new Array(47).fill(0)];
+  for (const [what, change, questions] of [
+    ['next to nothing', () => [2, 0], 1],
+    ['a wrong checksum', all => [...all.slice(0, -1), all.at(-1) ^ 1], 1],
+    ['the end is missing', (all, checksum) => checksum(all.slice(0, -7)), 1],
+    ['a claimed display, which puts its key in when it is read', all => [...all.slice(0, -2), ...secured, 0, 0], 0]
+  ]) {
+    const t = await toolbox();
+    const checksum = body => { const sum = t.page.run('crc16ccittOpenDisplayOuter')(Uint8Array.from(body)); return [...body, sum & 255, sum >> 8]; };
+    await t.update('ee04', { settings: Uint8Array.from(change([...t.settings('ee04')], checksum)) });
+    assert.equal(t.asked.length, questions, what);
   }
 });
 
@@ -249,10 +267,12 @@ test('what was allowed for one display does not count for the next one', async (
     await t.tick('tbUpdateSkipBackup', true);
     assert.deepEqual([t.asked.length, t.allowed()[1], t.offered()], [0, board === 'nrf54l15-xiao', board === 'nrf54l15-xiao' ? null : 's3-n32r8']);
     await t.page.run('bleLib.disconnect()');
-    t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other };
+    let meanwhile;
+    t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other, taken() { meanwhile = [...t.allowed(), t.offered()]; } };
     t.answer.now = 'no';
     await t.press('tbUpdateBackupBtn');
     assert.deepEqual([t.asked.length, ...t.allowed(), t.offered()], [next === 'cannot be read' ? 0 : 1, false, false, null], next + ' ' + board);
+    assert.deepEqual(meanwhile, [false, false, null], 'closed before it is read, too');
     assert.deepEqual([t.page.$('#tbUpdateBackupStatus').textContent, t.page.run('tbBackupForConnected()')], ['', null]);
   }
 });
