@@ -63,6 +63,9 @@
     return { key, url: changed ? u.toString() : null };
   }
   let linkKey = null;
+  const keyDisplay = KS.linkDisplay(root.location?.search);
+  /** The key of the link, if it is for the connected display. */
+  function keyFromLink() { return keyDisplay.is(bleLib?.device) ? linkKey : null; }
   function captureUrlKey() {
     if (!root.location || !root.history) return;
     const r = takeKeyFromUrl(root.location.href);
@@ -73,8 +76,7 @@
     }
   }
   // The old reader looked at the address bar on every connect; it now gets the captured key.
-  const origUrlKey = typeof getEncryptionKeyFromUrl === 'function' ? getEncryptionKeyFromUrl : () => null;
-  root.getEncryptionKeyFromUrl = function () { return linkKey || origUrlKey(); };
+  root.getEncryptionKeyFromUrl = keyFromLink;
 
   // ---- setup entry (from /l/ or after the flasher) ---------------------------------------
   /** ?setup=OD1A2B3C&kind=reset (written by /l/; never a key). */
@@ -264,6 +266,7 @@
 
   async function onConnect() {
     if (!bleLib || !bleLib.isConnected) return 'v1';
+    keyFromLink();   // on every connection: the first display that fits is the one the key is for
     if (!(await resolveUnreadableStore())) {
       addLog('Saved keys can\u2019t be read; nothing was changed.', 'warning');
     }
@@ -294,7 +297,7 @@
   /** Open a session with the stored keys, asking for one when none works. */
   async function openSession(restart = false) {
     const s = keyStore(), name = deviceName();
-    if (linkKey) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
+    if (keyFromLink()) await keyStore().locked(() => s.addCandidate(name, linkKey, 'link'));
     const v1 = typeof tbSavedKey === 'function' ? tbSavedKey(name) : '';
     if (v1) await keyStore().locked(() => s.addCandidate(name, v1, 'v1-store'));
     const pass = s.get(name)?.pass;

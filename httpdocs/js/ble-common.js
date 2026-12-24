@@ -331,6 +331,7 @@ class OpenDisplayBLE {
     this.encryptionSession = {
       authenticated: false,
       masterKey: null,  // Uint8Array(16) - master encryption key
+      masterKeyFor: null, // Bluetooth ID of the display that masterKey is for
       sessionKey: null, // Uint8Array(16) - derived session key
       sessionId: null, // Uint8Array(8) - session identifier
       nonceCounter: 0, // 64-bit counter for data packets (Number, safe up to 2^53)
@@ -777,6 +778,7 @@ class OpenDisplayBLE {
       this.setStatus('Requesting device...', false);
 
       this.device = await this.requestBleDevice(prefix);
+      if (this.encryptionSession.masterKeyFor !== this.device.id) this.encryptionSession.masterKey = null;
       this.autoReconnectEnabled = true;
       this.log(`Found: ${this.device.name || 'Unknown device'} (${this.device.id})`, 'success');
       this.setStatus(`Found ${this.device.name || 'device'}`, false);
@@ -1818,9 +1820,9 @@ class OpenDisplayBLE {
           return;
         }
         if (!triedUrlKey && typeof getUrlKey === 'function') {
+          triedUrlKey = true;
           const urlKey = getUrlKey();
           if (urlKey) {
-            triedUrlKey = true;
             await this.setEncryptionKey(urlKey);
             await this.authenticate();
             return;
@@ -1887,6 +1889,7 @@ class OpenDisplayBLE {
     //}
     
     this.encryptionSession.masterKey = key;
+    this.encryptionSession.masterKeyFor = this.device?.id;
     this.log('Encryption key set, authentication required', 'info');
     return true;
   }
