@@ -439,7 +439,7 @@
     let id = null;
     return { name, is(device) {
       if (!device) return false;
-      if (id === null && name !== null && (device.name || '').startsWith(name)) id = device.id;
+      if (id === null && (name === '' || name && name === device.name)) id = device.id;
       return device.id === id;
     } };
   }

@@ -5178,7 +5178,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const filter = (document.getElementById('namePrefix')?.value || '').trim();
             const device = (connected && connected.name) || (filter && filter.toUpperCase() !== 'OD' ? filter : '');
             if (device) url.searchParams.set('device', device);
-            const key = device ? getEncryptionKeyFromUrl(connected || device).toUpperCase() : '';
+            // A connected display without a name is not the one that `device` names.
+            const key = device && (!connected || connected.name) ? getEncryptionKeyFromUrl(connected || device).toUpperCase() : '';
             if (key && !/^0+$/.test(key)) url.searchParams.set('key', key);
             a.href = url.toString();
         }

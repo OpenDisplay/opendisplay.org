@@ -141,10 +141,14 @@ for (const [page, [, , asksForKey]] of Object.entries(PAGES)) {
     assert.doesNotMatch(v.backup('OD22222B'), new RegExp(KEY_A));
   });
 
-  test(`${page}: a second display whose name begins in the same way does not get the key`, async () => {
+  test(`${page}: a display whose name only begins in the same way does not get the key`, async () => {
     const v = await open(page, '?device=OD1&key=' + KEY_A);
     assert.deepEqual(await v.connect(claimed('OD1', KEY_A, '1')), []);
     assert.match((await v.connect(claimed('OD12', KEY_B, '2')))[0], asksForKey);
+
+    const w = await open(page, '?device=OD1&key=' + KEY_A);
+    assert.match((await w.connect(claimed('OD12', KEY_B, '2')))[0], asksForKey);
+    assert.deepEqual(await w.connect(claimed('OD1', KEY_A, '1')), []);
   });
 
   test(`${page}: a display with firmware 2.x is not tried with the key of another one either`, async () => {
@@ -157,9 +161,10 @@ for (const [page, [, , asksForKey]] of Object.entries(PAGES)) {
 }
 
 test('the BLE Tester asks once for the key of a display whose name the browser does not know', async () => {
-  for (const link of ['', LINK_A]) {
-    const v = await open('the BLE Tester', link);
-    assert.equal((await v.connect(old(null))).length, 1, link);
+  for (const link of ['', LINK_A, LINK_A.replace('OD11111A', 'OD11111A,OD22222B')]) {
+    const v = await open('the BLE Tester', link), d = old(null);
+    assert.equal((await v.connect(d)).length, 1, link);
+    assert.equal(d.firmware.logins, 0, link);
   }
   // It can be the first one that is connected as well: the key is for it then, also when it needs none.
   for (const first of [old(null), withoutKey(null, old(null).firmware)]) {
@@ -197,6 +202,10 @@ test('the BLE Tester hands the key on to the Toolbox only with the display it is
   assert.deepEqual([link(), link('OD22222B')], [{}, { device: 'OD22222B' }], 'no display is connected yet');
   await v.connect(a());
   assert.deepEqual(link(), { device: 'OD11111A', key: KEY_A.toUpperCase() });
+
+  v = await open('the BLE Tester', '?key=' + KEY_A);
+  await v.connect(withoutKey(null, old(null).firmware));
+  assert.deepEqual(link('OD22222B'), { device: 'OD22222B' }, 'the display that has the key is connected without a name');
 
   v = await open('the BLE Tester', LINK_A.replace('OD11111A', 'OD11111A,OD22222B'));
   assert.deepEqual(link(), { device: 'OD11111A,OD22222B' }, 'it may be for either');
