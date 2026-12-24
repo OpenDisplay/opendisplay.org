@@ -88,7 +88,9 @@ test('the page asks for the hardware of the next display, also when the link to 
   const t = await toolbox('?device=OD111111&setup=OD111111' + HARDWARE);
   await t.setUp('OD111111', false);
   await t.press('shareSimpleConfigBtn');
+  assert.equal('&' + t.address(), HARDWARE);
   await t.press('tbDoneAgainBtn');
+  assert.equal(t.address(), '', 'nor does it come back when the page is loaded again');
   await t.setUp('OD222222', true);
 });
 

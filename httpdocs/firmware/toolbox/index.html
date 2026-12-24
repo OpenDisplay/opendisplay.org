@@ -4483,8 +4483,7 @@ function showDone(kind, name) {
 /** The next display is another one: the address, the name filter and the tracker code are about the last one. */
 function tbForgetDisplay() {
   const url = new URL(window.location);
-  // The code on a display also says which hardware it has.
-  if (url.searchParams.has('setup')) ['driver', 'display', 'power'].forEach(k => url.searchParams.delete(k));
+  if (tbFromCode) ['driver', 'display', 'power'].forEach(k => url.searchParams.delete(k));
   tbRemoveDisplayParams(url);
   window.history.replaceState(window.history.state, '', url);
   document.getElementById('namePrefix').value = 'OD';
@@ -5224,6 +5223,7 @@ let tbStepLabel = '';
 let tbSharedConfig = null;
 let tbSharedSlideshow = null;
 let tbLinkDeviceKnown = false;         // the link said which device, so "Set up another" can skip the choice again
+let tbFromCode = false;                // opened with the code on a display: the hardware it names is that of this display only
 let tbShowLog = false;
 // Install and set-up are one step for the user: the click that closes the installer opens the Bluetooth list.
 let tbAutoSetupPending = false;                 // the setup flow shows its log only after something failed
@@ -5349,7 +5349,8 @@ function updatePartsContinue() {
 function initialScreen() {
   const b = simpleConfigSelections;
   tbDeviceFromLink = !!(b.driverBoard && (tbMode === 'update' || tbSharedConfig || (b.display && b.power)));
-  tbLinkDeviceKnown = tbDeviceFromLink && !getUrlParameter('setup');   // the code on a display speaks for that one only
+  tbFromCode = !!getUrlParameter('setup');
+  tbLinkDeviceKnown = tbDeviceFromLink && !tbFromCode;
   if (tbMode !== 'update') return 'start';
   return b.driverBoard ? 'firmware' : 'device';
 }
