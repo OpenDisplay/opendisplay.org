@@ -4180,13 +4180,14 @@
         return;
       }
       // The 2.x / 3.x code mapping depends on the version read on connect: wait for it.
-      if (!designerFirmwareVersion && designerFirmwarePending) {
+      const read = settingsRead;
+      if (!settingsPending && !designerFirmwareVersion && designerFirmwarePending) {
         if (sendWaits) return;
         sendWaits = true;
         await designerFirmwarePending;
         sendWaits = false;
       }
-      if (settingsPending) {
+      if (settingsPending || read !== settingsRead) {   // or it connected again meanwhile
         addBLELog("Not sent, the settings of the display are not read yet.", 'warning');
         setBLEStatus("Still reading the settings of the display", false);
         return;

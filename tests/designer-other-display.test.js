@@ -137,16 +137,22 @@ test('two clicks while the firmware version is still read are one', async () => 
   assert.equal(sent.length, 1);
 });
 
-test('a lost link while the firmware version is read: the click waits for the settings, too', async () => {
-  const { page, sent, send } = await connected();
-  let version;
-  page.run('bleLib').readFirmwareVersion = async done => { version = done; };
+test('a lost link while the firmware version is read: nothing is sent before both are read again', async () => {
+  const { page, sent, send } = await connected(), versions = [];
+  page.run('bleLib').readFirmwareVersion = async done => { versions.push(done); };
   page.run('designerFirmwareVersion = null; readDesignerFirmwareVersion()');
   const click = send();
   page.run('settingsPending = true');   // connected again, the settings are still to come
-  version({ major: 3, minor: 4 }, null);
+  await Promise.race([send(), page.settled()]);
+  assert.match(page.$('#bleStatusText').textContent, /Still reading/);
+  page.run('loadConfigFromBLE()');   // here they are, and only then ends the first read of the version
+  versions[0]({ major: 3, minor: 4 }, null);
   await click;
   assert.deepEqual(sent, []);
+  const next = send();
+  versions[1]({ major: 3, minor: 4 }, null);
+  await next;
+  assert.equal(sent.length, 1);
 });
 
 test('nothing is sent before the settings of the display are read', async () => {
