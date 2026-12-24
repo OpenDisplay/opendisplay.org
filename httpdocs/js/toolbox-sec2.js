@@ -574,17 +574,23 @@
     }
     if (!without(wifi) && !without(findMy)) return blob;
     const now = await readStored().then(b => P.walk(b).packets, e => { if (e.noConfig) return []; throw e; });
-    const there = find(now, P.PKT_WIFI);
-    // The firmware compares 31 bytes of the name and the security type.
-    const askWifi = without(wifi) && !(without(there) && there.body[64] === wifi.body[64]
-      && S.equal(there.body.subarray(0, 31), wifi.body.subarray(0, 31)));
+    const there = find(now, P.PKT_WIFI), keys = find(now, P.PKT_FINDMY);
+    // A name of 32 bytes and the same name cut to 31 are one network, because clients have cut it.
+    const sameNetwork = (a, b) => {
+      const size = a[31] && b[31] ? 32 : 31;
+      return a[64] === b[64] && S.equal(a.subarray(0, size), b.subarray(0, size));
+    };
+    const askWifi = without(wifi) && !(without(there) && sameNetwork(there.body, wifi.body));
+    const kept = keys ? V3.storedSecrets(keys.type, keys.body) : [];
     const lines = [];
     if (askWifi) {
       const name = new TextDecoder().decode(wifi.body.subarray(0, 32)).split('\0')[0];
       lines.push('These settings do not hold the password of “' + name + '”, because a display does not give it out. Enter it again, or leave it empty to go on without it.');
     }
-    if (without(findMy) && !without(find(now, P.PKT_FINDMY))) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
-    if (without(wifi)) wifi.body.fill(0, 131);   // only a display says that it has a password
+    if (without(findMy) && !V3.storedSecrets(findMy.type, findMy.body).every(name => kept.includes(name))) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
+    // Only a display says what it has.
+    if (without(wifi)) wifi.body.fill(0, 131);
+    if (without(findMy)) findMy.body[3] = 0;
     if (lines.length) {
       const a = await ask({ title: askWifi ? 'WiFi password' : 'FindMy keys', lines,
         input: askWifi ? { label: 'Password', check: v => (new TextEncoder().encode(v).length > max ? tooLong : '') } : null,

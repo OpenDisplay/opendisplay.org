@@ -2254,10 +2254,11 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
           const encoder = new TextEncoder();
           // A text ends with a zero byte (null terminator), even if the encoded UTF-8 byte count equals
           // fsize (possible with multi-byte characters). The Wi-Fi name and password need none, and a cut
-          // one is useless.
+          // one is useless. Whether this display takes a long password is asked before the write.
           const bytes = encoder.encode(str).slice(0, f.type === 'text' ? fsize - 1 : undefined);
-          if (bytes.length > fsize) {
-            const err = new Error(tbWifiTooLong(f.name === 'ssid' ? 'network name' : 'password', str));
+          const max = OpenDisplayV3.textMax(f, { protoMinor: 11 });
+          if (bytes.length > max) {
+            const err = new Error(tbWifiTooLong(f.name === 'ssid' ? 'network name' : 'password', str, max));
             err.tbFriendly = true;
             throw err;
           }

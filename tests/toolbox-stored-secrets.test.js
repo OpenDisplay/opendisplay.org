@@ -94,12 +94,29 @@ test('the page asks for the password when the display does not have it', async (
   }
 });
 
-test('it says when the FindMy keys are missing', async () => {
-  const w = world([system], { answer: '' });
-  await w.write(tracker({ 3: [7] }));
-  assert.match(w.asked[0], /FindMy keys are not in these settings/);
-  assert.doesNotMatch(w.asked[0], /password/);
-  assert.equal(w.sent.length, 1);
+test('a name of 32 bytes and the same name cut to 31 are one network', async () => {
+  const name = 'n'.repeat(32);
+  for (const [there, asks] of [[name, 0], [name.slice(1), 0], [name.slice(1) + 'm', 1]]) {
+    for (const [config, write] of [[there, name], [name, there]]) {
+      const w = world([system, stored(config)], { answer: 'typed again' });
+      await w.write(stored(write));
+      assert.equal(w.asked.length, asks, there);
+    }
+  }
+});
+
+test('it says when the FindMy keys are missing, also when the display has only one of them', async () => {
+  for (const config of [[system], [system, tracker({ 3: [2] })]]) {
+    const w = world(config, { answer: '' });
+    await w.write(tracker({ 3: [7] }));
+    assert.match(w.asked[0], /FindMy keys are not in these settings/);
+    assert.doesNotMatch(w.asked[0], /password/);
+    assert.equal(w.sent.length, 1);
+  }
+  const has = world([system, tracker({ 3: [7] })]);
+  await has.write(tracker({ 3: [2] }));
+  assert.equal(has.asked.length, 0);
+  assert.equal(has.sent[0].find(p => p.type === 0x2D).body[3], 0, 'only the display says what it has');
 });
 
 test('Cancel writes nothing, an empty password goes on without one', async () => {

@@ -98,8 +98,8 @@ test('the settings editor writes 32 bytes back as they were read', async () => {
 test('a password that is too long is not cut either when setup hands it to the editor', async () => {
   const t = await toolbox();
   const build = 'instances = { packets: [] }; mergeSimpleConfigToFull(); try { collectPacketBytes(); "built" } catch (e) { e.tbFriendly + " " + e.message }';
-  t.enter('HomeNet', 'p'.repeat(33));
-  assert.equal(t.page.run(build), 'true This password is too long. The display takes up to 32 characters.');
+  t.enter('HomeNet', 'p'.repeat(62));
+  assert.equal(t.page.run(build), 'true This password is too long. The display takes up to 61 characters.');
   t.enter('n'.repeat(33), 'secret');
   assert.equal(t.page.run(build), 'true This network name is too long. The display takes up to 32 characters.');
   t.enter('HomeNet', 'secret');
