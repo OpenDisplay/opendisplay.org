@@ -28,7 +28,7 @@ test('a QR code takes any text, one key at a time, without an alert', async () =
 test('an emptied QR code can be filled again', async () => {
   const qr = await editor('qrcode');
   qr.enter('data', '');
-  assert.equal(qr.saved().data, null);
+  assert.equal(qr.saved().data, undefined);
   qr.enter('data', 'x');
   assert.equal(qr.saved().data, 'x');
 });
