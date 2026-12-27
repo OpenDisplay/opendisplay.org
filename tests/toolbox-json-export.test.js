@@ -13,7 +13,7 @@ function world() {
   const ctx = {
     console: { log() {}, warn() {} }, TextEncoder, schema: schemaOf(), bleLib: null, simpleConfigMode: false, simpleConfigSelections: {},
     OpenDisplayV3: require('../httpdocs/js/od-v3.js'), OpenDisplaySlideshow: require('../httpdocs/js/od-slideshow.js'),
-    instances: { packets: [] }, flashes: [], tbFlash: m => ctx.flashes.push(m), renderBuilderFromInstances() {},
+    instances: { packets: [] }, flashes: [], TB_NOT_IN_FILE: 'secrets not in the file', tbFlash: m => ctx.flashes.push(m), renderBuilderFromInstances() {},
     document: { getElementById: () => ({}), createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } },
     Blob: class { constructor(parts) { ctx.file = JSON.parse(parts.join('')); } }, URL: { createObjectURL: () => '', revokeObjectURL() {} }
   };
@@ -48,4 +48,28 @@ test('export: settings without such packets look as before', () => {
   ctx.instances.packets = settings();
   ctx.exportJsonConfig();
   assert.deepEqual(Object.keys(ctx.file), ['version', 'minor_version', 'packets', 'exported_at', 'exported_by']);
+});
+
+// server_url, server_port, then password_ext, whose first byte says that the display has a password.
+const SERVER = Buffer.from('screens.example').toString('hex').padEnd(128, '0') + '8e09';
+const wifi = fields => ({ pid: '38', fields: { ssid: 'HomeNet', password: '', encryption_type: '3', ...fields } });
+
+test('export and import: a stored Wi-Fi password stays marked, and the server address stays', () => {
+  const ctx = world();
+  ctx.instances.packets = settings().concat(wifi({ reserved: SERVER + '01' + '00'.repeat(28) }));
+  const before = hex(ctx);
+  ctx.exportJsonConfig();
+  assert.equal(ctx.file.packets[3].fields.password_stored, '1');
+  assert.deepEqual(ctx.flashes, ['secrets not in the file']);
+  ctx.importJsonConfig(ctx.file);
+  assert.equal(hex(ctx), before);
+});
+
+test('import: a file of py-opendisplay says that the display has a Wi-Fi password', () => {
+  const ctx = world();
+  ctx.importJsonConfig({ packets: [{ id: '38', fields: wifi({ reserved: '0x0', password_stored: '1' }).fields }] });
+  assert.equal(ctx.instances.packets[0].fields.reserved, '00'.repeat(66) + '01' + '00'.repeat(28));
+  ctx.instances.packets[0].fields.password = 'typed';
+  ctx.exportJsonConfig();
+  assert.equal(ctx.file.packets[0].fields.password_stored, undefined, 'a typed one is in the file');
 });
