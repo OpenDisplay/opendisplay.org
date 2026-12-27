@@ -45,15 +45,15 @@ test('a secret that the display does not have, or another network, does not', ()
 
 /** toolbox-sec2.js with a display that has `config`. `answer`: what is typed into its dialog, null for Cancel. */
 function world(config, { level = 11, answer = null } = {}) {
-  const sent = [], asked = [];
+  const sent = [], asked = [], shown = [];
   function element() {
     const e = { children: [], dataset: {}, style: {}, setAttribute() {}, remove() {}, close() {}, focus() {},
       appendChild(c) { e.children.push(c); },
       all: () => [e].concat(...e.children.map(c => c.all())),
       showModal() {
         const parts = e.all();
-        asked.push(parts.map(x => x.textContent).filter(Boolean).join('\n'));
-        for (const x of parts) if (x.type === 'text') x.value = answer;
+        asked.push(parts.map(x => x.textContent).filter(Boolean).join('\n')); shown.push(...parts);
+        for (const x of parts) if (x.type === 'password') x.value = answer;
         const press = id => parts.find(x => x.dataset.id === id).onclick();
         setImmediate(() => { press(answer === null ? 'cancel' : 'ok'); if (parts.some(x => x.className === 'tb-field__error' && x.textContent)) press('cancel'); });
       } };
@@ -72,7 +72,7 @@ function world(config, { level = 11, answer = null } = {}) {
     vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
   }
   ctx.ensureAuthenticatedOnConnect().catch(() => {});   // it wraps the writes first
-  return { sent, asked, write: (...packets) => ctx.bleLib.writeConfig(P.buildBlob([system, ...packets])) };
+  return { sent, asked, shown, write: (...packets) => ctx.bleLib.writeConfig(P.buildBlob([system, ...packets])) };
 }
 const wifiOf = packets => packets.find(p => p.type === 0x26).body;
 const text = (body, at, size) => Buffer.from(body.subarray(at, at + size)).toString().replace(/\0+$/, '');
@@ -91,6 +91,16 @@ test('the page asks for the password when the display does not have it', async (
     assert.equal(w.asked.length, 1);
     assert.match(w.asked[0], /do not hold the password of “Home”/);
     assert.deepEqual([text(wifiOf(w.sent[0]), 32, 32), wifiOf(w.sent[0])[131]], ['typed again', 0]);
+  }
+});
+
+test('the password is hidden while it is typed, and a switch shows it', async () => {
+  const w = world([system], { answer: 'typed again' });
+  await w.write(stored('Home'));
+  const [input, show] = ['password', 'checkbox'].map(type => w.shown.find(x => x.type === type));
+  for (const on of [true, false]) {
+    show.checked = on; show.onchange();
+    assert.equal(input.type, on ? 'text' : 'password');
   }
 });
 

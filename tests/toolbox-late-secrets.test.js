@@ -55,7 +55,7 @@ async function setUp(answers = {}) {
       showModal() {
         const title = e.all().find(x => x.textContent).textContent;
         asked.push(title);
-        for (const x of e.all()) if (x.type === 'text') x.value = answers.typed ?? '';
+        for (const x of e.all()) if (x.type === 'text' || x.type === 'password') x.value = answers.typed ?? '';
         if (answers[title]) setImmediate(e.all().find(x => x.dataset.id === answers[title]).onclick);
       } };
     return e;

@@ -89,7 +89,7 @@
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
    * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
-   * value ('' = nothing); the dialog then stays open.
+   * value ('' = nothing); the dialog then stays open. input.secret hides the value, with a switch to show it.
    */
   function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null, code = null }) {
     const doc = root.document;
@@ -107,6 +107,13 @@
       form.appendChild(pre);
     }
     let inp = null, cb = null, err = null;
+    const addSwitch = label => {
+      const lab = doc.createElement('label'); lab.className = 'tb-switch tb-dialog__remember';
+      const box = doc.createElement('input'); box.type = 'checkbox';
+      const sp = doc.createElement('span'); sp.textContent = label;
+      lab.appendChild(box); lab.appendChild(sp); form.appendChild(lab);
+      return box;
+    };
     if (input) {
       const lab = doc.createElement('label'); lab.className = 'tb-dialog__field'; lab.textContent = input.label || '';
       inp = doc.createElement('input'); inp.type = 'text'; inp.autocomplete = 'off'; inp.className = 'tb-mono';
@@ -114,13 +121,13 @@
       if (input.placeholder) inp.placeholder = input.placeholder;
       lab.appendChild(inp); form.appendChild(lab);
       err = doc.createElement('p'); err.className = 'tb-field__error'; err.setAttribute('role', 'alert'); form.appendChild(err);
+      if (input.secret) {
+        inp.type = 'password'; inp.autocomplete = 'new-password';
+        const show = addSwitch('Show password');
+        show.onchange = () => { inp.type = show.checked ? 'text' : 'password'; };
+      }
     }
-    if (checkbox) {
-      const lab = doc.createElement('label'); lab.className = 'tb-switch';
-      cb = doc.createElement('input'); cb.type = 'checkbox'; cb.checked = !!checkbox.checked;
-      const sp = doc.createElement('span'); sp.textContent = checkbox.label;
-      lab.appendChild(cb); lab.appendChild(sp); form.appendChild(lab);
-    }
+    if (checkbox) { cb = addSwitch(checkbox.label); cb.checked = !!checkbox.checked; }
     const acts = doc.createElement('div'); acts.className = 'tb-actions';
     form.appendChild(acts);
     dlg.appendChild(form);
@@ -596,7 +603,7 @@
     if (without(findMy)) findMy.body[3] = 0;
     if (lines.length) {
       const a = await ask({ title: askWifi ? 'WiFi password' : 'FindMy keys', lines,
-        input: askWifi ? { label: 'Password', check: v => (new TextEncoder().encode(v).length > max ? tooLong : '') } : null,
+        input: askWifi ? { label: 'Password', secret: true, check: v => (new TextEncoder().encode(v).length > max ? tooLong : '') } : null,
         buttons: [CANCEL, { id: 'ok', label: 'Continue', primary: true }] });
       if (!a) { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
       if (askWifi) {
