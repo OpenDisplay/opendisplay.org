@@ -7709,6 +7709,7 @@ const PREMADE_SIMPLE_PRESETS = [
   { stem: 'reterminal-sticky-4gray', name: 'ReTerminal Sticky (4 gray)', driverBoardId: 'reterminal-sticky', displayId: 'ep397-800x480', powerId: 'battery-650' },
   { stem: '426kit', name: 'EN05 4.26" Mono E-Paper', driverBoardId: 'opendisplay-426-mono-kit', displayId: 'ep426-800x480', powerId: 'battery-2000' },
   { stem: '73kit', name: 'EN04 7.3" Color E-Paper', driverBoardId: 'opendisplay-73-color-kit', displayId: 'ep73-spectra-800x480', powerId: 'battery-2000' },
+  { stem: '709kit', name: 'EE02 7.09" Color E-Paper', driverBoardId: 'ee02', displayId: 'ep709-spectra-1200x1600', powerId: 'battery-3000' },
   { stem: 'ee02', name: 'Seeed EE02', driverBoardId: 'ee02', displayId: 'ep133a-spectra-1200x1600', powerId: 'battery-2000' }
 ];
 
