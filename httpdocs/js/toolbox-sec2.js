@@ -93,7 +93,7 @@
   /**
    * One modal, built with textContent only. Resolves the id of the button pressed (or the
    * typed value for `input`), null on cancel. input.check(value) names what is wrong with the
-   * value ('' = nothing); the dialog then stays open. input.secret hides the value, with a switch to show it.
+   * value ('' = nothing); the dialog then stays open.
    */
   function ask({ title, lines = [], input = null, buttons = [{ id: 'ok', label: 'OK', primary: true }], checkbox = null, code = null }) {
     const doc = root.document;
@@ -125,11 +125,6 @@
       if (input.placeholder) inp.placeholder = input.placeholder;
       lab.appendChild(inp); form.appendChild(lab);
       err = doc.createElement('p'); err.className = 'tb-field__error'; err.setAttribute('role', 'alert'); form.appendChild(err);
-      if (input.secret) {
-        inp.type = 'password'; inp.autocomplete = 'new-password';
-        const show = addSwitch('Show password');
-        show.onchange = () => { inp.type = show.checked ? 'text' : 'password'; };
-      }
     }
     if (checkbox) { cb = addSwitch(checkbox.label); cb.checked = !!checkbox.checked; }
     const acts = doc.createElement('div'); acts.className = 'tb-actions';
@@ -603,53 +598,12 @@
   }
 
   // ---- config writes ---------------------------------------------------------------------
-  /**
-   * Settings read from a display with READ_IDENT level 11, also those of a file, do not hold its WiFi
-   * password and FindMy keys: they only say that it has them. The display keeps the keys, and the password
-   * for the same network. When it does not have them, ask here, where the settings go to the display.
-   */
-  async function completeSecrets(blob) {
-    const V3 = root.OpenDisplayV3, w = P.walk(blob), find = (packets, type) => packets.find(p => p.type === type);
-    const wifi = w.ok ? find(w.packets, P.PKT_WIFI) : null, findMy = w.ok ? find(w.packets, P.PKT_FINDMY) : null;
-    const without = p => !!p && V3.storedSecrets(p.type, p.body).length > 0;
-    const max = V3.textMax({ name: 'password', size: 32 }, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent);
-    const tooLong = 'This display takes a WiFi password of up to ' + max + ' characters.';
-    if (max < 61 && wifi && wifi.body[63] && wifi.body[131]) {
-      const e = new Error(tooLong + ' Update its firmware for a longer one. Nothing was written.'); e.tbFriendly = true; throw e;
-    }
-    if (!without(wifi) && !without(findMy)) return blob;
-    const now = await readStored().then(b => P.walk(b).packets, e => { if (e.noConfig) return []; throw e; });
-    const there = find(now, P.PKT_WIFI), keys = find(now, P.PKT_FINDMY);
-    // A name of 32 bytes and the same name cut to 31 are one network, because clients have cut it.
-    const sameNetwork = (a, b) => {
-      const size = a[31] && b[31] ? 32 : 31;
-      return a[64] === b[64] && S.equal(a.subarray(0, size), b.subarray(0, size));
-    };
-    const askWifi = without(wifi) && !(without(there) && sameNetwork(there.body, wifi.body));
-    // The EIK and the advertisement key are one pair: a new one of them replaces both.
-    const has = keys ? V3.storedSecrets(keys.type, keys.body) : [];
-    const newPair = !!findMy && [[8, 40], [76, 96]].some(([from, to]) => findMy.body.subarray(from, to).some(v => v));
-    const kept = name => has.includes(name) && (name === 'net_a_adv_key' || !newPair);
-    const lines = [];
-    if (askWifi) {
-      const name = new TextDecoder().decode(wifi.body.subarray(0, 32)).split('\0')[0];
-      lines.push('These settings do not hold the password of “' + name + '”, because a display does not give it out. Enter it again, or leave it empty to go on without it.');
-    }
-    if (without(findMy) && !V3.storedSecrets(findMy.type, findMy.body).every(kept)) lines.push('The FindMy keys are not in these settings, because a display does not give them out. Enter the tracker code again afterwards.');
-    // Only a display says what it has.
-    if (without(wifi)) wifi.body.fill(0, 131);
-    if (without(findMy)) findMy.body[3] = 0;
-    if (lines.length) {
-      const a = await ask({ title: askWifi ? 'WiFi password' : 'FindMy keys', lines,
-        input: askWifi ? { label: 'Password', secret: true, check: v => (new TextEncoder().encode(v).length > max ? tooLong : '') } : null,
-        buttons: [CANCEL, { id: 'ok', label: 'Continue', primary: true }] });
-      if (!a) { const e = new Error('Not written.'); e.tbFriendly = true; throw e; }
-      if (askWifi) {
-        wifi.body.set(new TextEncoder().encode(a.value).subarray(0, 32), 32);
-        V3.putLongWifiPassword(wifi.body, a.value);
-      }
-    }
-    return P.buildBlob(w.packets, { version: blob[2], header: blob.subarray(0, 2) });
+  /** Refuses a WiFi password of more than 32 bytes for a display that would read only the first 32. */
+  function checkPasswordLength(bytes) {
+    const max = root.OpenDisplayV3.textMax({ name: 'password', size: 32 }, typeof tbDeviceIdent === 'undefined' ? null : tbDeviceIdent);
+    if (max > 32 || !P.walk(bytes).packets.some(p => p.type === P.PKT_WIFI && p.body[63] && p.body[131])) return;
+    const e = new Error('This display takes a WiFi password of up to ' + max + ' characters. Update its firmware for a longer one. Nothing was written.');
+    e.tbFriendly = true; throw e;
   }
   /** The config without WiFi / FindMy packets and with a zero 0x27 key. */
   function stripSecrets(blob) {
@@ -741,7 +695,8 @@
       assertSourceIdle();
       if (!bindingEdit && typeof tbGuardStorageBindings === 'function') bytes = await tbGuardStorageBindings(bytes);
       // A change of the storage bindings writes back exactly what the display returned.
-      let blob = await checkWrite(bindingEdit ? bytes : await completeSecrets(Uint8Array.from(bytes)));
+      if (!bindingEdit) checkPasswordLength(bytes);
+      let blob = await checkWrite(bytes);
       if (bindingEdit) blob = await tbGuardStorageBindings(blob, bindingEdit);
       assertSourceIdle();
       try {

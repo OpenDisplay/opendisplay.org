@@ -1,10 +1,12 @@
-// The name and the password of the Wi-Fi: the display has 32 bytes for each. A longer one gives a
-// message, nothing is cut without a word.
+// The name and the password of the Wi-Fi: a display takes 32 bytes for each, newer firmware 61 for the
+// password. A longer one gives a message, nothing is cut without a word.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const P = require('../httpdocs/js/od-sec2-policy.js');
+const V3 = require('../httpdocs/js/od-v3.js');
 const { loadPage } = require('./helpers/page-dom.js');
 
 const TOOLBOX = path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox');
@@ -104,4 +106,77 @@ test('a password that is too long is not cut either when setup hands it to the e
   assert.equal(t.page.run(build), 'true This network name is too long. The display takes up to 32 characters.');
   t.enter('HomeNet', 'secret');
   assert.equal(t.page.run(build), 'built');
+});
+
+const LONG = 'p'.repeat(32) + 'q'.repeat(29);
+const packets = config => P.walk(config).packets;
+/** Settings with this Wi-Fi password as a display stores them: what follows its first 32 bytes is at the end of the packet. */
+function settings(password) {
+  const wifi = Buffer.alloc(P.LEGACY_SIZES[0x26]);
+  wifi.write('HomeNet'); wifi.write(password.slice(0, 32), 32); wifi[64] = 3; wifi.write(password.slice(32), 131);
+  return P.buildBlob([{ number: 0, type: 0x01, body: new Uint8Array(P.LEGACY_SIZES[0x01]) }, { number: 1, type: 0x26, body: wifi }]);
+}
+/** The settings editor, connected to a display of READ_IDENT level `level` that has the settings `config`. */
+async function editor(level, config) {
+  const { page } = await toolbox(), display = { config };
+  const library = { isConnected: true, device: { id: 'OD111111', name: 'OD111111' }, delay: async () => {}, untilAnswering: async () => {},
+    readIdent: async () => Uint8Array.of(0, 0x46, level, 1, 0, 1), readConfig: async done => done(display.config),
+    writeConfig: async bytes => { display.config = Uint8Array.from(bytes); } };
+  page.run("library => { bleLib = library; tbFirmwareVersion = '3.5.0'; tbAskMigration = async () => ({ ok: true }); setMode('edit'); }")(library);
+  page.run('ensureAuthenticatedOnConnect()').catch(() => {});   // it wraps the writes first
+  await page.run('tbRefreshIdent().then(editorReadConfig)');
+  const field = () => page.$$('input').find(i => i.id.endsWith('-password'));
+  return { page, library, field,
+    /** Types a password. Returns what is wrong with it. */
+    type(text) { field().value = text; field().fire('input'); return field().parentNode.querySelector('.tb-field__error').textContent; },
+    write: () => page.run('writeConfig()'),
+    restore(file) {
+      page.run('file => { tbPickFile = async () => ({ arrayBuffer: async () => file }); }')(new TextEncoder().encode(V3.makeBackup(file)));
+      return page.run('tbRestoreConfig(null)');
+    },
+    stored: () => packets(display.config) };
+}
+
+test('the editor takes a password as long as the display reads it', async () => {
+  for (const [level, max] of [[11, 61], [10, 32]]) {
+    const e = await editor(level, settings(''));
+    assert.equal(e.field().placeholder, `Text, up to ${max} bytes`);
+    assert.equal(e.type('p'.repeat(max)), '');
+    assert.equal(e.type('p'.repeat(max + 1)), `At most ${max} bytes.`);
+  }
+});
+
+test('a long password is shown and written whole, and a shorter one leaves nothing of it', async () => {
+  const e = await editor(11, settings(LONG));
+  assert.equal(e.field().value, LONG);
+  for (const password of [LONG.slice(0, 32), LONG, '']) {
+    e.type(password);
+    assert.equal(await e.write(), true);
+    assert.deepEqual(e.stored(), packets(settings(password)));
+  }
+});
+
+test('the check after a write compares every byte of a long password', () => {
+  // A claimed display returns its security settings as well.
+  const back = password => P.buildBlob([...packets(settings(password)), { number: 2, type: 0x27, body: new Uint8Array(P.LEGACY_SIZES[0x27]) }]);
+  const kept = password => V3.compareConfigs(settings(LONG), back(password), type => P.LEGACY_SIZES[type]).equal;
+  assert.equal(kept(LONG), true);
+  for (const other of [LONG.slice(0, 60), LONG.slice(0, 32), '', '\0'.repeat(32) + '\x01']) assert.equal(kept(other), false);
+});
+
+test('a long password only goes to a display that reads all of it, also from a settings file', async () => {
+  const problem = 'This display takes a WiFi password of up to 32 characters. Update its firmware for a longer one. Nothing was written.';
+  const old = await editor(10, settings('old'));
+  await assert.rejects(old.library.writeConfig(settings(LONG)), { message: problem });
+  assert.equal(await old.restore(settings(LONG)), 'failed');
+  assert.equal(old.page.$('#tbToast').textContent, 'Restoring failed: ' + problem);
+  assert.deepEqual(old.stored(), packets(settings('old')));
+  assert.equal(await old.restore(settings(LONG.slice(0, 32))), 'done');
+  // A change of the storage bindings writes back what the display has.
+  old.page.run('tbGuardStorageBindings = async bytes => bytes');
+  await old.library.writeConfig(settings(LONG), undefined, {});
+
+  const now = await editor(11, settings('old'));
+  assert.equal(await now.restore(settings(LONG)), 'done');
+  assert.deepEqual(now.stored(), packets(settings(LONG)));
 });

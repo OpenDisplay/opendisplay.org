@@ -2214,10 +2214,6 @@ function renderEditorField(inst, def, f, body, onChange, opts) {
       const n = parseValueToNumber(raw);
       control.value = n == null ? (raw || '') : String(n);
     }
-    if (OpenDisplayV3.secretStored(inst, f.name)) {
-      control.value = '';
-      control.placeholder = f.name === 'password' ? 'Stored on the display. Leave it empty to keep it.' : 'Stored on the display. Leave all keys empty to keep them.';
-    }
     // An emptied pin field means no pin, not pin 0.
     control.oninput = () => commit(!control.value.trim() && editorIsPinField(f) ? '255' : control.value);
   }
@@ -2422,8 +2418,6 @@ function exportJsonConfig() {
           if (parseSizeToken(f.size) === 1) fields[f.name] = String(editorFlashByte(fields[f.name]));
         });
       }
-      // The name py-opendisplay has for it in its files.
-      if (OpenDisplayV3.secretStored(inst, 'password')) fields = { ...fields, password_stored: '1' };
       return {
         id: inst.pid,
         name: schema.packet_types[inst.pid]?.name || 'Unknown',
@@ -2447,7 +2441,6 @@ function exportJsonConfig() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  if (packets.some(p => Object.keys(p.fields || {}).some(name => OpenDisplayV3.secretStored(p, name)))) tbFlash(TB_NOT_IN_FILE, 'info');
 }
 document.getElementById('importJsonBtn').onclick = ()=>{
   const input = document.createElement('input');
@@ -2609,7 +2602,6 @@ function importJsonConfig(config) {
       pid: packetConfig.id,
       fields: packetConfig.fields || {}
     };
-    if (String(inst.pid) === '38') inst.fields = OpenDisplayV3.takePasswordStored(inst.fields);
     instances.packets.push(inst);
   }
   if (list !== undefined && (!Array.isArray(list) || raw.includes(null))) {
