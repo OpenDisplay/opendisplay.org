@@ -170,7 +170,8 @@
 
   function slideshowMessages(entries, { buttons, power, target }) {
     const seconds = V3.num(power?.deep_sleep_time_seconds) || 0;
-    const deepSleep = power && [1, 3].includes(V3.num(power.power_mode)) && seconds > 0;   // battery or solar
+    const solar = V3.num(power?.power_mode) === 3;
+    const deepSleep = power && (solar || V3.num(power.power_mode) === 1) && seconds > 0;
     const messages = new Set();
     for (const { trigger, arg } of entries.filter(isSlideshowEntry)) {
       if (trigger === WAKE) {
@@ -179,7 +180,7 @@
         } else if (deepSleep === false) {
           messages.add('Deep sleep is off. The slideshow cannot advance on wake.');
         } else if (target === 'esp32' && power) {
-          messages.add(`The slideshow advances about every ${seconds} seconds, the configured deep-sleep time, when no host connects on wake.`);
+          messages.add(`The slideshow advances about every ${seconds} seconds, the configured deep-sleep time, when no host connects on wake.${solar ? ' On solar power this needs firmware 3.5 or later.' : ''}`);
         } else {
           messages.add('The deep-sleep wake interval could not be confirmed.');
         }
