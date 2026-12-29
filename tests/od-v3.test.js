@@ -756,8 +756,6 @@ test('M5: the ESP32 3.x "keep settings" flow needs a 3.x display connected now',
     { erasesConfig: undefined }, { types: ['merged'] }]) {
     assert.equal(f({ flows: { ...flows, 'usb-update': { ...flows['usb-update'], ...bad } } }), null);
   }
-  assert.equal(f({ board: 's3-n32r8-e1001' }), null);
-  assert.equal(f({ preset: 'reterminal-e1001', board: 's3-n16r8' }), null);
 });
 
 test('0xAE seq_len bit 15 (structs 2.8), native modes and the v1 tail (structs 2.9)', () => {

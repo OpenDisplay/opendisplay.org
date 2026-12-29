@@ -112,7 +112,7 @@ test('no question for the right board, nor for one that gets the same firmware',
     ['ee04', 'ee04', 's3-n16r8'],
     ['ee04', 'ee05', 's3-n16r8'],
     ['reterminal-e1002', 'reterminal-e1001', 's3-n16r8'],
-    ['reterminal-e1001', 'reterminal-e1002', null]   // the E1001 has no update over USB
+    ['reterminal-e1001', 'reterminal-e1002', 's3-n16r8']
   ]) {
     const t = await toolbox(), settings = t.settings(set);
     await t.update(picked, { settings });

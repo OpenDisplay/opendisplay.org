@@ -31,7 +31,7 @@ test('nRF Connect Device Manager is named only for an unclaimed display, next to
   }
 });
 
-test('BG22 and reTerminal E1001: a display on 3.x is updated over Bluetooth, by a program that can use its key', () => {
+test('BG22 and the reTerminals with a new memory layout: a display on 3.x is updated over Bluetooth, by a program that can use its key', () => {
   for (const [part, build] of [['bg22', 'bg22'], ['reterminal-e1001', 's3-n16r8']]) {
     const [, text] = new RegExp(`id="${part}"[^>]*>(.*?)</p>`, 's').exec(page);   // up to the end of its first paragraph
     assert.match(text, /over Bluetooth with Home Assistant or the <a href="[^"]+\/docs\/cli\.md#firmware-3x-updates"[^>]*>opendisplay command<\/a>/);
@@ -39,6 +39,7 @@ test('BG22 and reTerminal E1001: a display on 3.x is updated over Bluetooth, by 
     assert.match(text, new RegExp(`on 3\\.0: use the command with <code>--board ${build}</code>`));
     assert.doesNotMatch(text, /Simplicity Connect|nRF Connect/);
   }
+  assert.match(page, /id="reterminal-e1001".*an update over USB.*erases the pictures stored inside the display\. The settings and the pictures on an SD card stay\./);
   assert.match(page, /<li>An unclaimed display takes updates over Bluetooth from anyone in range\..*a claimed display takes them only from its owner\./);
   assert.match(page, /<li id="claim-first">.*8\.16\.0 refuses to update an unclaimed display on 3\.5 or later/);
 });

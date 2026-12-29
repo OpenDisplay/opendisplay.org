@@ -534,14 +534,17 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
     assert.equal(get('installFirmwareBtn').disabled, true);
     assert.equal(get('tbUpdateBackup').hidden, true);
     assert.equal(get('tbNoUsbInstallNote').hidden, false);
-    assert.match(get('tbNoUsbInstallNote').innerHTML, /No USB update.*settings.*stored images/);
+    assert.match(get('tbNoUsbInstallNote').textContent, /No USB update.*settings.*stored images/);
   }
-  await blocked();
-  board.installConfig.board = 's3-n16r8';
-  await blocked();
-  board.id = 'other';
+  await blocked();   // the release has no update for this build
+  boards['s3-n32r8-e1001'].flows['usb-update'] = update;
   await ctx.tbApplyFirmwareChoice(board);
   assert.match(button.manifest, /^blob:/);
+  assert.match(get('tbFwVersionText').textContent, /keep the settings.*can erase the pictures stored inside the display\. Pictures on an SD card stay/);
+  board.installConfig.board = 's3-n16r8';
+  await ctx.tbApplyFirmwareChoice(board);
+  assert.match(button.manifest, /^blob:/);
+  assert.doesNotMatch(get('tbFwVersionText').textContent, /pictures/);
   assert.equal(ctx.tbFwKeepSettingsManifest, true);
   assert.equal(container.style.display, 'block');
   assert.equal(get('installFirmwareBtn').disabled, false);

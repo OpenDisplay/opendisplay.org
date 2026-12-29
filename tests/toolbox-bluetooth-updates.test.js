@@ -1,5 +1,5 @@
-// Displays that get their updates over Bluetooth, with another program than the Toolbox: BG22, nRF52811 and an
-// E1001 on 3.x. The page says what is new and leads to the steps on the upgrade page; it shows no install, and
+// Displays that get their updates over Bluetooth, with another program than the Toolbox: BG22 and
+// nRF52811. The page says what is new and leads to the steps on the upgrade page; it shows no install, and
 // not the page about flashing a tag for the first time. Runs the complete page; the Bluetooth library is a stand-in.
 'use strict';
 const test = require('node:test');
@@ -77,7 +77,6 @@ test('the page of the display names the new version and leads to the steps for i
   for (const [board, version, news, part] of [
     ['m3-core-silabs', '3.2.0', `Version ${NEWEST} is available.`, 'bg22'],
     ['m3-core-silabs', '2.9.0', `Firmware ${NEWEST} is available.`, 'bg22'],
-    ['reterminal-e1001', '3.2.0', `Version ${NEWEST} is available.`, 'reterminal-e1001'],
     ['m3-nrf', '3.0.0', '', 'nrf52811']   // released apart from the others: this page does not know its newest version
   ]) {
     const t = await toolbox();
@@ -118,18 +117,8 @@ test('"Only update the firmware": the steps for the picked board, and nothing to
   }
 });
 
-test('an E1001 on 3.x that was picked for an update over USB: why not, and the steps', async () => {
-  const t = await toolbox();
-  await t.connect('reterminal-e1001', '3.2.0');
-  t.page.run("setMode('update')");
-  await t.pick('reterminal-e1001');
-  assert.match(t.text('tbNoUsbInstallNote'), /^No USB update can safely keep/);
-  assert.deepEqual(t.links('tbNoUsbInstallNote'), [guide('reterminal-e1001')]);
-  assert.deepEqual(t.shown(), []);
-});
-
-test('unchanged: an update over USB, the move of an E1001 from 2.x, and the first install on a tag', async () => {
-  for (const [board, version, news] of [['reterminal-e1002', '3.2.0', 'Version'], ['reterminal-e1001', '2.9.0', 'Firmware']]) {
+test('unchanged: an update over USB, also from 2.x, and the first install on a tag', async () => {
+  for (const [board, version, news] of [['reterminal-e1002', '3.2.0', 'Version'], ['reterminal-e1001', '3.2.0', 'Version'], ['reterminal-e1001', '2.9.0', 'Firmware']]) {
     const t = await toolbox();
     await t.connect(board, version);
     assert.ok(t.text('tbHomeFwText').includes(`${news} ${NEWEST} is available.`));
