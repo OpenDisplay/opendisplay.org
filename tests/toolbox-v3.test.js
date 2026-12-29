@@ -22,8 +22,8 @@ function el() {
   const kids = new Map();
   const e = {
     hidden: false, textContent: '', innerHTML: '', value: '', disabled: false, title: '', dataset: {}, options: [], selectedOptions: [],
-    className: '', id: '', onclick: null, onsubmit: null, oncancel: null, open: false,
-    setAttribute() {}, appendChild(c) { return c; }, remove() {}, click() {},
+    className: '', id: '', onclick: null, onsubmit: null, oncancel: null, open: false, children: [],
+    setAttribute() {}, appendChild(c) { e.children.push(c); return c; }, remove() {}, click() {},
     querySelector(sel) { if (!kids.has(sel)) kids.set(sel, el()); return kids.get(sel); },
     showModal() { this.open = true; e._onShow && e._onShow(e); },
     close() { this.open = false; }
@@ -43,7 +43,8 @@ function makeWorld({ packets, answer = 'ok', pick = null, firmware = '3.0.0', id
       const d = el();
       d._onShow = (dlg) => {
         const n = asked.length;
-        asked.push({ title: dlg.querySelector('#tbMigrateTitle').textContent, ok: dlg.querySelector('#tbMigrateOk').textContent, lines: [] });
+        asked.push({ title: dlg.querySelector('#tbMigrateTitle').textContent, ok: dlg.querySelector('#tbMigrateOk').textContent,
+          text: dlg.querySelector('#tbMigrateText').textContent, lines: dlg.querySelector('#tbMigrateList').children.map(li => li.textContent) });
         if (pick) dlg.querySelector('#tbMigratePick').value = pick;
         const a = Array.isArray(answer) ? answer[n] : answer;
         setImmediate(() => {
@@ -140,6 +141,12 @@ test('untested panel: a second confirmation, declining it writes nothing', async
   assert.equal(await glass.api.tbMigrateIfNeeded(), 'done');
   assert.equal(glass.asked.length, 1);
   assert.equal(await glass.api.tbConfirmUntested({ verified: 'glass' }), true);
+  // Data written by hand: nothing about the 2.x driver, which may not know the display.
+  const hand = makeWorld({ packets: carried(), answer: 'cancel' });
+  assert.equal(await hand.api.tbConfirmUntested({ status: 'untested', verified: 'untested' }), false);
+  assert.equal(hand.asked[0].title, 'Untested on glass');
+  assert.match(hand.asked[0].text, /^The firmware 3\.x drive data for this panel has not been seen working on this kind of board yet\.$/);
+  assert.deepEqual([...hand.asked[0].lines], ['Save the settings first (Back up) so they can be restored.']);
 });
 
 test('declining writes nothing', async () => {

@@ -1022,12 +1022,13 @@ function tbAskMigration(opts) {
  */
 async function tbConfirmUntested(entry, panelLabel) {
   if (!entry || entry.verified === 'glass') return true;
+  const converted = entry.status !== 'untested';
   const ans = await tbAskMigration({
     title: 'Untested on glass',
-    text: 'The firmware 3.x drive data for ' + (panelLabel || 'this panel') + ' was converted from the 2.x driver '
-      + 'and has not been seen working on a real panel yet.',
-    lines: ['If the display does not draw correctly, you can go back to firmware 2.x.',
-      'Save the settings first (Back up) so they can be restored.'],
+    text: 'The firmware 3.x drive data for ' + (panelLabel || 'this panel') + (converted ? ' was converted from the 2.x driver and' : '')
+      + ' has not been seen working on this kind of board yet.',
+    lines: (converted ? ['If the display does not draw correctly, you can go back to firmware 2.x.'] : [])
+      .concat('Save the settings first (Back up) so they can be restored.'),
     okLabel: 'Continue anyway'
   });
   return !!ans.ok;
@@ -1288,7 +1289,7 @@ async function tbMigrateIfNeeded(opts = {}) {
   const lines = V3.describePlan(plan);
   // Only 0x20 changes (firmware 3.2: the retired scheme 8, or the panel's frame layout).
   const displayOnly = !plan.add.length && !plan.remove.length && !!plan.display;
-  if (e && plan.add.length && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is converted from the 2.x driver and untested on glass.');
+  if (e && plan.add.length && e.verified !== 'glass') lines.push('This panel’s 3.x drive data is ' + (e.status === 'untested' ? '' : 'converted from the 2.x driver and ') + 'untested on glass.');
   if (e && e.paletteVerified === false) lines.push('Its 16-colour palette was not measured on this panel.');
   lines.push('Everything else in the configuration (name, power, buttons, Wi-Fi, encryption) stays as it is.');
   if (opts.keyLine) lines.push(opts.keyLine);

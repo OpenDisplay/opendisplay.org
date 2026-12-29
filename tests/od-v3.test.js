@@ -180,21 +180,16 @@ test('drive db: blocked entries are not usable and say why; the 4.2in palette is
   assert.match(bg.blockedReason, /^Not available on this target \(EFR32BG22\): the drive data needs WINDOW\.$/);
   assert.equal(V3.driveEntryFor(cx, 2, null).usable, false);
   assert.equal(V3.driveEntryFor(cx, 2, 'default').usable, true);
-  // Shipped data: a class view is driveable when its data is replay-equivalent or on glass.
-  // Firmware 3.2.0 has two hand-written panels with no 2.x driver: 0x004E (on glass on ESP32,
-  // untested on BG22) and 0x0033 (untested anywhere). drive-presets-nrf52811.json panels are
-  // nRF52811-only, see the nRF52811 tests.
+  // Shipped data: a class view is driveable when its data is replay-equivalent, on glass, or written
+  // by hand and untested, like 0x0033. drive-presets-nrf52811.json panels are nRF52811-only, see the
+  // nRF52811 tests.
   for (const [t, e] of db) {
     if (e.onlyClass) continue;
     for (const cls of ['default', 'bg22']) {
       const v = V3.driveEntryFor(db, t, cls);
-      assert.equal(v.usable, ['glass', 'equivalent'].includes(v.status) || v.verified === 'glass', t + ' ' + cls);
+      assert.equal(v.usable, ['glass', 'equivalent', 'untested'].includes(v.status) || v.verified === 'glass', t + ' ' + cls);
     }
   }
-  assert.equal(V3.driveEntryFor(db, 78, 'default').usable, true);
-  // Firmware_Unified ddc789f marks 0x004E glass in every target view (its one report is an EE04).
-  assert.equal(V3.driveEntryFor(db, 78, 'bg22').usable, generated.panels['0x004E'].targets.bg22.verified === 'glass');
-  assert.equal(V3.driveEntryFor(db, 51, 'default').usable, false);
   // Firmware 3.2.0: the 4.2in palette is an i1Pro measurement (OD01AAA9), no longer a doubt.
   // The doubt flag itself stays data-driven (fixture).
   assert.equal(db.get(58).paletteVerified, null);
@@ -204,6 +199,16 @@ test('drive db: blocked entries are not usable and say why; the 4.2in palette is
   const alias = db.get(1004);
   assert.equal(alias.aliasOf, '0x003A');
   assert.equal(alias.packets.length, db.get(58).packets.length);
+});
+
+test('driveAvailability: data written by hand is offered on every class, and says where nobody has seen it on glass', () => {
+  const view = (cls, verified) => Object.assign({}, p2.targets[cls], { status: 'untested', verified });
+  const hand = V3.buildDriveDb({ generated: Object.assign({}, classDoc, { panels: { '0x0002': Object.assign({}, p2, {
+    status: 'untested', verified: 'glass', targets: { default: view('default', 'glass'), bg22: view('bg22', 'untested') } }) } }) });
+  const ep42 = presets.displays.find(d => d.id === 'ep42-400x300');
+  const badge = cls => V3.driveAvailability(ep42, hand, 'v3', cls);
+  assert.deepEqual([badge('default').selectable, V3.badgeText(badge('default'))], [true, '']);
+  assert.deepEqual([badge('bg22').selectable, V3.badgeText(badge('bg22'))], [true, 'untested on glass']);
 });
 
 test('driveAvailability: 3.x blocks undriveable panels per target class, badges unverified ones, 2.x is untouched', () => {
