@@ -145,7 +145,7 @@ test('untested panel: a second confirmation, declining it writes nothing', async
   const hand = makeWorld({ packets: carried(), answer: 'cancel' });
   assert.equal(await hand.api.tbConfirmUntested({ status: 'untested', verified: 'untested' }), false);
   assert.equal(hand.asked[0].title, 'Untested on glass');
-  assert.match(hand.asked[0].text, /^The firmware 3\.x drive data for this panel has not been seen working/);
+  assert.match(hand.asked[0].text, /^The firmware 3\.x drive data for this panel has not been seen working on this kind of board yet\.$/);
   assert.deepEqual([...hand.asked[0].lines], ['Save the settings first (Back up) so they can be restored.']);
 });
 

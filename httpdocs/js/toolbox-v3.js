@@ -1026,7 +1026,7 @@ async function tbConfirmUntested(entry, panelLabel) {
   const ans = await tbAskMigration({
     title: 'Untested on glass',
     text: 'The firmware 3.x drive data for ' + (panelLabel || 'this panel') + (converted ? ' was converted from the 2.x driver and' : '')
-      + ' has not been seen working on a real panel yet.',
+      + ' has not been seen working on this kind of board yet.',
     lines: (converted ? ['If the display does not draw correctly, you can go back to firmware 2.x.'] : [])
       .concat('Save the settings first (Back up) so they can be restored.'),
     okLabel: 'Continue anyway'

@@ -208,7 +208,7 @@ table code {
     </ul>
     <ul>
       <li>Firmware 3 comes from <a href="https://github.com/OpenDisplay/Firmware_Unified" target="_blank">OpenDisplay/Firmware_Unified</a>. The Toolbox installs and sets up firmware 3 only: it offers no 2.x versions and writes no settings to a display on 2.x. Update such a display to firmware 3 first, then set it up again. Where the Toolbox can't install firmware 3 on a board (nRF52840, below), it points to these steps instead.</li>
-      <li>The Toolbox offers on each board only the displays firmware 3 can drive there. A panel without firmware 3 drive data is shown as <em>not yet on 3.x</em> with the reason. Panels converted from the 2.x driver but not yet seen working on a real panel are marked <em>untested on glass</em>.</li>
+      <li>The Toolbox offers on each board only the displays firmware 3 can drive there. A panel without firmware 3 drive data is shown as <em>not yet on 3.x</em> with the reason. Panels that nobody has seen working on this kind of board yet are marked <em>untested on glass</em>.</li>
       <li>An unclaimed display takes updates over Bluetooth from anyone in range. Claim it to stop that: a claimed display takes them only from its owner. Updates over USB are not affected. After you unclaim a display on 3.5 or later, restart it before you update it.</li>
       <li id="claim-first">Home Assistant and the opendisplay command use the library py-opendisplay. Its version 8.16.0 refuses to update an unclaimed display on 3.5 or later: claim the display in the <a href="toolbox/index.html">Toolbox</a> first. This version may also report an error after moving an unclaimed display to 3.5, even if the update worked: check the firmware version before you try again.</li>
     </ul>

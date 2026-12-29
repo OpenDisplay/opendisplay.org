@@ -242,6 +242,7 @@ table code {
       <tr><th>Status</th><th>Meaning</th><th>In the Toolbox</th></tr>
       <tr><td><code>glass</code></td><td>Seen working on a real panel.</td><td>Offered.</td></tr>
       <tr><td><code>equivalent</code></td><td>Converted from the 2.x driver. Replayed on the host through the real firmware interpreter, the bus traffic matches the 2.x driver byte for byte. Never seen on glass.</td><td>Offered, marked <em>untested on glass</em>.</td></tr>
+      <tr><td><code>untested</code></td><td>Written by hand, without a 2.x driver to compare with. Seen on some boards at most.</td><td>Offered, marked <em>untested on glass</em> on the boards where nobody has seen it.</td></tr>
       <tr><td><code>blocked</code></td><td>The sequence needs something the firmware interpreter cannot do yet (the entry names it, for example <code>SEQ_MAX</code>).</td><td>Not selectable for 3.x devices; the reason is shown. Keep such displays on 2.x until it is lifted.</td></tr>
     </table>
     <p>If your panel is listed as <code>equivalent</code> and you have one, test it (Step 5) and report the result: that is how entries become <code>glass</code>.</p>
