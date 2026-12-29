@@ -84,7 +84,7 @@
       if (f.type === 'text' || f.name === 'ssid' || f.name === 'password') {
         const z = v.indexOf(0);
         fields[f.name] = String.fromCharCode.apply(null, Array.from(z >= 0 ? v.subarray(0, z) : v));
-      } else if (f.type === 'bytes' || f.name === 'encryption_key' || s > 8) {
+      } else if (f.type === 'bytes' || f.name === 'encryption_key' || f.name === 'reserved' || s > 8) {
         fields[f.name] = bytesHex(v);
       } else if (s > 6) {
         fields[f.name] = '0x' + bytesHex(Array.from(v).reverse());

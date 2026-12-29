@@ -18,7 +18,7 @@ function world() {
     Blob: class { constructor(parts) { ctx.file = JSON.parse(parts.join('')); } }, URL: { createObjectURL: () => '', revokeObjectURL() {} }
   };
   vm.createContext(ctx);
-  vm.runInContext([storageSource(), compositionSource()].concat(['exportJsonConfig', 'importJsonConfig', 'editorPanelWait'].map(cut)).join('\n'), ctx);
+  vm.runInContext([storageSource(), compositionSource()].concat(['exportJsonConfig', 'importJsonConfig', 'editorPanelWait', 'parseRawBytes', 'bytesToHex', 'hexPad', 'crc16ccittOpenDisplayOuter'].map(cut)).join('\n'), ctx);
   return ctx;
 }
 const hex = ctx => Buffer.from(ctx.collectPacketBytes()).toString('hex');
@@ -61,6 +61,20 @@ test('export and import: a Wi-Fi password of 61 characters and the server addres
   ctx.instances.packets = [];
   ctx.importJsonConfig(ctx.file);
   assert.equal(hex(ctx), before);
+});
+
+test('the USB pin keeps its byte: read and written back, exported and imported, and in a file of py-opendisplay', () => {
+  const ctx = world(), power = { ...presets.powerOptions.find(p => p.id === 'battery-2000').powerOption, reserved: '0a090000' };   // wake info byte, USB pin
+  ctx.instances.packets = settings().concat({ pid: '4', fields: power });
+  const before = hex(ctx);
+  assert.ok(before.includes('0a090000'));
+  ctx.parseRawBytes(Buffer.from(before, 'hex'));
+  assert.equal(hex(ctx), before, 'read and written back');
+  ctx.exportJsonConfig();
+  ctx.importJsonConfig(ctx.file);
+  assert.equal(hex(ctx), before, 'exported and imported');
+  ctx.instances.packets.find(p => p.pid === '4').fields.reserved = '0x0a090000';
+  assert.equal(hex(ctx), before, 'as py-opendisplay writes it');
 });
 
 const HOLD_AND_TAIL = '27ff15000000000584' + '00' + '0102030405';   // hold pins, their levels, the panel wait, reserved
