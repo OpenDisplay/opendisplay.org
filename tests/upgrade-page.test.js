@@ -31,7 +31,7 @@ test('nRF Connect Device Manager is named only for an unclaimed display, next to
   }
 });
 
-test('BG22 and the reTerminals with a new memory layout: a display on 3.x is updated over Bluetooth, by a program that can use its key', () => {
+test('BG22 and the ESP32 displays with a new memory layout: a display on 3.x is updated over Bluetooth, by a program that can use its key', () => {
   for (const [part, build] of [['bg22', 'bg22'], ['reterminal-e1001', 's3-n16r8']]) {
     const [, text] = new RegExp(`id="${part}"[^>]*>(.*?)</p>`, 's').exec(page);   // up to the end of its first paragraph
     assert.match(text, /over Bluetooth with Home Assistant or the <a href="[^"]+\/docs\/cli\.md#firmware-3x-updates"[^>]*>opendisplay command<\/a>/);

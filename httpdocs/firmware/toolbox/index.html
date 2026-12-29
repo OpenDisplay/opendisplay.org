@@ -6012,8 +6012,8 @@ function tbV3Source(options, v) {
     const flow = flows[key];
     return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
       keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null,
-      // The partition table of the 32 MB builds changed after 3.4.0: the pictures of a display with the old one lose their place.
-      movesPictures: key === 'usb-update' && String(cfg.board).startsWith('s3-n32r8'),
+      // The partition table of the 16 and 32 MB builds changed after 3.4.0: the pictures of a display with the old one lose their place.
+      movesPictures: key === 'usb-update' && /-n(16|32)/.test(cfg.board),
       factory: key === 'usb-install' ? OpenDisplayV3.factoryConfigRegion(flow) : null };
   }
   const inst = flows['usb-install'];
