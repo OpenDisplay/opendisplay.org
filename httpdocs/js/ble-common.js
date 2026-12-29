@@ -1565,6 +1565,11 @@ class OpenDisplayBLE {
     if (!this._stores && api) this._stores = new api.StoreClient(this);
     return this._stores;
   }
+  /** Another client for the storage of this display (od-slots.js). */
+  set stores(client) {
+    this._stores?.invalidate();
+    this._stores = client;
+  }
 
   sendStoreCommand(cmd, context) {
     return this.sendCommand(cmd, { storeContext: context });
@@ -2800,7 +2805,7 @@ class OpenDisplayBLE {
       }
     }
     
-    if (bytes[1] === 0x58 && this._stores) {
+    if (this._stores?.answers(bytes)) {
       if (this._stores.sameContext(storeContext)) this._stores.receive(bytes, sealed);
       return;
     }
