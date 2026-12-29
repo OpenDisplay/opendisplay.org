@@ -35,7 +35,7 @@
   const WEBSITE = Object.freeze({
     busy_retry: "The display is busy drawing. Trying again in a moment.",
     claim_choice: "This display is not claimed. Use it without a key, or claim it to protect it with a key (needs the power-cycle gesture on the display). You can also claim it later.",
-    claimed_ok: "Claimed. The key is stored in this browser.",
+    claimed_ok: "Claimed. The key is stored in this browser, and the display now shows it. To hide it there, switch off \"show key on screen\" in the settings.",
     code_mismatch: "The code does not match the display. Nothing was claimed. Check the code on the display and try again; if it still does not match, someone may be interfering.",
     claim_mode_refused: "The display refused this while it is in setup mode. Setup mode ends when the claim finishes, or by itself within 10 minutes. A display on firmware 3.4 also leaves it when its settings are written here and it restarts.",
     claim_needs_update: "This display's firmware is too old to be claimed here. Update its firmware, then choose Claim a display again.",
