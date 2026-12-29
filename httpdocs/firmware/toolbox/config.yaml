@@ -152,7 +152,8 @@ ble_proto:
         description: Power pin number (if present); 0xFF if not present
       - name: reserved
         size: 15
-        description: Reserved bytes for future use
+        description: '8 sleep hold pins and 1 byte with their levels (structs 2.11), pwr_settle_10ms (structs 2.26:
+          panel power wait in steps of 10 ms, 0 = 800 ms), then 5 bytes reserved for future use'
       - name: pwr_pin_2
         size: 1
         description: Aux enable, battery-latch hold, or pwr_latch_dff D input (e.g. reTerminal Sticky

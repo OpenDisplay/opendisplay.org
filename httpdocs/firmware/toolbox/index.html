@@ -1675,6 +1675,11 @@ function editorSummary(inst) {
   return /^[a-z]+[\s,]/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 function editorNormalize(fieldDef, value) {
+  // Compared as the encoder writes it: short, empty and "0x0" blobs get zeros up to their size.
+  if (fieldDef && fieldDef.name === 'reserved' && parseSizeToken(fieldDef.size) > 8) {
+    const bytes = parseValueToBytes(value ?? '');
+    return Array.from({ length: parseSizeToken(fieldDef.size) }, (_, i) => (bytes[i] || 0).toString(16).padStart(2, '0')).join('');
+  }
   if (value === undefined || value === null || value === '') return '';
   if (fieldDef && (fieldDef.type === 'text' || fieldDef.name === 'ssid' || fieldDef.name === 'password')) return String(value);
   const size = parseSizeToken(fieldDef && fieldDef.size);
@@ -1998,6 +2003,7 @@ function renderPacketCard(inst, group) {
     const moreGrid = document.createElement('div');
     moreGrid.className = 'tb-fields';
     renderList(more, moreGrid);
+    if (String(inst.pid) === '1') moreGrid.appendChild(renderPanelWait(inst, def, onChange));
     fold.appendChild(moreGrid);
   }
   if (!def.required) {
@@ -2011,6 +2017,51 @@ function renderPacketCard(inst, group) {
   }
   refreshSummary();
   return card;
+}
+// pwr_settle_10ms (structs 2.26) is byte 9 of the system packet's 15-byte `reserved`, after the sleep hold pins and
+// their levels. Reads its value, or stores `value` and leaves the other 14 bytes alone.
+function editorPanelWait(fields, value) {
+  const bytes = parseValueToBytes(fields.reserved || '').slice(0, 15);
+  while (bytes.length < 15) bytes.push(0);
+  if (value === undefined) return bytes[9];
+  bytes[9] = value;
+  fields.reserved = bytes.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function renderPanelWait(inst, def, onChange) {
+  const id = 'f-' + inst.uid + '-pwr_settle_10ms';
+  const row = document.createElement('div');
+  row.className = 'tb-field tb-row';
+  row.dataset.fieldName = 'pwr_settle_10ms';
+  row.innerHTML = '<div class="tb-row__text"><label class="tb-field__label">Panel power wait (ms)</label><p class="tb-field__hint"></p></div>'
+    + '<input type="text" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="800 (default)"><p class="tb-field__error"></p>';
+  const label = row.querySelector('label');
+  label.htmlFor = id;
+  label.appendChild(editorFieldKey('pwr_settle_10ms'));
+  row.querySelector('.tb-field__hint').textContent = 'How long to wait after the Power pin switches the panel on. If it is too short, images fail to show. Needs firmware 3.5; older firmware always waits 800.';
+  const control = row.querySelector('input');
+  control.id = id;
+  let before = editorPanelWait(inst.fields);
+  control.value = before ? String(Math.min(before, 200) * 10) : '';
+  const reserved = def.fields.find(f => f.name === 'reserved');
+  const update = () => {
+    const text = control.value.trim(), ms = Number(text || 0);
+    const ok = /^\d*$/.test(text) && ms <= 2000 && ms % 10 === 0;
+    row.querySelector('.tb-field__error').textContent = ok ? '' : 'Use steps of 10, up to 2000. 0 or empty means 800.';
+    row.classList.toggle('is-invalid', !ok);
+    // "1005" passes through "100": a wrong value puts the old one back, and stays on the page until it is fixed.
+    editorPanelWait(inst.fields, ok ? ms / 10 : before);
+    inst.panelWaitDraft = ok ? undefined : control.value;
+    row.classList.toggle('is-changed', !ok || editorFieldChanged(inst, reserved));
+  };
+  control.oninput = () => { update(); onChange(); };
+  control.onchange = () => {
+    if (inst.panelWaitDraft !== undefined) return;
+    before = editorPanelWait(inst.fields);
+    if (!before) control.value = '';
+  };
+  if (inst.panelWaitDraft !== undefined) { control.value = inst.panelWaitDraft; update(); }
+  else row.classList.toggle('is-changed', editorFieldChanged(inst, reserved));
+  return row;
 }
 // A bitmask whose bits are all reserved has nothing to edit.
 function editorBitsAllReserved(f) {
@@ -2602,6 +2653,14 @@ function importJsonConfig(config) {
       pid: packetConfig.id,
       fields: packetConfig.fields || {}
     };
+    // py-opendisplay also names this byte of `reserved`, and its name wins there: keep one copy, the one edited here.
+    if (String(inst.pid) === '1' && inst.fields.pwr_settle_10ms !== undefined) {
+      const named = String(inst.fields.pwr_settle_10ms).trim();
+      const wait = /^(\d+|0x[0-9a-f]+)$/i.test(named) ? parseValueToNumber(named) : 256;
+      if (wait <= 255) editorPanelWait(inst.fields, wait);
+      else tbFlash('The panel power wait in the file was left out because it could not be read.');
+      delete inst.fields.pwr_settle_10ms;
+    }
     instances.packets.push(inst);
   }
   if (list !== undefined && (!Array.isArray(list) || raw.includes(null))) {

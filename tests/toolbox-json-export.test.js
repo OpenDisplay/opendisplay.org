@@ -18,7 +18,7 @@ function world() {
     Blob: class { constructor(parts) { ctx.file = JSON.parse(parts.join('')); } }, URL: { createObjectURL: () => '', revokeObjectURL() {} }
   };
   vm.createContext(ctx);
-  vm.runInContext([storageSource(), compositionSource()].concat(['exportJsonConfig', 'importJsonConfig'].map(cut)).join('\n'), ctx);
+  vm.runInContext([storageSource(), compositionSource()].concat(['exportJsonConfig', 'importJsonConfig', 'editorPanelWait'].map(cut)).join('\n'), ctx);
   return ctx;
 }
 const hex = ctx => Buffer.from(ctx.collectPacketBytes()).toString('hex');
@@ -61,4 +61,21 @@ test('export and import: a Wi-Fi password of 61 characters and the server addres
   ctx.instances.packets = [];
   ctx.importJsonConfig(ctx.file);
   assert.equal(hex(ctx), before);
+});
+
+const HOLD_AND_TAIL = '27ff15000000000584' + '00' + '0102030405';   // hold pins, their levels, the panel wait, reserved
+
+test('panel power wait: an edit changes its byte only', () => {
+  const ctx = world(), fields = { reserved: HOLD_AND_TAIL };
+  assert.equal(ctx.editorPanelWait(fields), 0);
+  ctx.editorPanelWait(fields, 20);
+  assert.equal(fields.reserved, '27ff15000000000584' + '14' + '0102030405');
+  ctx.editorPanelWait(fields, 0);
+  assert.equal(fields.reserved, HOLD_AND_TAIL);
+});
+
+test('import: a panel power wait that py-opendisplay names ends up in its byte, once', () => {
+  const ctx = world();
+  ctx.importJsonConfig({ packets: [{ id: '1', fields: { reserved: HOLD_AND_TAIL, pwr_settle_10ms: 20 } }] });
+  assert.deepEqual({ ...ctx.instances.packets[0].fields }, { reserved: '27ff15000000000584' + '14' + '0102030405' });
 });
