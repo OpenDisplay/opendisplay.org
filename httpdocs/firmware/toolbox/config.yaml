@@ -470,7 +470,8 @@ ble_proto:
         description: Deep sleep current of the board in microamperes (excl. MCU consumption), 0 if unknown
       - name: deep_sleep_time_seconds
         size: 2
-        description: Deepsleep time in seconds(esp only, only on battery, 0 to disable)
+        description: Deepsleep time in seconds (esp only, on battery, from firmware 3.5 also on solar
+          power, 0 to disable)
       - name: charge_enable_pin
         size: 1
         description: BQ25616 charge enable GPIO (0 or 0xFF = unused; reTerminal Sticky EN_BAT_CHGn = GPIO39)

@@ -69,5 +69,5 @@ test('the standard page tells claim mode of firmware 3.0 to 3.4 from claiming si
   }
   assert.match(item('Explain refusals'), new RegExp(`FF <cmd> ${hex(S.SEC_ERR.BUSY)} busy`));
   assert.match(item('Claiming'), new RegExp(`0x${hex(S.OP.CLAIM, 4)}.* 0x${hex(S.STATUS_FLAG.CLAIM_V2)} .*0x${hex(S.OP.STATUS, 4)}`));
-  assert.match(item('Firmware update'), /3\.5.*unclaimed.*FF 51 FC/);
+  assert.match(item('Firmware update'), /3\.5.*unclaimed.*FF 51 FC over the LAN, and over Bluetooth until it has restarted/);
 });

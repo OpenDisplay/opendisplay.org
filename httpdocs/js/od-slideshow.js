@@ -170,7 +170,7 @@
 
   function slideshowMessages(entries, { buttons, power, target }) {
     const seconds = V3.num(power?.deep_sleep_time_seconds) || 0;
-    const deepSleep = power && V3.num(power.power_mode) === 1 && seconds > 0;
+    const deepSleep = power && [1, 3].includes(V3.num(power.power_mode)) && seconds > 0;   // battery or solar
     const messages = new Set();
     for (const { trigger, arg } of entries.filter(isSlideshowEntry)) {
       if (trigger === WAKE) {

@@ -1,6 +1,7 @@
-// The upgrade page says how a display on 3.x gets its later updates. From firmware 3.5 it takes them
-// over Bluetooth only from its owner (Firmware_Unified od_sec2_dfu_needs_unlock), and a phone app that
-// only sends the file cannot use the display's key. The Toolbox leads to the parts with an id.
+// The upgrade page says how a display on 3.x gets its later updates. Unclaimed, it takes them over
+// Bluetooth from anyone in range, claimed only from its owner (Firmware_Unified od_sec2_dfu_needs_unlock).
+// A phone app that only sends the file cannot use the display's key, and py-opendisplay 8.16.0 refuses an
+// unclaimed display on 3.5. The Toolbox leads to the parts with an id.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,11 +22,11 @@ test('the steps of a factory reset are the ones py-opendisplay shows, and the gu
   assert.match(read('protocol/standard.html'), /only a <a href="\.\.\/firmware\/upgrade-3\.html#factory-reset">factory reset<\/a>/);
 });
 
-test('nRF Connect Device Manager is named only for firmware 3.4 or older, next to a way that works on 3.5', () => {
+test('nRF Connect Device Manager is named only for an unclaimed display, next to a way that works on a claimed one', () => {
   const texts = page.match(/<p>.*nRF Connect Device Manager.*<\/p>/g);
   assert.equal(texts.length, 2, 'nRF52840 and nRF54');
   for (const text of texts) {
-    assert.match(text, /nRF Connect Device Manager.*no key.*3\.4 or older/);
+    assert.match(text, /nRF Connect Device Manager.*can only update an unclaimed display: it can't use the key of a claimed one\./);
     assert.match(text, /Home Assistant or the <a href="[^"]+\/docs\/cli\.md#firmware-3x-updates"[^>]*>opendisplay command<\/a>/);
   }
 });
@@ -34,9 +35,10 @@ test('BG22 and reTerminal E1001: a display on 3.x is updated over Bluetooth, by 
   for (const [part, build] of [['bg22', 'bg22'], ['reterminal-e1001', 's3-n16r8']]) {
     const [, text] = new RegExp(`id="${part}"[^>]*>(.*?)</p>`, 's').exec(page);   // up to the end of its first paragraph
     assert.match(text, /over Bluetooth with Home Assistant or the <a href="[^"]+\/docs\/cli\.md#firmware-3x-updates"[^>]*>opendisplay command<\/a>/);
-    assert.match(text, /3\.5 or later has to be <a href="#claim-first">claimed first<\/a>/);
+    assert.match(text, /needs the key of a claimed display\. With version 8\.16\.0 .*3\.5 or later has to be <a href="#claim-first">claimed first<\/a>/);
     assert.match(text, new RegExp(`on 3\\.0: use the command with <code>--board ${build}</code>`));
     assert.doesNotMatch(text, /Simplicity Connect|nRF Connect/);
   }
-  assert.match(page, /<li id="claim-first">/);
+  assert.match(page, /<li>An unclaimed display takes updates over Bluetooth from anyone in range\..*a claimed display takes them only from its owner\./);
+  assert.match(page, /<li id="claim-first">.*8\.16\.0 refuses to update an unclaimed display on 3\.5 or later/);
 });
