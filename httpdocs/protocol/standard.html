@@ -309,7 +309,7 @@
           <tr><td>Pipe transfer</td><td><code>0x0080</code>-<code>0x0082</code> windowed upload</td><td><code>0x20</code> transmission_modes bit 4</td></tr>
           <tr><td>Partial update</td><td><code>0x0076</code></td><td><code>0x20</code> partial_update_support non-zero</td></tr>
           <tr><td>Drive modes</td><td><code>0x0085</code>, packets <code>0xAE</code>-<code>0xB1</code></td><td>READ_IDENT flag <code>0x01</code> (config-driven)</td></tr>
-          <tr><td>Firmware update</td><td><code>0x0051</code> enter DFU, SMP, AppLoader. From firmware 3.5 on, an unclaimed display refuses <code>0x0051</code> with <code>FF 51 FC</code></td><td>READ_IDENT firmware target <code>0x01</code>-<code>0x06</code></td></tr>
+          <tr><td>Firmware update</td><td><code>0x0051</code> enter DFU, SMP, AppLoader. From firmware 3.5 on, an unclaimed display refuses <code>0x0051</code> with <code>FF 51 FC</code> over the LAN, and over Bluetooth until it has restarted after it was unclaimed</td><td>READ_IDENT firmware target <code>0x01</code>-<code>0x06</code></td></tr>
           <tr><td>More colour schemes</td><td>SEVEN_COLOR (7), RGB (100-102)</td><td>the colour scheme itself</td></tr>
           <tr><td>Device extras</td><td>buttons, sensors, LEDs, buzzer, deep sleep, image store, NFC</td><td>their config packets / commands</td></tr>
         </tbody>

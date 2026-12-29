@@ -524,6 +524,8 @@ test('configured buttons follow published digital masks, valid ADC ladders and B
   const wake = parse(WAKE_SHUFFLE);
   assert.match(S.slideshowMessages(wake, { target: 'bg22', buttons: [] })[0], /cannot advance.*deep sleep/);
   assert.match(S.slideshowMessages(wake, { target: 'esp32', buttons: [], power: { power_mode: 2 } })[0], /Deep sleep is off/);
+  assert.match(S.slideshowMessages(wake, { target: 'esp32', buttons: [], power: { power_mode: 3, deep_sleep_time_seconds: 600 } })[0], /every 600 seconds.*needs firmware 3\.5 or later\./);
+  assert.doesNotMatch(S.slideshowMessages(wake, { target: 'esp32', buttons: [], power: { power_mode: 1, deep_sleep_time_seconds: 600 } })[0], /firmware/);
   assert.match(S.slideshowMessages(wake, { target: 'unknown', buttons: [] })[0], /could not be confirmed/);
 });
 
