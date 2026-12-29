@@ -378,7 +378,7 @@ function espWizard() {
   const install = { hosted: true, webManifest: 'install.json', erasesConfig: true };
   const update = { hosted: true, webManifest: 'update.json', erasesConfig: false };
   const flows = { 'usb-install': install, 'ble-ota': { hosted: false } };
-  const boards = { 's3-n32r8-reterminal': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
+  const boards = { 's3-n32r8-extuart': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
   Object.assign(ctx, {
     TOOLBOX_USB_INSTALL_TYPES: ['esp32'], toolboxCanShowUsbInstall: () => true,
     tbV3Index: async () => ({ version: '3.5.0', boards }), tbFwManifestBlob: null,
@@ -389,7 +389,7 @@ function espWizard() {
   vm.runInContext(['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source',
     'handleDriverBoardChange', 'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbKeepSettingsManifestUrl', 'tbRefreshInstallFlow',
     'ensureToolboxBleLib', 'tbReadFirmwareVersion', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
-  const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-reterminal' } };
+  const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-extuart' } };
   ctx.simpleConfigSelections.driverBoard = board;
   return { ctx, get, board, button, container, boards, update };
 }
@@ -537,7 +537,7 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
     assert.match(get('tbNoUsbInstallNote').textContent, /No USB update.*settings.*stored images/);
   }
   await blocked();   // the release has no update for this build
-  boards['s3-n32r8-reterminal'].flows['usb-update'] = update;
+  boards['s3-n32r8-extuart'].flows['usb-update'] = update;
   await ctx.tbApplyFirmwareChoice(board);
   assert.match(button.manifest, /^blob:/);
   assert.match(get('tbFwVersionText').textContent, /keep the settings.*can erase the pictures stored inside the display\. Pictures on an SD card stay/);
