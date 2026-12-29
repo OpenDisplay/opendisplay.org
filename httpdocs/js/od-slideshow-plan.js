@@ -217,20 +217,21 @@
   /** The longest time between two pictures. */
   const maxMinutes = sleep => (sleep ? MAX_SLEEP_MINUTES : MAX_TIMER_MINUTES);
 
-  function buttonsOf(packets) {
+  function buttonsOf(packets, target) {
     return Slideshow.configuredButtons(packets.filter(p => p.type === PACKET.INPUTS).map(({ body }) => {
       const fields = { input_type: body[1], isused: body[11], button_data_byte_index: body[15],
         reserved: Array.from(body.slice(18, 30), b => b.toString(16).padStart(2, '0')).join('') };
       for (let i = 1; i <= 8; i++) fields['inputpin' + i] = body[2 + i];
       return fields;
-    }));
+    }), target === TARGET.SILABS ? 'bg22' : undefined);
   }
 
   /**
    * The slideshow settings in a configuration as it was read from the display.
    * `now` is { minutes, shuffle, next, prev, sleep }, null without a slideshow: minutes null means that only
    * the buttons change the picture; next and prev are button ids from 0, or null; sleep: deep sleep in between.
-   * `works` is false for a timer that the display's deep sleep stops.
+   * `works` is false when deep sleep stops the timer, and
+   * when the pictures should change on waking up from a deep sleep that the display never has.
    */
   function readSettings(blob, target) {
     const packets = readPackets(blob);
@@ -243,17 +244,18 @@
     const sleep = sleepSeconds(packets, target);
     const others = Slideshow.applySlideshow(entries, null)
       .filter(({ trigger, flags, steps }) => trigger === BUTTON && (flags & ENABLED) && steps.length);
-    const buttons = buttonsOf(packets).map(id => ({ id, taken: others.some(({ arg }) => arg === 0 || (arg & (1 << id))) }));
+    const buttons = buttonsOf(packets, target).map(id => ({ id, taken: others.some(({ arg }) => arg === 0 || (arg & (1 << id))) }));
     return {
       now: descriptions.length ? { minutes: settings.onWake ? (sleep ? sleep / 60 : null) : settings.timerMinutes,
         shuffle: settings.shuffle, next: settings.nextButton, prev: settings.prevButton, sleep: sleep > 0 } : null,
-      works: !(sleep && settings.timerMinutes != null), custom, buttons, sleeps: sleep > 0, deepSleep: deepSleep(packets, target),
+      works: !(sleep ? settings.timerMinutes != null : settings.onWake), custom, buttons, sleeps: sleep > 0, deepSleep: deepSleep(packets, target),
       awakeSeconds: (bodyOf(packets, PACKET.POWER) && word(bodyOf(packets, PACKET.POWER), AWAKE_SECONDS)) || 120
     };
   }
 
-  /** What a display without a slideshow is offered. */
-  function firstSettings({ buttons, sleeps }) {
+  /** What the page offers first: the display's own settings, with a time in place of one that cannot come. */
+  function firstSettings({ now, works, buttons, sleeps }) {
+    if (now) return { ...now, minutes: works ? now.minutes : now.minutes ?? 60 };
     const [next = null, prev = null] = buttons.filter(b => !b.taken).map(b => b.id);
     return { minutes: 60, shuffle: false, next, prev, sleep: sleeps };
   }

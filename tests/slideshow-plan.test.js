@@ -263,6 +263,26 @@ test('a timer that deep sleep stops is reported, and saving repairs it', () => {
   assert.deepEqual([Plan.readSettings(after, ESP32).now.minutes, Plan.readSettings(after, ESP32).works], [30, true]);
 });
 
+test('a slideshow that waits for a deep sleep the display never has is offered a time', () => {
+  const entries = Slideshow.applySlideshow([], { onWake: true, shuffle: true });
+  for (const [mode, seconds, target] of [[1, 600, NRF52840], [1, 600, Plan.TARGET.SILABS], [1, 0, ESP32], [2, 600, ESP32]]) {
+    const before = blob(power(mode, seconds), actions(entries)), read = Plan.readSettings(before, target);
+    assert.deepEqual([read.now.minutes, read.works], [null, false]);
+    const settings = Plan.firstSettings(read);
+    assert.deepEqual(settings, { minutes: 60, shuffle: true, next: null, prev: null, sleep: false });
+    const after = Plan.readSettings(Plan.writeSettings(before, settings, target), target);
+    assert.deepEqual([after.now, after.works], [settings, true]);
+  }
+  assert.equal(Plan.readSettings(blob(power(1, 600), actions(entries)), ESP32).works, true);
+});
+
+test('only buttons that the firmware of the display knows are offered', () => {
+  const input = bytes => legacy(0x25, 30, { 3: 1, 4: 255, 5: 255, 6: 255, 7: 255, 8: 255, 9: 255, 10: 255, ...bytes });
+  const unmasked = input({ 1: 1 }), ladder = input({ 1: 3, 18: 2, 19: 4 });
+  const ids = target => Plan.readSettings(blob(power(1, 0), unmasked, { ...ladder, number: 0x26 }), target).buttons.map(b => b.id);
+  assert.deepEqual([ids(ESP32), ids(NRF52840), ids(Plan.TARGET.SILABS)], [[0, 4, 5], [0, 4, 5], []]);
+});
+
 test('conflicts and unreadable configurations are refused with a reason', () => {
   const settings = { minutes: 10, shuffle: false, next: 2, prev: null };
   assert.throws(() => Plan.writeSettings(blob(power(2, 0), actions([DOOR])), settings, ESP32), /Button 2 is already used/);

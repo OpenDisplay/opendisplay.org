@@ -111,7 +111,7 @@
       changed: list.filter(isChanged).length,
       removed: stored().filter(p => !list.some(item => item.slot === p.slot)).length,
       moved: Plan.movedItems(list.map(item => item.slot)).size > 0,
-      settings: list.length > 0 && settingsChanged()
+      settings: list.length > 0 && (!!device.sources || settingsChanged())
     });
   }
   const unsaved = () => !!device && changes().length > 0;
@@ -393,7 +393,7 @@
     const mode = drive.modes.find(m => m.modeIndex === 0) || null;
     const palette = mode && mode.passes === 1 ? OpenDisplayCalibration.unitPalette(mode, scheme) : null;
     const found = {
-      name: ble.device?.name || 'Your display', target: ident.target, claimed: !!ident.claimed, display, scheme, frameLayout, frameBytes,
+      id: ble.device?.id, name: ble.device?.name || 'Your display', target: ident.target, claimed: !!ident.claimed, display, scheme, frameLayout, frameBytes,
       width: turned ? pixelHeight : pixelWidth, height: turned ? pixelWidth : pixelHeight,
       driveModeIndex: mode ? 0 : null, unitPalette: palette?.ok ? palette : null,
       codeMap4: scheme === 5 ? V3.wireMapFromCodeMap(drive.gray4Map) || null
@@ -461,7 +461,7 @@
       const answer = await inTurn(readAll);
       if (answer.problem) { problem = answer.problem; return; }
       const { found } = answer;
-      const before = device, same = before && before.name === found.name && before.kind === found.kind;
+      const before = device, same = before && before.id === found.id && before.kind === found.kind;
       if (before && !same && unsaved() && !await dialog({
         title: `Continue with ${found.name}?`,
         text: [`The changes you haven’t saved are for ${before.name}. They are lost when you continue.`],
@@ -501,7 +501,7 @@
   }
 
   function startSettings() {
-    settings = { ...(onDevice || Plan.firstSettings(device.reading)) };
+    settings = Plan.firstSettings(device.reading);
     wrong = '';
     otherTime = settings.minutes != null && !times().includes(settings.minutes);
     typeTime();
@@ -1079,7 +1079,7 @@
     const { reading } = device, { possible, buttonsWake } = reading.deepSleep;
     if (!possible) return 'Only on battery or solar power. This display is set to USB power, which you can change in the Toolbox.';
     if (!settings.sleep) return 'Saves the most battery, but the display can’t be reached while it sleeps.';
-    if (!reading.works && settings.minutes) return 'The display sleeps in between, and that stops the timer it has now. Saving fixes this.';
+    if (reading.sleeps && !reading.works && settings.minutes) return 'The display sleeps in between, and that stops the timer it has now. Saving fixes this.';
     return `The display can’t be reached while it sleeps. To change something here later, ${reading.buttons.length && buttonsWake ? 'press a button on it first' : 'connect right after it has changed the picture'}.`;
   }
 
