@@ -1676,7 +1676,7 @@ function editorSummary(inst) {
 }
 function editorNormalize(fieldDef, value) {
   // Compared as the encoder writes it: short, empty and "0x0" blobs get zeros up to their size.
-  if (fieldDef && fieldDef.name === 'reserved' && parseSizeToken(fieldDef.size) > 8) {
+  if (fieldDef && fieldDef.name === 'reserved') {
     const bytes = parseValueToBytes(value ?? '');
     return Array.from({ length: parseSizeToken(fieldDef.size) }, (_, i) => (bytes[i] || 0).toString(16).padStart(2, '0')).join('');
   }
@@ -2357,8 +2357,8 @@ function collectPacketBytes(){ if(!schema) { tbFlash('The configuration schema i
           for(let i=0;i<fsize;i++){
             packet.push(i < bytes.length ? bytes[i] : 0);
           }
-        } else if(f.type === 'bytes' || f.name === 'encryption_key' || fsize > 8){
-          // Opaque byte blobs (EIK, advertisement_key, encryption_key, large reserved, …)
+        } else if(f.type === 'bytes' || f.name === 'encryption_key' || f.name === 'reserved' || fsize > 8){
+          // Opaque byte blobs (EIK, advertisement_key, encryption_key, reserved, …)
           if(raw){
             const bytes = parseValueToBytes(raw);
             for(let i=0;i<fsize;i++){
@@ -4857,6 +4857,11 @@ function mergeSimpleConfigToFull(opts) {
       }
       if (simpleConfigSelections.driverBoard.powerDefaults.charger_flags !== undefined) {
         powerOptionFields.charger_flags = simpleConfigSelections.driverBoard.powerDefaults.charger_flags;
+      }
+      if (simpleConfigSelections.driverBoard.powerDefaults.usb_power_pin !== undefined) {
+        // usb_power_pin (structs 2.25) is the second byte of the power packet's 4-byte `reserved`.
+        powerOptionFields.reserved = [0, parseValueToNumber(simpleConfigSelections.driverBoard.powerDefaults.usb_power_pin), 0, 0]
+          .map(b => b.toString(16).padStart(2, '0')).join('');
       }
       if (simpleConfigSelections.driverBoard.powerDefaults.sleep_timeout_ms !== undefined) {
         powerOptionFields.sleep_timeout_ms = simpleConfigSelections.driverBoard.powerDefaults.sleep_timeout_ms;

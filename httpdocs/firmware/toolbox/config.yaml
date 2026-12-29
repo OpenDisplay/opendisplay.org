@@ -482,14 +482,14 @@ ble_proto:
       - name: charger_flags
         size: 1
         description: Bit 0 = charge enable active low (/CE); bit 1 = charge-state active low (BQ25616
-          STAT, charging when LOW)
+          STAT, charging when LOW); bit 2 = usb_power_pin active low (structs 2.25)
         bits:
           0:
             name: charge_enable_active_low
           1:
             name: charge_state_active_low
           2:
-            name: reserved_2
+            name: usb_power_active_low
           3:
             name: reserved_3
           4:
@@ -509,7 +509,8 @@ ble_proto:
           values above 30 clamped; 0 = power off immediately; forced 0 when an AXP2101 PMIC is present)
       - name: reserved
         size: 4
-        description: Reserved bytes for future use
+        description: 'wake_info_byte_index (structs 2.24), usb_power_pin (structs 2.25: input that tells
+          whether there is USB power, 0 or 255 = none), then 2 bytes reserved for future use'
     32:
       name: display
       required: false
@@ -1244,6 +1245,10 @@ ble_proto:
           8:
             name: pcf8563_rtc
             description: NXP PCF8563 / BM8563 RTC (I2C 0x51) as a power-off wake source. With pwr_latch, deep sleep releases the latch and the RTC INT powers the board back on (M5Paper). Publishes no MSD data (msd_data_start_byte 0xFF)
+          9:
+            name: sy6974b
+            description: Silergy SY6974B battery charger (I2C 0x6B), tells whether there is USB power. Publishes
+              no MSD data (msd_data_start_byte 0xFF)
       - name: bus_id
         size: 1
         description: Instance id of the bus to use for this sensor

@@ -180,6 +180,19 @@ test('3.x composes the board packets from the presets file', () => {
   }
 });
 
+test('on battery the power packet holds every value that the board sets, also the USB pin of the 3.5.0 presets', () => {
+  const next = JSON.parse(JSON.stringify(doc));
+  next.boards.find(b => b.id === 'reterminal-sticky').fields.power_defaults.usb_power_pin = 9;
+  const p = SP.toToolboxPresets(next, schema);
+  const tb = H.makeToolbox({ presets: p });
+  for (const b of next.boards) {
+    const { packets } = tb.compose(p.driverBoards.find(x => x.id === b.id), null, p.powerOptions.find(x => x.id === 'battery-2000'));
+    const body = tb.encode(4, packets.find(x => x.pid === '4').fields);
+    const got = { ...SP.decodeBody(schema, 4, hex(body)), usb_power_pin: body[27] };
+    for (const [k, v] of Object.entries(b.fields.power_defaults || {})) assert.equal(Number(got[k]), v, b.id + ' ' + k);
+  }
+});
+
 test('identifyPreset: a migrated nRF52811 config (3.0 panel id) is matched to its display preset', () => {
   const d = presets.displays.find(x => x.id === 'ssd1619-029-bwr');
   const pk = [

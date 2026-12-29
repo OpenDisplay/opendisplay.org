@@ -42,9 +42,13 @@ test('hardware added to settings whose numbers do not start at 0 gets a free num
 test('setting up a board afterwards replaces the added hardware instead of adding it with the same number', () => {
   const presets = require('../httpdocs/js/od-simple-presets.js').toToolboxPresets(JSON.parse(fs.readFileSync(
     path.join(__dirname, '..', 'httpdocs', 'firmware', 'toolbox', 'simple_config_presets.json'), 'utf8')), schemaOf());
+  const setUp = existing => makeToolbox({ presets }).compose(presets.driverBoards.find(b => b.id === 'reterminal-e1001'),
+    presets.displays.find(d => d.id === 'ep75-800x480'), presets.powerOptions.find(p => p.id === 'battery-2000'), existing).packets;
   const ctx = editor([]);
   for (const pid of NUMBERED) ctx.editorAddPacket(pid);
-  const { packets } = makeToolbox({ presets }).compose(presets.driverBoards.find(b => b.id === 'reterminal-e1001'),
-    presets.displays.find(d => d.id === 'ep75-800x480'), presets.powerOptions.find(p => p.id === 'battery-2000'), ctx.instances.packets);
-  for (const pid of NUMBERED) assert.deepEqual(numbers(packets, pid), [0], schemaOf().packet_types[pid].name);
+  const packets = setUp(ctx.instances.packets), board = setUp([]);
+  for (const pid of NUMBERED) {
+    const own = numbers(board, pid);
+    assert.deepEqual(numbers(packets, pid), own.length ? own : [0], schemaOf().packet_types[pid].name);
+  }
 });
