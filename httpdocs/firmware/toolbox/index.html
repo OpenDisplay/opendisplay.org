@@ -4858,6 +4858,10 @@ function mergeSimpleConfigToFull(opts) {
       if (simpleConfigSelections.driverBoard.powerDefaults.charger_flags !== undefined) {
         powerOptionFields.charger_flags = simpleConfigSelections.driverBoard.powerDefaults.charger_flags;
       }
+      if (simpleConfigSelections.driverBoard.powerDefaults.usb_power_pin !== undefined) {
+        // usb_power_pin (structs 2.25) is the second byte of the power packet's 4-byte `reserved`, a little-endian number.
+        powerOptionFields.reserved = String(parseValueToNumber(simpleConfigSelections.driverBoard.powerDefaults.usb_power_pin) << 8);
+      }
       if (simpleConfigSelections.driverBoard.powerDefaults.sleep_timeout_ms !== undefined) {
         powerOptionFields.sleep_timeout_ms = simpleConfigSelections.driverBoard.powerDefaults.sleep_timeout_ms;
       }
