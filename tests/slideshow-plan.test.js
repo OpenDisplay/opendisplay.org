@@ -202,7 +202,7 @@ test('settings survive writing and reading, and nothing else in the configuratio
   assert.equal(read.sleeps, false);
   assert.deepEqual(read.buttons, [{ id: 0, taken: false }, { id: 1, taken: false }, { id: 2, taken: true }]);
   const settings = Plan.firstSettings(read);
-  assert.deepEqual(settings, { minutes: 60, shuffle: false, next: 0, prev: 1 });
+  assert.deepEqual(settings, { minutes: 60, shuffle: false, next: 0, prev: 1, sleep: false });
 
   const after = Plan.writeSettings(before, settings, ESP32);
   assert.equal(after[0] | (after[1] << 8), after.length);
@@ -219,19 +219,40 @@ test('settings survive writing and reading, and nothing else in the configuratio
 test('a display in deep sleep changes its picture when it wakes, and its wake time is set', () => {
   const before = blob(power(1, 600), buttons([1]));
   const read = Plan.readSettings(before, ESP32);
-  assert.deepEqual([read.sleeps, read.maxMinutes, read.awakeSeconds], [true, 1092, 90]);
-  assert.deepEqual(Plan.firstSettings(read), { minutes: 60, shuffle: false, next: 0, prev: null });
-  const after = Plan.writeSettings(before, { minutes: 720, shuffle: true, next: 0, prev: null }, ESP32);
+  assert.deepEqual([read.sleeps, Plan.maxMinutes(true), read.awakeSeconds], [true, 1092, 90]);
+  assert.deepEqual(Plan.firstSettings(read), { minutes: 60, shuffle: false, next: 0, prev: null, sleep: true });
+  const after = Plan.writeSettings(before, { minutes: 720, shuffle: true, next: 0, prev: null, sleep: true }, ESP32);
   const [, , p04] = Policy.walk(after).packets;
   assert.equal(p04.body[18] | (p04.body[19] << 8), 43200);
-  assert.deepEqual(Plan.readSettings(after, ESP32).now, { minutes: 720, shuffle: true, next: 0, prev: null });
+  assert.deepEqual(Plan.readSettings(after, ESP32).now, { minutes: 720, shuffle: true, next: 0, prev: null, sleep: true });
   assert.deepEqual(Slideshow.parseActionTable(Policy.walk(after).packets.at(-1).body).map(e => e.trigger), [2, 9]);
-  assert.throws(() => Plan.writeSettings(before, { minutes: 1440, shuffle: false, next: 0, prev: null }, ESP32), /18 hours/);
+  assert.throws(() => Plan.writeSettings(before, { minutes: 1440, shuffle: false, next: 0, prev: null, sleep: true }, ESP32), /18 hours/);
   // Only the buttons: the display goes on waking as before.
-  const never = Plan.writeSettings(before, { minutes: null, shuffle: false, next: 0, prev: null }, ESP32);
+  const never = Plan.writeSettings(before, { minutes: null, shuffle: false, next: 0, prev: null, sleep: true }, ESP32);
   assert.deepEqual(Policy.walk(never).packets[2].body, power(1, 600).body);
   // The same settings on another chip run on its timer.
   assert.deepEqual(Plan.readSettings(before, NRF52840).sleeps, false);
+});
+
+test('deep sleep can be switched on and off, on battery and solar power', () => {
+  const settings = { minutes: 60, shuffle: false, next: 0, prev: null, sleep: true };
+  const seconds = b => { const { body } = Policy.walk(b).packets.find(p => p.type === 0x04); return body[18] | (body[19] << 8); };
+  const triggers = b => Slideshow.parseActionTable(Policy.walk(b).packets.at(-1).body).map(e => e.trigger);
+  for (const mode of [1, 3]) {
+    const awake = blob(power(mode, 0), buttons([1])), read = Plan.readSettings(awake, ESP32);
+    assert.deepEqual([read.sleeps, read.deepSleep], [false, { possible: true, buttonsWake: true }]);
+    const on = Plan.writeSettings(awake, settings, ESP32);
+    assert.deepEqual([seconds(on), triggers(on), Plan.readSettings(on, ESP32).now], [3600, [2, 9], settings]);
+    const off = Plan.writeSettings(on, { ...settings, minutes: 1440, sleep: false }, ESP32);
+    assert.deepEqual([seconds(off), triggers(off), Plan.readSettings(off, ESP32).now], [0, [2, 8], { ...settings, minutes: 1440, sleep: false }]);
+    assert.equal(seconds(Plan.writeSettings(awake, { ...settings, minutes: null }, ESP32)), 65535);
+  }
+  // On USB power the firmware never sleeps: the timer has to run while awake.
+  const usb = blob(power(2, 3600), buttons([1]));
+  assert.equal(Plan.readSettings(usb, ESP32).deepSleep.possible, false);
+  assert.deepEqual([seconds(Plan.writeSettings(usb, settings, ESP32)), triggers(Plan.writeSettings(usb, settings, ESP32))], [3600, [2, 8]]);
+  assert.equal(Plan.readSettings(usb, NRF52840).deepSleep, null);
+  assert.equal(Plan.readSettings(blob(legacy(0x04, 30, { 0: 1, 7: 1 })), ESP32).deepSleep.buttonsWake, false);
 });
 
 test('a timer that deep sleep stops is reported, and saving repairs it', () => {
@@ -251,9 +272,9 @@ test('conflicts and unreadable configurations are refused with a reason', () => 
 });
 
 test('settings are compared as a whole', () => {
-  const a = { minutes: 60, shuffle: false, next: 0, prev: null };
+  const a = { minutes: 60, shuffle: false, next: 0, prev: null, sleep: false };
   assert.equal(Plan.sameSettings(a, { ...a }), true);
-  for (const other of [{ minutes: null }, { shuffle: true }, { next: 1 }, { prev: 1 }]) assert.equal(Plan.sameSettings(a, { ...a, ...other }), false);
+  for (const other of [{ minutes: null }, { shuffle: true }, { next: 1 }, { prev: 1 }, { sleep: true }]) assert.equal(Plan.sameSettings(a, { ...a, ...other }), false);
   assert.equal(Plan.sameSettings(null, a), false);
 });
 

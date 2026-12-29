@@ -141,6 +141,9 @@
 .ss-when h3 { margin-bottom: 8px; }
 .ss-when .ss-hint { margin-top: 8px; }
 .ss-when .ss-hint + .ss-hint { margin-top: 4px; }
+.ss-check { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; cursor: pointer; }
+.ss .ss-check input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--od-blue); }
+.ss-check:has(input:disabled) { color: var(--fg3); cursor: default; }
 .ss-other { display: flex; gap: 8px; margin-top: 10px; }
 .ss .ss-other input { width: 96px; margin: 0; }
 .ss .ss-other select { width: 130px; margin: 0; }

@@ -1015,7 +1015,7 @@
     back.disabled = forward.disabled = !linked || !!busy;
   }
 
-  const times = () => (device.reading.sleeps ? [10, 30, 60, 720] : [10, 30, 60, 1440]);
+  const times = () => (settings.sleep ? [10, 30, 60, 720] : [10, 30, 60, 1440]);
 
   /** A row of buttons of which one is pressed. */
   function pills(box, choices, pick) {
@@ -1040,8 +1040,9 @@
 
   function checkSettings() {
     const { minutes, next, prev } = settings;
-    wrong = Number.isNaN(minutes) ? `Enter a whole number, up to ${Plan.duration(device.reading.maxMinutes)}.`
-      : minutes == null && next == null && prev == null ? 'Pick a time, or a button on the display.' : '';
+    wrong = Number.isNaN(minutes) ? `Enter a whole number, up to ${Plan.duration(Plan.maxMinutes(settings.sleep))}.`
+      : minutes == null && next == null && prev == null ? 'Pick a time, or a button on the display.'
+        : minutes == null && settings.sleep && !device.reading.deepSleep.buttonsWake ? 'Pick a time. The buttons can’t wake this display.' : '';
   }
 
   /** Fills the fields for a time of one's own. */
@@ -1052,7 +1053,7 @@
   }
   function readTime() {
     const minutes = Number($('otherNumber').value) * Number($('otherUnit').value);
-    pickSettings({ minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= device.reading.maxMinutes ? minutes : NaN });
+    pickSettings({ minutes: Number.isInteger(minutes) && minutes >= 1 && minutes <= Plan.maxMinutes(settings.sleep) ? minutes : NaN });
   }
 
   function pickTime(value) {
@@ -1064,6 +1065,24 @@
     $('otherNumber').focus();
   }
 
+  function pickSleep(sleep) {
+    const tooLong = settings.minutes > Plan.maxMinutes(sleep);
+    if (tooLong) otherTime = false;
+    settings = { ...settings, sleep, ...(tooLong ? { minutes: 720 } : {}) };
+    // 12 hours has a button of its own only with deep sleep.
+    if (settings.minutes && !otherTime && !times().includes(settings.minutes)) { otherTime = true; typeTime(); }
+    if (otherTime) readTime(); else pickSettings({});
+  }
+
+  /** What the deep sleep means for whoever uses the display. */
+  function sleepText() {
+    const { reading } = device, { possible, buttonsWake } = reading.deepSleep;
+    if (!possible) return 'Only on battery or solar power. This display is set to USB power, which you can change in the Toolbox.';
+    if (!settings.sleep) return 'Saves the most battery, but the display can’t be reached while it sleeps.';
+    if (!reading.works && settings.minutes) return 'The display sleeps in between, and that stops the timer it has now. Saving fixes this.';
+    return `The display can’t be reached while it sleeps. To change something here later, ${reading.buttons.length && buttonsWake ? 'press a button on it first' : 'connect right after it has changed the picture'}.`;
+  }
+
   function renderWhen() {
     const { reading } = device, { minutes, shuffle } = settings, saving = busy === 'saving';
     const label = m => (m < 60 ? `${m} min` : m === 1440 ? '1 day' : Plan.duration(m));
@@ -1071,9 +1090,11 @@
     press1($('every'), otherTime ? 'other' : minutes ?? 'never');
     $('other').hidden = !otherTime;
     put($('everyHint'), Number.isNaN(minutes) ? wrong : Plan.intervalHint(minutes, list.length));
-    $('sleepHint').hidden = !reading.sleeps;
-    put($('sleepHint'), !reading.works && minutes ? 'The display sleeps in between, and that stops the timer it has now. Saving fixes this.'
-      : `The display sleeps ${minutes ? 'in between' : 'most of the time'}. To change something here later, ${reading.buttons.length ? 'press a button on it first' : 'connect right after it has changed the picture'}.`);
+    $('sleep').hidden = !reading.deepSleep;
+    if (reading.deepSleep) {
+      $('sleepBox').checked = settings.sleep;
+      put($('sleepHint'), sleepText());
+    }
 
     pills($('order'), [[false, 'In order'], [true, 'Shuffled']], value => pickSettings({ shuffle: value }));
     press1($('order'), shuffle);
@@ -1094,6 +1115,7 @@
     put($('buttonsHint'), litButton() != null ? `That was button ${litButton() + 1}.` : 'Not sure which is which? Press one on the display and it lights up here.');
     $('customHint').hidden = !reading.custom;
     for (const field of $('when').querySelectorAll('button, input, select')) field.disabled = saving;
+    if (!reading.deepSleep?.possible) $('sleepBox').disabled = true;
   }
   const isTaken = id => device.reading.buttons.some(b => b.id === id && b.taken);
 
@@ -1177,6 +1199,7 @@
     $('chooseButton').onclick = addTile.onclick = () => choose();
     $('files').onchange = event => add([...event.target.files], replacing);
     $('backButton').onclick = () => step(-1);
+    $('sleepBox').onchange = event => pickSleep(event.target.checked);
     $('forwardButton').onclick = () => step(1);
     $('saveButton').onclick = save;
     $('undoButton').onclick = discard;

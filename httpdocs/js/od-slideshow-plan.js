@@ -13,8 +13,8 @@
   const { FLAG, STATE, BACKEND, LOCATION, SLOT_STATE, SLIDESHOW_MODE } = Stores;
   const TARGET = Object.freeze({ ESP32: 1, SILABS: 3, NRF52840: 5, OM6626: 7 });
   const PACKET = Object.freeze({ POWER: 0x04, INPUTS: 0x25, ACTIONS: 0xb2 });
-  const POWER_MODE = 0, SLEEP_SECONDS = 18, AWAKE_SECONDS = 23;
-  const BUTTON = 2, ENABLED = 1;
+  const POWER_MODE = 0, SLEEP_FLAGS = 7, SLEEP_SECONDS = 18, AWAKE_SECONDS = 23;
+  const BUTTON = 2, ENABLED = 1, NO_BUTTON_WAKE = 1;
   const MAX_SLEEP_MINUTES = Math.floor(65535 / 60), MAX_TIMER_MINUTES = 65535;
 
   // ---- the storage ----------------------------------------------------------------------------
@@ -205,11 +205,17 @@
   }
   const bodyOf = (packets, type) => packets.find(p => p.type === type)?.body || null;
 
-  /** Whether the display goes into deep sleep, where only its wake timer can change the picture. */
+  /** How long the display goes into deep sleep, where only its wake timer can change the picture. 0: it stays awake. */
   function sleepSeconds(packets, target) {
-    const power = bodyOf(packets, PACKET.POWER);
-    return power && target === TARGET.ESP32 && [1, 3].includes(power[POWER_MODE]) ? word(power, SLEEP_SECONDS) : 0;
+    return deepSleep(packets, target)?.possible ? word(bodyOf(packets, PACKET.POWER), SLEEP_SECONDS) : 0;
   }
+  /** Null for a display without deep sleep. `possible`: the firmware uses it only on battery or solar power. */
+  function deepSleep(packets, target) {
+    const power = bodyOf(packets, PACKET.POWER);
+    return power && target === TARGET.ESP32 ? { possible: [1, 3].includes(power[POWER_MODE]), buttonsWake: !(power[SLEEP_FLAGS] & NO_BUTTON_WAKE) } : null;
+  }
+  /** The longest time between two pictures. */
+  const maxMinutes = sleep => (sleep ? MAX_SLEEP_MINUTES : MAX_TIMER_MINUTES);
 
   function buttonsOf(packets) {
     return Slideshow.configuredButtons(packets.filter(p => p.type === PACKET.INPUTS).map(({ body }) => {
@@ -222,9 +228,9 @@
 
   /**
    * The slideshow settings in a configuration as it was read from the display.
-   * `now` is { minutes, shuffle, next, prev }, null without a slideshow: minutes null means that only
-   * the buttons change the picture; next and prev are button ids from 0, or null. `works` is false for
-   * a timer that the display's deep sleep stops.
+   * `now` is { minutes, shuffle, next, prev, sleep }, null without a slideshow: minutes null means that only
+   * the buttons change the picture; next and prev are button ids from 0, or null; sleep: deep sleep in between.
+   * `works` is false for a timer that the display's deep sleep stops.
    */
   function readSettings(blob, target) {
     const packets = readPackets(blob);
@@ -240,35 +246,36 @@
     const buttons = buttonsOf(packets).map(id => ({ id, taken: others.some(({ arg }) => arg === 0 || (arg & (1 << id))) }));
     return {
       now: descriptions.length ? { minutes: settings.onWake ? (sleep ? sleep / 60 : null) : settings.timerMinutes,
-        shuffle: settings.shuffle, next: settings.nextButton, prev: settings.prevButton } : null,
-      works: !(sleep && settings.timerMinutes != null), custom, buttons, sleeps: sleep > 0,
-      awakeSeconds: (bodyOf(packets, PACKET.POWER) && word(bodyOf(packets, PACKET.POWER), AWAKE_SECONDS)) || 120,
-      maxMinutes: sleep ? MAX_SLEEP_MINUTES : MAX_TIMER_MINUTES
+        shuffle: settings.shuffle, next: settings.nextButton, prev: settings.prevButton, sleep: sleep > 0 } : null,
+      works: !(sleep && settings.timerMinutes != null), custom, buttons, sleeps: sleep > 0, deepSleep: deepSleep(packets, target),
+      awakeSeconds: (bodyOf(packets, PACKET.POWER) && word(bodyOf(packets, PACKET.POWER), AWAKE_SECONDS)) || 120
     };
   }
 
   /** What a display without a slideshow is offered. */
-  function firstSettings({ buttons }) {
+  function firstSettings({ buttons, sleeps }) {
     const [next = null, prev = null] = buttons.filter(b => !b.taken).map(b => b.id);
-    return { minutes: 60, shuffle: false, next, prev };
+    return { minutes: 60, shuffle: false, next, prev, sleep: sleeps };
   }
 
-  const sameSettings = (a, b) => !!a && !!b && ['minutes', 'shuffle', 'next', 'prev'].every(k => a[k] === b[k]);
+  const sameSettings = (a, b) => !!a && !!b && ['minutes', 'shuffle', 'next', 'prev', 'sleep'].every(k => a[k] === b[k]);
 
   /** The configuration with these slideshow settings; everything else in it stays as it is. */
-  function writeSettings(blob, { minutes, shuffle, next, prev }, target) {
+  function writeSettings(blob, { minutes, shuffle, next, prev, sleep }, target) {
     const packets = readPackets(blob);
     const actions = bodyOf(packets, PACKET.ACTIONS);
-    const sleeps = sleepSeconds(packets, target) > 0;
+    const canSleep = !!deepSleep(packets, target)?.possible, sleeps = !!sleep && canSleep;
     const entries = Slideshow.applySlideshow(actions ? Slideshow.parseActionTable(actions) : [], {
       nextButton: next, prevButton: prev, shuffle, timerMinutes: sleeps ? null : minutes, onWake: sleeps && minutes != null });
     const table = { number: 0, type: PACKET.ACTIONS, body: Slideshow.serializeActionTable(entries) };
     const first = packets.findIndex(p => p.type === PACKET.ACTIONS);
     const changed = first < 0 ? [...packets, table]
       : packets.flatMap((p, i) => (p.type !== PACKET.ACTIONS ? [p] : i === first ? [{ ...table, number: p.number }] : []));
-    if (sleeps && minutes != null) {
-      const power = changed.find(p => p.type === PACKET.POWER).body, seconds = Math.round(minutes * 60);
-      if (!(seconds >= 1 && seconds <= 65535)) throw new Error('This display sleeps in between, for 18 hours at most.');
+    if (canSleep) {
+      const power = changed.find(p => p.type === PACKET.POWER).body;
+      // Without a time only a button wakes it; the longest sleep there is comes closest to that.
+      const seconds = !sleeps ? 0 : minutes != null ? Math.round(minutes * 60) : word(power, SLEEP_SECONDS) || 65535;
+      if (sleeps && !(seconds >= 1 && seconds <= 65535)) throw new Error('This display sleeps in between, for 18 hours at most.');
       power[SLEEP_SECONDS] = seconds & 255;
       power[SLEEP_SECONDS + 1] = seconds >> 8;
     }
@@ -303,5 +310,5 @@
   }
 
   return { TARGET, storeStatus, capacity, pickStore, storeName, pictures, crc32, arrange, placeForOne, movedItems, reconcile,
-    readSettings, firstSettings, sameSettings, writeSettings, count, duration, intervalHint, changeList };
+    maxMinutes, readSettings, firstSettings, sameSettings, writeSettings, count, duration, intervalHint, changeList };
 });
