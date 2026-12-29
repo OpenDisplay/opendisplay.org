@@ -843,8 +843,9 @@
 
   /** Statuses whose packets may be written to a device. 'differs' (replay mismatch) is not. */
   // 'provisional' (a Telink panel in panels.yaml) and 'profile' (a full config tested on
-  // glass, presets/simple_config) come from simple_config_presets.json only.
-  const USABLE_STATUS = Object.freeze(['glass', 'equivalent', 'provisional', 'profile']);
+  // glass, presets/simple_config) come from simple_config_presets.json only. 'untested' is data
+  // written by hand, without a 2.x driver to compare with.
+  const USABLE_STATUS = Object.freeze(['glass', 'equivalent', 'provisional', 'profile', 'untested']);
   /**
    * One panel of Firmware_Unified panels/generated/drive_presets.json (schema
    * "opendisplay.drive_presets" v1, panels/README.md). `panels` is the whole map so an
@@ -858,8 +859,7 @@
   function driveView(src, cls) {
     const status = String(src.status || (src.packets && src.packets.length ? 'equivalent' : 'blocked'));
     const packets = normalizePacketList((src.packets || []).map(p => ({ pid: p.id != null ? p.id : p.pid, raw: p.body_hex != null ? p.body_hex : p.raw })));
-    // Data reported on glass is writable whatever its replay status: a hand-written panel with no
-    // 2.x driver (0x004E) has no equivalence to check, so its status stays 'untested'.
+    // Data reported on glass is writable whatever its replay status.
     let usable = (USABLE_STATUS.includes(status) || normalizeVerified(src.verified) === 'glass') && packets.length > 0;
     let blockedReason = '';
     // The client's own caps, not the file's `limits`: the check must not trust the data it checks.

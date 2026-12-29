@@ -140,6 +140,11 @@ test('untested panel: a second confirmation, declining it writes nothing', async
   assert.equal(await glass.api.tbMigrateIfNeeded(), 'done');
   assert.equal(glass.asked.length, 1);
   assert.equal(await glass.api.tbConfirmUntested({ verified: 'glass' }), true);
+  // Data written by hand: nothing about the 2.x driver, which may not know the display.
+  const hand = makeWorld({ packets: carried(), answer: 'cancel' });
+  assert.equal(await hand.api.tbConfirmUntested({ status: 'untested', verified: 'untested' }), false);
+  assert.equal(hand.asked[0].title, 'Untested on glass');
+  assert.doesNotMatch([hand.asked[0].text, ...hand.asked[0].lines].join(' '), /2\.x/);
 });
 
 test('declining writes nothing', async () => {
