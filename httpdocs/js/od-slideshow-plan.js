@@ -41,18 +41,20 @@
   /**
    * The storage to fill: the one the slideshow plays from. When that one cannot take pictures (no card
    * inserted) another one takes over, if the display lets us choose: `status` is its slideshowInfo()
-   * or null, and `sources` in the answer is what has to be set then.
+   * or null, and `sources` in the answer is what has to be set then. `choices` are the storages to choose
+   * from, and `wanted` is the id of the one somebody chose.
    */
-  function pickStore(infos, status, roomIn) {
+  function pickStore(infos, status, roomIn, wanted = null) {
     const usable = info => ['ready', 'setup', 'adopt'].includes(storeStatus(info)) && roomIn(info) > 0;
     const playing = status && status.mode === SLIDESHOW_MODE.ORDERED
       ? status.ids.map(id => infos.find(info => info.id === id)).filter(Boolean)
       : infos.filter(info => info.flags & FLAG.LEGACY);
-    const info = playing.find(usable);
-    if (info) return { info, sources: null, alsoPlaying: playing.filter(other => other !== info) };
-    const spare = status && infos.filter(usable).sort((a, b) => roomIn(b) - roomIn(a))[0];
-    if (spare) return { info: spare, sources: [spare.id], alsoPlaying: [] };
-    return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [] };
+    const choices = status ? infos.filter(usable) : [];
+    const info = playing.find(usable), other = choices.find(({ id }) => id === wanted);
+    if (info && (!other || other === info)) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices };
+    const next = other || [...choices].sort((a, b) => roomIn(b) - roomIn(a))[0];
+    if (next) return { info: next, sources: [next.id], alsoPlaying: [], choices };
+    return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [], choices };
   }
 
   /** "the SD card", as part of a sentence. */

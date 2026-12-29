@@ -174,10 +174,14 @@ test('the storage the slideshow plays from is filled; without a card another one
   const noCard = { ...card, state: STATE.ABSENT, flags: FLAG.LEGACY, slots: 0 };
   const legacy = { mode: 0, ids: [] };
   assert.equal(Plan.pickStore([inner, card], legacy, room).info, card);
-  assert.deepEqual(Plan.pickStore([inner, noCard], legacy, room), { info: inner, sources: [0], alsoPlaying: [] });
-  assert.deepEqual(Plan.pickStore([inner, noCard], null, room), { info: noCard, sources: null, alsoPlaying: [] });
+  assert.deepEqual(Plan.pickStore([inner, noCard], legacy, room), { info: inner, sources: [0], alsoPlaying: [], choices: [inner] });
+  assert.deepEqual(Plan.pickStore([inner, noCard], null, room), { info: noCard, sources: null, alsoPlaying: [], choices: [] });
   assert.equal(Plan.storeStatus(noCard), 'no-card');
-  assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room), { info: inner, sources: null, alsoPlaying: [card] });
+  assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room), { info: inner, sources: null, alsoPlaying: [card], choices: [inner, card] });
+  // Somebody chose the other one: it has to be set, and then plays alone.
+  assert.deepEqual(Plan.pickStore([inner, card], legacy, room, 0), { info: inner, sources: [0], alsoPlaying: [], choices: [inner, card] });
+  assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0] }, room, 0), { info: inner, sources: null, alsoPlaying: [], choices: [inner, card] });
+  assert.equal(Plan.pickStore([inner, noCard], { mode: 1, ids: [0] }, room, 1).info, inner);
   assert.equal(Plan.pickStore([], null, room).info, null);
   assert.deepEqual([inner, card, store({ location: LOCATION.CARRIER })].map(Plan.storeName),
     ['the built-in memory', 'the SD card', 'the second memory chip']);

@@ -105,15 +105,16 @@
   const settingsChanged = () => !device.reading.works || !Plan.sameSettings(settings, onDevice);
 
   /** What is not on the display yet, in words. */
-  function changes() {
+  function changes(settings = list.length > 0 && (!!device.sources || settingsChanged())) {
     return Plan.changeList({
       added: list.filter(item => item.slot == null).length,
       changed: list.filter(isChanged).length,
       removed: stored().filter(p => !list.some(item => item.slot === p.slot)).length,
       moved: Plan.movedItems(list.map(item => item.slot)).size > 0,
-      settings: list.length > 0 && (!!device.sources || settingsChanged())
+      settings
     });
   }
+  const pictureChanges = () => changes(false);
   const unsaved = () => !!device && changes().length > 0;
 
   function edited() {
@@ -399,7 +400,8 @@
       codeMap4: scheme === 5 ? V3.wireMapFromCodeMap(drive.gray4Map) || null
         : V3.deviceIsConfigDriven(versionText, drive) ? V3.wireMapFromCodeMap(drive.codeMap) || [0, 1, 2, 3] : null,
       power: parsed.packets.find(p => p.id === 0x04)?.powerOption || null,
-      msd: OpenDisplayMsd.extractMsdOptsFromParsedConfig(parsed), reading
+      msd: OpenDisplayMsd.extractMsdOptsFromParsedConfig(parsed), reading,
+      wanted: device && device.id === ble.device?.id ? device.wanted : null   // the storage chosen here, as long as it isn’t saved
     };
     found.kind = `${found.width}x${found.height}/${scheme}`;
     const storage = await readStorage(found, check);
@@ -407,7 +409,7 @@
   }
 
   /** Which storage of a display is filled, and every slot in it. */
-  async function readStorage({ target, frameBytes }, check) {
+  async function readStorage({ target, frameBytes, wanted }, check) {
     const stop = (title, text, action) => ({ problem: { title, text, action } });
     const simple = target === Plan.TARGET.SILABS || target === Plan.TARGET.OM6626;   // only has the older slot commands
     ble.stores = simple ? new OpenDisplaySlots.SlotClient(ble, { frameBytes }) : new OpenDisplayStores.StoreClient(ble);
@@ -422,7 +424,7 @@
     const tells = !!(about.capabilities & CAP.SLIDESHOW);
     const status = tells ? await request(() => ble.stores.slideshowInfo()) : null;
     const roomIn = info => Plan.capacity(info, frameBytes, target);
-    const { info, sources, alsoPlaying } = Plan.pickStore(infos, status, roomIn);
+    const { info, sources, alsoPlaying, choices } = Plan.pickStore(infos, status, roomIn, wanted);
     if (!info) return stop('This display has no room for pictures', 'It has no memory that a slideshow could use.');
     if (simple && info.state === STATE.ABSENT) {
       return stop('The display finds no picture memory', 'Its settings name no memory chip, or the chip doesn’t answer. Check the external flash in the Toolbox.', TOOLBOX);
@@ -430,7 +432,7 @@
     const state = Plan.storeStatus(info);
     if (state === 'no-card') {
       return stop('The display finds no SD card', 'Its pictures go to an SD card. Insert one that is formatted as FAT32 and try again: '
-        + 'new cards from 64 GB up usually come as exFAT. To use the built-in memory instead, remove the card slot in the Toolbox.', AGAIN);
+        + 'new cards from 64 GB up usually come as exFAT.', AGAIN);
     }
     if (state === 'unusable') return stop('The picture storage can’t be used', 'Switch the display off and on, then connect again.', AGAIN);
     const room = roomIn(info);
@@ -443,7 +445,7 @@
       if (other.flags & FLAG.SLOT_LIST) others += Plan.pictures(await request(() => ble.stores.listSlots(other))).length;
     }
     check();
-    return { store: info, sources, alsoPlaying: others ? { count: others, where: Plan.storeName(alsoPlaying[0]) } : null, tells, status, slots: all };
+    return { store: info, sources, choices, alsoPlaying: others ? { count: others, where: Plan.storeName(alsoPlaying[0]) } : null, tells, status, slots: all };
   }
 
   /** What the display says it shows. */
@@ -467,12 +469,8 @@
         text: [`The changes you haven’t saved are for ${before.name}. They are lost when you continue.`],
         yes: 'Continue'
       })) { ble.disconnect(); return; }
-      const pictures = Plan.pictures(found.slots);
-      const missing = pictures.map(p => p.digest).filter(digest => !known.has(digest));
       if (!same) known.clear();
-      for (const [digest, record] of await Previews.load(found.kind, same ? missing : pictures.map(p => p.digest))) {
-        known.set(digest, { ...record, thumb: record.thumb && { blob: record.thumb, url: URL.createObjectURL(record.thumb), look: lookOf(record) } });
-      }
+      await loadPreviews(found);
       if (!linked) return;
       const kept = same ? { before: stored(), clean: Plan.sameSettings(settings, onDevice) } : null;
       device = found;
@@ -494,6 +492,45 @@
       watch();
     } catch (error) {
       if (linked) problem = { title: 'The display could not be read', text: error.message, action: AGAIN };
+    } finally {
+      if (busy === 'reading') busy = '';
+      render();
+    }
+  }
+
+  async function loadPreviews({ kind, slots }) {
+    const missing = Plan.pictures(slots).map(p => p.digest).filter(digest => !known.has(digest));
+    for (const [digest, record] of await Previews.load(kind, missing)) {
+      known.set(digest, { ...record, thumb: record.thumb && { blob: record.thumb, url: URL.createObjectURL(record.thumb), look: lookOf(record) } });
+    }
+  }
+
+  /** Goes on with the pictures of another storage of the display. It plays from there once that is saved. */
+  async function pickStorage(id) {
+    if (busy || !linked || id === device.store.id) return;
+    const mine = link, { wanted } = device;
+    if (pictureChanges().length && (!await dialog({
+      title: 'Change the memory?',
+      text: ['The changes to the pictures that you haven’t saved are lost.'],
+      yes: 'Change it'
+    }) || busy || mine !== link)) return;
+    busy = 'reading';
+    render();
+    try {
+      const storage = await inTurn(check => readStorage({ ...device, wanted: id }, check));
+      if (storage.problem) throw new Error(`${storage.problem.title}. ${storage.problem.text}`);
+      await loadPreviews({ kind: device.kind, slots: storage.slots });
+      if (mine !== link) return;
+      Object.assign(device, storage, { wanted: id });
+      slots = storage.slots;
+      list = stored().map(entryOf);
+      chosen = null;
+      shown = null;
+      takeGlass(storage.status);
+      edited();
+    } catch (error) {
+      device.wanted = wanted;
+      if (mine === link) note(`The other memory could not be read. ${error.message}`);
     } finally {
       if (busy === 'reading') busy = '';
       render();
@@ -756,7 +793,7 @@
     if (device.sources) {
       const status = await request(() => stores.slideshowInfo());
       await request(() => stores.configureSlideshow(status, SLIDESHOW_MODE.ORDERED, device.sources));
-      device.sources = null;
+      device.sources = device.wanted = null;
     }
     if (settingsChanged()) {
       device.store = await request(() => stores.info(device.store.id));   // waits until it is done drawing
@@ -905,6 +942,8 @@
     return shown?.slot === item.slot ? ['On now', 'is-now'] : ['', ''];
   }
 
+  const STORE_LABEL = info => { const name = Plan.storeName(info).slice(4); return name[0].toUpperCase() + name.slice(1); };
+
   function renderPictures() {
     const saving = busy === 'saving', any = list.length > 0;
     const left = slots.filter(s => s.state !== SLOT_STATE.MEMBER).length - list.length;
@@ -917,8 +956,12 @@
     put($('emptyText'), `They are cropped to fit and converted to ${COLORS[device.scheme]}, right here in your browser.`);
     put($('emptyRoom'), `This display has room for ${left}.`);
 
-    const { store, sources, alsoPlaying } = device;
-    const hint = sources && store.backend !== BACKEND.SD ? `There’s no SD card in this display, so the pictures go to ${Plan.storeName(store)}.`
+    const { store, sources, alsoPlaying, choices } = device;
+    $('storage').hidden = choices.length < 2;
+    pills($('stores'), choices.map(info => [info.id, STORE_LABEL(info)]), pickStorage);
+    press1($('stores'), store.id);
+    for (const pill of $('stores').children) pill.disabled = !linked || !!busy;
+    const hint = choices.length < 2 && sources && store.backend !== BACKEND.SD ? `There’s no SD card in this display, so the pictures go to ${Plan.storeName(store)}.`
       : alsoPlaying ? `The slideshow also plays ${Plan.count(alsoPlaying.count, 'picture')} on ${alsoPlaying.where}. This page doesn’t show ${alsoPlaying.count === 1 ? 'it' : 'them'}.` : '';
     $('storeHint').hidden = !hint;
     put($('storeHint'), hint);

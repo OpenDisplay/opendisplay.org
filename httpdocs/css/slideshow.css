@@ -41,6 +41,7 @@
 .ss-btn:disabled { border-color: var(--od-paper-line); background: var(--od-paper-2); color: var(--fg4); cursor: default; }
 .ss-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.ss-storage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: .9rem; color: var(--fg3); }
 .ss-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .ss-pill { min-height: 36px; margin: 0; padding: 0 12px; border: 1.5px solid var(--od-ink-line); border-radius: 999px;
   background: var(--od-white); color: var(--fg1); font: 500 .85rem/1.2 var(--font-sans); cursor: pointer; }
