@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="icon" href="../../assets/brand/logo-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../css/colors_and_type.css">
+  <link rel="stylesheet" href="../../css/inner.css">
+  <link rel="stylesheet" href="../../css/slideshow.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Put pictures on your OpenDisplay e-paper display over Bluetooth and let it step through them by itself.">
+  <link rel="canonical" href="https://opendisplay.org/firmware/slideshow/">
+  <title>OpenDisplay Slideshow</title>
+</head>
+<body class="page-inner ss">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="site-bar">
+    <div class="site-bar__accent" aria-hidden="true"></div>
+    <div class="site-bar__inner">
+      <a href="../../index.html" class="site-bar__brand" aria-label="OpenDisplay home">
+        <img src="../../assets/brand/logo-mark.svg" alt="" class="site-bar__mark" width="24" height="24">
+        <span class="site-bar__wordmark">OpenDisplay</span>
+      </a>
+      <div class="site-bar__icons">
+        <a href="https://github.com/OpenDisplay/" target="_blank" rel="noreferrer" class="site-bar__icon" aria-label="OpenDisplay on GitHub (opens in new tab)">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+        </a>
+        <a href="https://discord.gg/XmTHz8RfJE" target="_blank" rel="noreferrer" class="site-bar__icon" aria-label="Join OpenDisplay on Discord (opens in new tab)">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="tool-page">
+    <div class="container ss-page">
+      <div class="ss-hero">
+        <h1>Slideshow</h1>
+        <p>Put pictures on your display and let it step through them by itself.</p>
+      </div>
+      <div id="unsupported" class="ss-notice" role="alert" hidden></div>
+
+      <section id="connectCard" class="ss-card ss-connect" aria-labelledby="connectTitle">
+        <div class="ss-head">
+          <span class="ss-badge" aria-hidden="true"><svg><use href="#i-monitor"></use></svg></span>
+          <div><h2 id="connectTitle">Connect your display</h2><p>The page then shows what is on it.</p></div>
+        </div>
+        <button id="connectButton" type="button" class="ss-btn ss-btn--primary">Connect</button>
+        <p id="connectStatus" class="ss-status" role="status"></p>
+        <p class="ss-hint">Your browser will list nearby displays. Pick the one whose name starts with <strong>OD</strong>.</p>
+        <p class="ss-hint">Can’t find it? A sleeping display shows up after you press one of its buttons.</p>
+      </section>
+
+      <section id="bar" class="ss-card ss-bar" aria-label="Connection" hidden>
+        <span id="barDot" class="ss-dot" aria-hidden="true"></span>
+        <div class="ss-bar__text"><strong id="barName"></strong><p><span id="barDetail" role="status"></span> <span id="barMore" class="ss-bar__more"></span></p></div>
+        <button id="barButton" type="button" class="ss-btn"></button>
+      </section>
+
+      <div id="problem" class="ss-notice" role="alert" hidden></div>
+
+      <div id="work" class="ss-columns" hidden>
+        <section class="ss-card ss-pictures" id="pictures" aria-labelledby="picturesTitle">
+          <div class="ss-head">
+            <span class="ss-badge" aria-hidden="true"><svg><use href="#i-photo"></use></svg></span>
+            <div><h2 id="picturesTitle">Pictures</h2><p id="picturesText"></p></div>
+            <span id="room" class="ss-room"></span>
+          </div>
+          <p id="note" class="ss-note" role="status" hidden></p>
+          <div id="empty" class="ss-empty" hidden>
+            <svg aria-hidden="true"><use href="#i-photo"></use></svg>
+            <div><h3><span class="ss-mouse">Drop your pictures here</span><span class="ss-touch">Add your pictures</span></h3><p id="emptyText"></p></div>
+            <button id="chooseButton" type="button" class="ss-btn ss-btn--primary"><svg aria-hidden="true"><use href="#i-plus"></use></svg>Choose pictures</button>
+            <p id="emptyRoom" class="ss-hint"></p>
+          </div>
+          <div id="grid" class="ss-grid" role="group" aria-label="Pictures, in order"></div>
+          <p id="storeHint" class="ss-hint" hidden></p>
+          <p id="openHint" class="ss-hint" hidden>Nobody has claimed this display, so anyone nearby can change its pictures. You can claim it in the <a href="../toolbox/index.html">Toolbox</a>.</p>
+          <input id="files" type="file" accept="image/*" multiple hidden>
+        </section>
+
+        <div class="ss-side">
+          <section id="nowCard" class="ss-card ss-now" aria-labelledby="nowTitle">
+            <div class="ss-bezel"><img id="nowPicture" alt=""><p id="nowNone">No preview.<br>Look at your display.</p></div>
+            <div class="ss-now__side">
+              <div><h2 id="nowTitle">On the display now</h2><p id="nowText" role="status"></p></div>
+              <div class="ss-pair">
+                <button id="backButton" type="button" class="ss-btn">Previous</button>
+                <button id="forwardButton" type="button" class="ss-btn">Next</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="when" class="ss-card ss-when" aria-labelledby="whenTitle">
+            <div class="ss-head">
+              <span class="ss-badge" aria-hidden="true"><svg><use href="#i-clock"></use></svg></span>
+              <div><h2 id="whenTitle">When it changes</h2><p>The same for all pictures.</p></div>
+            </div>
+            <div>
+              <h3 id="everyTitle">Change the picture every</h3>
+              <div id="every" class="ss-pills" role="group" aria-labelledby="everyTitle"></div>
+              <div id="other" class="ss-other" hidden>
+                <input id="otherNumber" type="number" min="1" step="1" inputmode="numeric" aria-label="How many">
+                <select id="otherUnit" aria-label="Minutes or hours"><option value="1">minutes</option><option value="60">hours</option></select>
+              </div>
+              <p id="everyHint" class="ss-hint"></p>
+              <p id="sleepHint" class="ss-hint" hidden></p>
+            </div>
+            <div>
+              <h3 id="orderTitle">Order</h3>
+              <div id="order" class="ss-pills" role="group" aria-labelledby="orderTitle"></div>
+              <p id="orderHint" class="ss-hint"></p>
+            </div>
+            <div id="buttons">
+              <h3>Buttons on the display</h3>
+              <div class="ss-pair">
+                <label>Next picture<select id="nextSelect"></select></label>
+                <label>Previous picture<select id="prevSelect"></select></label>
+              </div>
+              <p id="buttonsHint" class="ss-hint" role="status"></p>
+            </div>
+            <p id="customHint" class="ss-hint" hidden>This display has slideshow settings that don’t fit on this page. Saving replaces them. Its other actions stay.</p>
+          </section>
+        </div>
+      </div>
+
+      <section id="saveBar" class="ss-card ss-save" aria-label="Save" hidden>
+        <div class="ss-save__text"><strong id="saveTitle" role="status"></strong><span id="saveHint"></span></div>
+        <button id="undoButton" type="button" class="ss-btn ss-btn--quiet"></button>
+        <button id="saveButton" type="button" class="ss-btn ss-btn--primary"></button>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="site-footer__top">
+        <div class="site-footer__brand">
+          <a href="../../index.html" class="site-footer__lockup" aria-label="OpenDisplay home">
+            <img src="../../assets/brand/logo_dark.svg" alt="OpenDisplay" class="site-footer__logo-full" width="140" height="41">
+          </a>
+          <span class="site-footer__tag">The open e-paper standard</span>
+          <p class="site-footer__lead">An open standard that lets any sender put pictures on any screen. Local, low-power, designed for e-paper.</p>
+        </div>
+        <div class="site-footer__col">
+          <span class="site-footer__col-h">Build</span>
+          <a href="../../what-hardware-to-buy.html" class="od-foot-link">What hardware to buy</a>
+          <a href="../display/index.html" class="od-foot-link">BLE Tester</a>
+          <a href="../../firmware/battery/index.html" class="od-foot-link">Battery calculator</a>
+        </div>
+        <div class="site-footer__col">
+          <span class="site-footer__col-h">Reference</span>
+          <a href="../../protocol/index.html" class="od-foot-link">Protocol spec</a>
+          <a href="../../protocol/display-data-format.html" class="od-foot-link">Display data format</a>
+          <a href="../../protocol/flex-standard.html" class="od-foot-link">OpenDisplay Flex</a>
+        </div>
+        <div class="site-footer__col">
+          <span class="site-footer__col-h">Flex tools</span>
+          <a href="../../protocol/flex-tools.html" class="od-foot-link">Overview</a>
+          <a href="../../firmware/toolbox/index.html" class="od-foot-link">Toolbox</a>
+          <a href="../../protocol/adding-displays.html" class="od-foot-link">Adding a new panel</a>
+        </div>
+        <div class="site-footer__col">
+          <span class="site-footer__col-h">Community</span>
+          <a href="https://github.com/OpenDisplay/" target="_blank" rel="noreferrer" class="od-foot-link">GitHub</a>
+          <a href="https://discord.gg/XmTHz8RfJE" target="_blank" rel="noreferrer" class="od-foot-link">Discord</a>
+          <a href="https://www.openhomefoundation.org/" target="_blank" rel="noreferrer" class="od-foot-link">Open Home Foundation</a>
+        </div>
+      </div>
+      <div class="site-footer__bot">
+        <span>© 2026 OpenDisplay</span>
+        <div class="site-footer__legal">
+          <a href="../../impressum.html" class="od-foot-link">Legal notice</a>
+          <a href="../../datenschutz.html" class="od-foot-link">Privacy policy</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <template id="tileTemplate">
+    <button type="button" class="ss-tile" draggable="true">
+      <span class="ss-tile__picture">
+        <img alt="" draggable="false">
+        <span class="ss-tile__none"><svg aria-hidden="true"><use href="#i-help"></use></svg>No preview</span>
+        <span class="ss-number"></span>
+      </span>
+      <span class="ss-tile__line"><span class="ss-tile__name"></span><span class="ss-chip"></span></span>
+    </button>
+  </template>
+
+  <template id="addTemplate">
+    <button type="button" class="ss-add"><svg aria-hidden="true"><use href="#i-plus"></use></svg>Add pictures<span class="ss-mouse">or drop them here</span></button>
+  </template>
+
+  <template id="panelTemplate">
+    <div class="ss-panel" role="group" aria-labelledby="panelTitle">
+      <div class="ss-panel__head">
+        <h3 id="panelTitle"></h3>
+        <div class="ss-panel__moves">
+          <button type="button" class="ss-btn ss-btn--square" data-do="earlier" aria-label="Move one place earlier"><svg aria-hidden="true"><use href="#i-left"></use></svg></button>
+          <button type="button" class="ss-btn ss-btn--square" data-do="later" aria-label="Move one place later"><svg aria-hidden="true"><use href="#i-right"></use></svg></button>
+          <button type="button" class="ss-btn ss-btn--square ss-btn--danger" data-do="remove" aria-label="Remove from the slideshow"><svg aria-hidden="true"><use href="#i-trash"></use></svg></button>
+        </div>
+      </div>
+      <div class="ss-panel__body" data-if="known">
+        <div class="ss-bezel"><canvas role="img"></canvas></div>
+        <div class="ss-panel__look">
+          <div role="group" aria-labelledby="lookTitle"><span id="lookTitle" class="ss-label">Look</span><div class="ss-pills" data-looks></div></div>
+          <label class="ss-range">Brightness<input type="range" min="70" max="130"></label>
+          <button type="button" class="ss-btn" data-do="show"><svg aria-hidden="true"><use href="#i-monitor"></use></svg>Show it now</button>
+        </div>
+      </div>
+      <div class="ss-panel__unknown" data-if="unknown">
+        <p>This page has no preview of it. Previews stay in the browser that saved the picture, and displays can’t send pictures back.</p>
+        <div class="ss-row">
+          <button type="button" class="ss-btn" data-do="show"><svg aria-hidden="true"><use href="#i-monitor"></use></svg>Show it on the display</button>
+          <button type="button" class="ss-btn" data-do="replace">Replace it</button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <dialog id="ask" class="ss-dialog" aria-labelledby="askTitle">
+    <form method="dialog">
+      <h2 id="askTitle"></h2>
+      <div id="askText"></div>
+      <label id="askField" hidden>Key<input id="askInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="ss-dialog__row">
+        <button id="askNo" type="button" class="ss-btn ss-btn--quiet">Cancel</button>
+        <button id="askYes" value="yes" class="ss-btn ss-btn--primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <svg hidden aria-hidden="true">
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5 .9c0 1.7-2.5 2.3-2.5 3.8"/><path d="M12 17.2v.01"/></symbol>
+  </svg>
+
+  <script src="/js/pako.js"></script>
+  <script src="/js/js-yaml.min.js"></script>
+  <script src="/js/ble-common.js"></script>
+  <script src="/js/od-sec2.js"></script>
+  <script src="/js/od-sec2-policy.js"></script>
+  <script src="/js/od-keystore.js"></script>
+  <script src="/js/od-sec2-session.js"></script>
+  <script src="/js/ble-sec2.js"></script>
+  <script src="/js/od-texts.js"></script>
+  <script src="/js/sec2-downgrade.js"></script>
+  <script src="/js/sec2-page.js"></script>
+  <script src="/js/od-v3.js"></script>
+  <script src="/js/od-calibration.js"></script>
+  <script src="/js/od-frame-layout.js"></script>
+  <script src="/js/od-stores.js"></script>
+  <script src="/js/od-slots.js"></script>
+  <script type="module" src="/js/dither.js"></script>
+  <script src="/js/opendisplay-msd.js"></script>
+  <script src="/js/opendisplay-battery.js"></script>
+  <script src="/js/od-slideshow.js"></script>
+  <script src="/js/od-slideshow-plan.js"></script>
+  <script src="/js/od-slideshow-previews.js"></script>
+  <script src="/js/slideshow-page.js"></script>
+
+</body>
+</html>
