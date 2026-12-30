@@ -73,8 +73,6 @@ async function open(page, link) {
     const buttons = dialog.querySelectorAll('button');
     setImmediate(() => (key ? buttons.find(b => b.classList.contains('bt-btn--primary')) : buttons[0]).click());
   };
-  // The stand-in page has no storage panel, and this is not about it.
-  p.run('globalThis.OpenDisplayStoreManager = class { connect() {} disconnect() {} onBusyChange() {} }');
   const make = p.run('document').createElement;
   p.run('document').createElement = tag => { const e = make(tag); if (tag === 'dialog') Object.assign(e, { showModal: typeInto(e), close() {} }); return e; };
   if (page === 'the Toolbox') {
