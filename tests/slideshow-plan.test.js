@@ -180,6 +180,11 @@ test('the storage the slideshow plays from is filled; without a card another one
   assert.deepEqual(Plan.pickStore([inner, noCard], null, room), { info: noCard, sources: null, alsoPlaying: [], choices: [inner], elsewhere: null, apart: false });
   assert.equal(Plan.storeStatus(noCard), 'no-card');
   assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room), { info: inner, sources: null, alsoPlaying: [card], choices: [inner, card], elsewhere: null, apart: false });
+  // It is set to a storage that the display no longer lists: that changes only when somebody wants it to.
+  for (const wanted of [null, 0]) {
+    assert.deepEqual(Plan.pickStore([inner], { mode: 1, ids: [9] }, room, wanted, false), { info: inner, sources: null, alsoPlaying: [], choices: [inner], elsewhere: null, apart: true });
+    assert.deepEqual(Plan.pickStore([inner], { mode: 1, ids: [9] }, room, wanted), { info: inner, sources: [0], alsoPlaying: [], choices: [inner], elsewhere: null, apart: false });
+  }
   // Both play: the chosen one is shown, and nothing moves.
   for (const play of [true, false]) {
     assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room, 1, play), { info: card, sources: null, alsoPlaying: [inner], choices: [inner, card], elsewhere: null, apart: false });

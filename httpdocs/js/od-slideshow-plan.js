@@ -47,7 +47,8 @@
    * or null, and `sources` in the answer is what has to be set then. `choices` are the storages to choose
    * from, and `wanted` is the id of the one somebody chose. The slideshow moves there if `play` is set and
    * the display can do that; otherwise the answer says `apart`: only the pictures in it are managed.
-   * `elsewhere` is the storage that the slideshow is set to when that is not this one, or null.
+   * `elsewhere` is the storage that the slideshow is set to when that is not this one,
+   * or null, also when the display no longer lists that one.
    */
   function pickStore(infos, status, roomIn, wanted = null, play = true) {
     const usable = info => ['ready', 'setup', 'adopt'].includes(storeStatus(info)) && roomIn(info) > 0;
@@ -59,7 +60,7 @@
     if (info) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices, elsewhere: null, apart: false };
     const next = other || (status ? [...choices] : []).sort((a, b) => roomIn(b) - roomIn(a))[0];
     if (next) {
-      const elsewhere = playing.find(usable) || playing[0] || null, apart = !status || (!play && !!elsewhere);
+      const elsewhere = playing.find(usable) || playing[0] || null, apart = !status || !play;
       return { info: next, sources: apart ? null : [next.id], alsoPlaying: [], choices, elsewhere, apart };
     }
     return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [], choices, elsewhere: null, apart: false };

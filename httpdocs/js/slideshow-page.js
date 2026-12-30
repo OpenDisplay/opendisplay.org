@@ -1012,12 +1012,13 @@
     $('storeHint').hidden = !hint;
     put($('storeHint'), hint);
     $('openHint').hidden = device.claimed;
-    $('play').hidden = !elsewhere;
-    if (elsewhere) {
+    const isSet = !apart && !sources;   // the slideshow already plays from here
+    $('play').hidden = isSet;
+    if (!isSet) {
       $('playBox').checked = !apart;
       $('playBox').disabled = !tells || !!busy;
-      put($('playHint'), !tells ? `The slideshow of this display can only play from ${Plan.storeName(elsewhere)}.`
-        : apart ? 'The slideshow stays as it is. You only change the pictures in this memory.' : `After saving, it plays from here instead of ${Plan.storeName(elsewhere)}.`);
+      put($('playHint'), !tells ? (elsewhere ? `The slideshow of this display can only play from ${Plan.storeName(elsewhere)}.` : 'The slideshow of this display can’t play from this memory.')
+        : apart ? 'The slideshow stays as it is. You only change the pictures in this memory.' : `After saving, it plays from here${elsewhere ? ` instead of ${Plan.storeName(elsewhere)}` : ''}.`);
     }
 
     const moved = Plan.movedItems(list.map(item => item.slot));
@@ -1277,7 +1278,7 @@
     list = stored().map(entryOf);
     chosen = null;
     startSettings();
-    if (device.elsewhere && device.sources) pickPlay(false);   // the slideshow stays where it is
+    if (device.sources) pickPlay(false);   // the slideshow stays where it is
     else edited();
   }
 
