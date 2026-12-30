@@ -192,6 +192,12 @@ test('the storage the slideshow plays from is filled; without a card another one
     ['the built-in memory', 'the SD card', 'the second memory chip']);
 });
 
+test('the browser also lists the display that a link names, when it was renamed', () => {
+  const { linkDisplay } = require('../httpdocs/js/od-keystore.js');
+  assert.deepEqual(['', '?device=OD11111A', '?device=OD11111A,XY22222B', '?device=XY33333C'].map(link => Plan.namesToList(linkDisplay(link).name)),
+    ['OD', 'OD', 'OD', 'OD,XY33333C']);
+});
+
 // ---- settings ---------------------------------------------------------------------------------
 
 const legacy = (type, size, bytes = {}) => { const body = new Uint8Array(size); for (const at in bytes) body[at] = bytes[at]; return { number: type, type, body }; };

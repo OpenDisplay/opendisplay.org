@@ -73,8 +73,6 @@ async function open(page, link) {
     const buttons = dialog.querySelectorAll('button');
     setImmediate(() => (key ? buttons.find(b => b.classList.contains('bt-btn--primary')) : buttons[0]).click());
   };
-  // The stand-in page has no storage panel, and this is not about it.
-  p.run('globalThis.OpenDisplayStoreManager = class { connect() {} disconnect() {} onBusyChange() {} }');
   const make = p.run('document').createElement;
   p.run('document').createElement = tag => { const e = make(tag); if (tag === 'dialog') Object.assign(e, { showModal: typeInto(e), close() {} }); return e; };
   if (page === 'the Toolbox') {
@@ -192,11 +190,13 @@ test('the BLE Tester keeps the key that was typed for a display with firmware 2.
   assert.deepEqual(await v.connect(d), []);
 });
 
-test('the BLE Tester hands the key on to the Toolbox only with the display it is for', async () => {
+test('the BLE Tester hands the key on to the Toolbox and the slideshow page only with the display it is for', async () => {
   let v;
   const link = filter => {
     if (filter) { v.p.$('#namePrefix').value = filter; v.p.run('updateToolboxLink()'); }
-    return Object.fromEntries(new URL(v.p.$('#toolboxLink').href).searchParams);
+    const toolbox = new URL(v.p.$('#toolboxLink').href);
+    assert.equal(v.p.$('#slideshowLink').href, '../slideshow/index.html' + toolbox.search);
+    return Object.fromEntries(toolbox.searchParams);
   };
   v = await open('the BLE Tester', '?key=' + KEY_A);
   assert.deepEqual([link(), link('OD22222B')], [{}, { device: 'OD22222B' }], 'no display is connected yet');
