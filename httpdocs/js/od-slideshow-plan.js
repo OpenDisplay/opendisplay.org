@@ -17,6 +17,9 @@
   const BUTTON = 2, ENABLED = 1, NO_BUTTON_WAKE = 1;
   const MAX_SLEEP_MINUTES = Math.floor(65535 / 60), MAX_TIMER_MINUTES = 65535;
 
+  /** Which names the browser lists: those that begin with OD, and the one of a link, because people can rename their display. */
+  const namesToList = linkName => (linkName && !linkName.startsWith('OD') ? `OD,${linkName}` : 'OD');
+
   // ---- the storage ----------------------------------------------------------------------------
 
   /** What this page can do with a storage: 'ready', 'setup' and 'adopt' (possible once somebody agreed), 'no-card' or 'unusable'. */
@@ -313,6 +316,6 @@
       moved && 'new order', settings && 'new settings'].filter(Boolean);
   }
 
-  return { TARGET, storeStatus, capacity, pickStore, storeName, pictures, crc32, arrange, placeForOne, movedItems, reconcile,
+  return { TARGET, namesToList, storeStatus, capacity, pickStore, storeName, pictures, crc32, arrange, placeForOne, movedItems, reconcile,
     maxMinutes, readSettings, firstSettings, sameSettings, writeSettings, count, duration, intervalHint, changeList };
 });

@@ -14,6 +14,7 @@
   const ASK_MS = 30000;              // how often the storage is asked, which also keeps the connection
   const IN_USE_MS = 5 * 60000;       // both only while somebody uses the page
   const LOST = 'The connection to the display was lost.';
+  const NAMES = Plan.namesToList(OpenDisplayKeyStore.linkDisplay(location.search).name);
 
   const COLORS = ['black and white', 'black, white and red', 'black, white and yellow', 'four colors', 'six colors',
     'four shades of gray', '16 shades of gray', 'seven colors'];
@@ -305,7 +306,7 @@
     byItself = false;
     const say = message => { linkText = message; render(); };
     if (!await OpenDisplayBrowser.ensureWebBluetoothAvailable({ notify: message => say(message.replace(/\n+/g, ' ')) })) return;
-    try { await ble.connect('OD'); } catch (error) {
+    try { await ble.connect(NAMES); } catch (error) {
       if (!linked && !linkText) say(error.message);
     }
   }
