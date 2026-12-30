@@ -162,7 +162,7 @@ test('the qualified transfer ignores plaintext success and replies opened under 
     const original = ble.directWriteState.storeContext;
     original.record = {};
     let session = original;
-    ble._stores = {sessionContext: () => session, sameContext: context => context === session};
+    ble._stores = {answers: () => false, sessionContext: () => session, sameContext: context => context === session};
     ble.sec2Link = {incoming: async bytes => bytes[0] === 0xe5 ? bytes.subarray(1) : bytes};
     const notify = (...bytes) => ble.handleNotification({target: {value: new DataView(frame(...bytes).buffer)}});
     await notify(0, 0x71);
@@ -182,7 +182,7 @@ test('an unclaimed display completes Direct and PIPE uploads with plaintext repl
         [FLAG.WRITE_PIPE, 0x10, frame(1, 1, 1, 40, 0, 1), 0x81]]) {
         const {ble, sent, options, results} = setup(flag, () => start);
         const context = ble.stores.sessionContext();
-        ble._stores = {sessionContext: () => context, sameContext: other => other === context};
+        ble._stores = {answers: () => false, sessionContext: () => context, sameContext: other => other === context};
         const notify = (...bytes) => ble.handleNotification({target: {value: new DataView(frame(...bytes).buffer)}});
         await ble.sendCanvasToDisplay(canvas, 0, {...options, transmissionModes: modes});
         ble.sec2Link = {incoming: async bytes => bytes};

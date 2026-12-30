@@ -291,8 +291,11 @@
 
     abort(error) { this.pending?.finish(error); }
 
+    /** Whether a notification is for this client. */
+    answers(bytes) { return bytes[1] === 0x58; }
+
     receive(bytes, sealed) {
-      if (bytes[1] !== 0x58) return false;
+      if (!this.answers(bytes)) return false;
       const pending = this.pending;
       if (pending && this.sameContext(pending.context)) pending.finish(null, { bytes, sealed });
       return true;
@@ -616,6 +619,6 @@
     }
   }
 
-  return { StoreClient, StoreError, CAP, FLAG, STATE, BACKEND, LOCATION,
+  return { StoreClient, StoreError, SUB, CAP, FLAG, STATE, BACKEND, LOCATION,
     GUARD, SLOT_STATE, ERROR, SLIDESHOW_MODE, SLIDESHOW_SOURCE_MAX };
 });
