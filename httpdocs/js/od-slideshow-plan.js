@@ -42,19 +42,21 @@
    * The storage to fill: the one the slideshow plays from. When that one cannot take pictures (no card
    * inserted) another one takes over, if the display lets us choose: `status` is its slideshowInfo()
    * or null, and `sources` in the answer is what has to be set then. `choices` are the storages to choose
-   * from, and `wanted` is the id of the one somebody chose.
+   * from, and `wanted` is the id of the one somebody chose. The slideshow moves there if `play` is set and
+   * the display can do that; otherwise the answer says `apart`: only the pictures in it are managed.
+   * `elsewhere` is the storage that plays instead of a chosen one, or null.
    */
-  function pickStore(infos, status, roomIn, wanted = null) {
+  function pickStore(infos, status, roomIn, wanted = null, play = true) {
     const usable = info => ['ready', 'setup', 'adopt'].includes(storeStatus(info)) && roomIn(info) > 0;
     const playing = status && status.mode === SLIDESHOW_MODE.ORDERED
       ? status.ids.map(id => infos.find(info => info.id === id)).filter(Boolean)
       : infos.filter(info => info.flags & FLAG.LEGACY);
-    const choices = status ? infos.filter(usable) : [];
+    const choices = infos.filter(usable);
     const info = playing.find(usable), other = choices.find(({ id }) => id === wanted);
-    if (info && (!other || other === info)) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices };
-    const next = other || [...choices].sort((a, b) => roomIn(b) - roomIn(a))[0];
-    if (next) return { info: next, sources: [next.id], alsoPlaying: [], choices };
-    return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [], choices };
+    if (info && (!other || other === info)) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices, elsewhere: null, apart: false };
+    const apart = !!other && !(play && status), next = other || (status ? [...choices] : []).sort((a, b) => roomIn(b) - roomIn(a))[0];
+    if (next) return { info: next, sources: apart ? null : [next.id], alsoPlaying: [], choices, elsewhere: (other && (info || playing[0])) || null, apart };
+    return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [], choices, elsewhere: null, apart: false };
   }
 
   /** "the SD card", as part of a sentence. */

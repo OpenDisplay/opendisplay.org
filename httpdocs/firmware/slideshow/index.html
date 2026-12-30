@@ -67,8 +67,12 @@
             <span id="room" class="ss-room"></span>
           </div>
           <div id="storage" class="ss-storage" hidden>
-            <span id="storesTitle">Play from</span>
+            <span id="storesTitle">Memory</span>
             <div id="stores" class="ss-pills" role="group" aria-labelledby="storesTitle"></div>
+          </div>
+          <div id="play" hidden>
+            <label class="ss-check"><input id="playBox" type="checkbox" aria-describedby="playHint"> Play the slideshow from here</label>
+            <p id="playHint" class="ss-hint"></p>
           </div>
           <p id="note" class="ss-note" role="status" hidden></p>
           <div id="empty" class="ss-empty" hidden>
@@ -231,6 +235,7 @@
     <form method="dialog">
       <h2 id="askTitle"></h2>
       <div id="askText"></div>
+      <label id="askOption" class="ss-check" hidden><input id="askBox" type="checkbox"><span></span></label>
       <label id="askField" hidden>Key<input id="askInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <div class="ss-dialog__row">
         <button id="askNo" type="button" class="ss-btn ss-btn--quiet">Cancel</button>

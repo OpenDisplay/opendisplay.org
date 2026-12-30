@@ -67,19 +67,22 @@
   };
   const copy = id => $(id).content.firstElementChild.cloneNode(true);
 
-  /** Asks in a dialog. Resolves to true or false; with `field` to the text typed in, or null. */
-  function dialog({ title, text, yes, field = false }) {
+  /** Asks in a dialog. Resolves to true or false; with `field` to the text typed in, or null; with `option`, the label of a checkbox, to { checked } or null. */
+  function dialog({ title, text, yes, field = false, option = '' }) {
     const box = $('ask'), input = $('askInput');
     $('askTitle').textContent = title;
     $('askText').replaceChildren(...text.map(part => { const p = make('p'); p.append(part); return p; }));
     $('askField').hidden = !field;
+    $('askOption').hidden = !option;
+    $('askOption').lastElementChild.textContent = option;
+    $('askBox').checked = false;
     $('askYes').textContent = yes;
     input.value = box.returnValue = '';
     box.showModal();
     if (field) input.focus();
     return new Promise(resolve => box.addEventListener('close', () => {
       const agreed = box.returnValue === 'yes';
-      resolve(field ? (agreed ? input.value : null) : agreed);
+      resolve(field ? (agreed ? input.value : null) : option ? (agreed ? { checked: $('askBox').checked } : null) : agreed);
       input.value = '';
     }, { once: true }));
   }
@@ -104,8 +107,11 @@
 
   const settingsChanged = () => !device.reading.works || !Plan.sameSettings(settings, onDevice);
 
+  /** Whether saving changes the slideshow itself, and not only the pictures in a memory it doesn't play. */
+  const slideshowChanged = () => list.length > 0 && !device.apart && (!!device.sources || settingsChanged());
+
   /** What is not on the display yet, in words. */
-  function changes(settings = list.length > 0 && (!!device.sources || settingsChanged())) {
+  function changes(settings = slideshowChanged()) {
     return Plan.changeList({
       added: list.filter(item => item.slot == null).length,
       changed: list.filter(isChanged).length,
@@ -355,6 +361,7 @@
   });
 
   const TOOLBOX = 'toolbox', AGAIN = 'again';
+  let apartFrom = null;      // the memory somebody manages although its slideshow has no card: { display, store }
 
   /** Everything this page has to know about the connected display, or { problem }. */
   async function readAll(check) {
@@ -403,7 +410,9 @@
         : V3.deviceIsConfigDriven(versionText, drive) ? V3.wireMapFromCodeMap(drive.codeMap) || [0, 1, 2, 3] : null,
       power: parsed.packets.find(p => p.id === 0x04)?.powerOption || null,
       msd: OpenDisplayMsd.extractMsdOptsFromParsedConfig(parsed), reading,
-      wanted: device && device.id === ble.device?.id ? device.wanted : null   // the storage chosen here, as long as it isn’t saved
+      // the storage chosen here, as long as it isn’t saved
+      wanted: (device?.id === ble.device?.id ? device?.wanted : null) ?? (apartFrom?.display === ble.device?.id ? apartFrom?.store : null) ?? null,
+      play: device?.id === ble.device?.id ? device?.play !== false : true
     };
     found.kind = `${found.width}x${found.height}/${scheme}`;
     const storage = await readStorage(found, check);
@@ -411,7 +420,7 @@
   }
 
   /** Which storage of a display is filled, and every slot in it. */
-  async function readStorage({ target, frameBytes, wanted }, check) {
+  async function readStorage({ target, frameBytes, wanted, play }, check) {
     const stop = (title, text, action) => ({ problem: { title, text, action } });
     const simple = target === Plan.TARGET.SILABS || target === Plan.TARGET.OM6626;   // only has the older slot commands
     ble.stores = simple ? new OpenDisplaySlots.SlotClient(ble, { frameBytes }) : new OpenDisplayStores.StoreClient(ble);
@@ -426,7 +435,7 @@
     const tells = !!(about.capabilities & CAP.SLIDESHOW);
     const status = tells ? await request(() => ble.stores.slideshowInfo()) : null;
     const roomIn = info => Plan.capacity(info, frameBytes, target);
-    const { info, sources, alsoPlaying, choices } = Plan.pickStore(infos, status, roomIn, wanted);
+    const { info, sources, alsoPlaying, choices, elsewhere, apart } = Plan.pickStore(infos, status, roomIn, wanted, play);
     if (!info) return stop('This display has no room for pictures', 'It has no memory that a slideshow could use.');
     if (simple && info.state === STATE.ABSENT) {
       return stop('The display finds no picture memory', 'Its settings name no memory chip, or the chip doesn’t answer. Check the external flash in the Toolbox.', TOOLBOX);
@@ -437,7 +446,7 @@
         + 'new cards from 64 GB up usually come as exFAT.'
         // Bluetooth updates keep the old flash layout, which has no place for the choice of a memory.
         + (!tells && target === Plan.TARGET.ESP32 ? ' To use the built-in memory without a card, install the firmware again over USB in the Toolbox. '
-          + 'This works on displays with 16 or 32 MB of flash and erases the pictures in the built-in memory.' : ''), AGAIN);
+          + 'This works on displays with 16 or 32 MB of flash and erases the pictures in the built-in memory.' : ''), choices.length ? { manage: choices[0] } : AGAIN);
     }
     if (state === 'unusable') return stop('The picture storage can’t be used', 'Switch the display off and on, then connect again.', AGAIN);
     const room = roomIn(info);
@@ -450,7 +459,7 @@
       if (other.flags & FLAG.SLOT_LIST) others += Plan.pictures(await request(() => ble.stores.listSlots(other))).length;
     }
     check();
-    return { store: info, sources, choices, alsoPlaying: others ? { count: others, where: Plan.storeName(alsoPlaying[0]) } : null, tells, status, slots: all };
+    return { store: info, sources, choices, elsewhere, apart, alsoPlaying: others ? { count: others, where: Plan.storeName(alsoPlaying[0]) } : null, tells, status, slots: all };
   }
 
   /** What the display says it shows. */
@@ -529,11 +538,11 @@
     $('pictures').inert = true;   // the list is about to be replaced
     render();
     try {
-      const storage = await inTurn(check => readStorage({ ...device, wanted: id }, check));
+      const storage = await inTurn(check => readStorage({ ...device, wanted: id, play: true }, check));
       if (storage.problem) throw new Error(`${storage.problem.title}. ${storage.problem.text}`);
       await loadPreviews({ kind: device.kind, slots: storage.slots });
       if (mine !== link) return;
-      Object.assign(device, storage, { wanted: id });
+      Object.assign(device, storage, { wanted: id, play: true });
       slots = storage.slots;
       list = stored().map(entryOf);
       chosen = null;
@@ -548,6 +557,12 @@
       if (busy === 'reading') busy = '';
       render();
     }
+  }
+
+  /** Whether the slideshow moves to the memory that was chosen, or only its pictures are managed. */
+  function pickPlay(play) {
+    Object.assign(device, { play, apart: !play, sources: play ? [device.store.id] : null });
+    edited();
   }
 
   function startSettings() {
@@ -716,18 +731,20 @@
           [STATE.BLANK]: 'has never been used for pictures.',
           [STATE.INCOMPATIBLE]: 'holds pictures that were saved with other settings or other firmware. With those the display could show them again.'
         }[info.state] || 'holds something that the display doesn’t recognize.'}`,
-        `Setting it up erases ${{ [STATE.BLANK]: 'whatever may be there', [STATE.INCOMPATIBLE]: 'them' }[info.state] || 'it'} for good. Traces of old data can stay in the memory until new pictures overwrite them.`
+        `Setting it up erases ${{ [STATE.BLANK]: 'whatever may be there', [STATE.INCOMPATIBLE]: 'them' }[info.state] || 'it'} for good. Without the option below, traces of old data stay in the memory until new pictures overwrite them.`
       ],
-      yes: 'Set up and save'
+      yes: 'Set up and save',
+      option: 'Also erase all old data. This takes longer, for a large memory several minutes.'
     };
-    if (!await dialog(question)) return false;
+    const answer = await dialog(question);
+    if (!answer) return false;
     check();
-    job.step = 'Setting up the storage…';
+    job.step = answer.checked ? 'Erasing the whole memory…' : 'Setting up the storage…';
     render();
     const now = await request(() => stores.info(id));
     if (now.state !== info.state || Plan.storeStatus(now) !== state) throw new Error('The storage has changed meanwhile. Look at the list and save again.');
     if (state === 'adopt') await request(() => stores.adopt(now));
-    else await stores.initialize(now, { confirmed: true, scrub: false });
+    else await stores.initialize(now, { confirmed: true, scrub: !!answer.checked });
     await readAgain(check);
     return true;
   }
@@ -750,11 +767,11 @@
     note('');
     render();
     const mine = link;
-    let restart = !stored().length;   // the display shows the first picture then
+    let restart = !device.apart && !stored().length;   // the display shows the first picture then
     try {
       const done = await inTurn(async check => {
         // Settings that can't be saved have to show before pictures are replaced.
-        if (list.length && settingsChanged()) Plan.writeSettings(await request(readConfig), settings, device.target);
+        if (!device.apart && list.length && settingsChanged()) Plan.writeSettings(await request(readConfig), settings, device.target);
         if (!await prepareStorage(check)) return false;
         takeOver(await request(() => ble.stores.listSlots(device.store)), stored());
         const plan = Plan.arrange(slots, list.map(place));
@@ -779,7 +796,7 @@
           render();
           await emptySlot(slot);
         }
-        if (list.length && (device.sources || settingsChanged())) {
+        if (slideshowChanged()) {
           if (job.stop) return false;
           job.step = 'Saving the settings…';
           render();
@@ -808,7 +825,7 @@
     if (device.sources) {
       const status = await request(() => stores.slideshowInfo());
       await request(() => stores.configureSlideshow(status, SLIDESHOW_MODE.ORDERED, device.sources));
-      device.sources = device.wanted = null;
+      device.sources = device.wanted = device.elsewhere = apartFrom = null;
     }
     if (settingsChanged()) {
       device.store = await request(() => stores.info(device.store.id));   // waits until it is done drawing
@@ -915,7 +932,10 @@
       box.about = problem;
       box.replaceChildren(make('strong', { textContent: problem.title }), make('p', { textContent: problem.text }));
       if (problem.action === TOOLBOX) box.append(make('p', {}, make('a', { href: '../toolbox/index.html', textContent: 'Open the Toolbox' })));
-      if (problem.action === AGAIN) box.append(make('button', { type: 'button', className: 'ss-btn', textContent: 'Try again', onclick: tryAgain }));
+      const other = problem.action?.manage;
+      if (other) box.append(make('button', { type: 'button', className: 'ss-btn', textContent: `Manage the pictures in ${Plan.storeName(other)}`,
+        onclick: () => { apartFrom = { display: ble.device?.id, store: other.id }; readDisplay(); } }), ' ');
+      if (problem.action === AGAIN || other) box.append(make('button', { type: 'button', className: 'ss-btn', textContent: 'Try again', onclick: tryAgain }));
     }
   }
 
@@ -963,7 +983,8 @@
     const saving = busy === 'saving', any = list.length > 0;
     const left = slots.filter(s => s.state !== SLOT_STATE.MEMBER).length - list.length;
     $('work').style.setProperty('--ss-ratio', `${device.width} / ${device.height}`);
-    put($('picturesText'), !any ? (stored().length ? 'No pictures in the slideshow.' : 'Nothing on the display yet.')
+    put($('picturesText'), device.apart ? `Pictures in ${Plan.storeName(device.store)}. The slideshow doesn’t show them.`
+      : !any ? (stored().length ? 'No pictures in the slideshow.' : 'Nothing on the display yet.')
       : settings.shuffle ? 'Your display shows them in a random order.' : 'Your display shows them in this order.');
     put($('room'), any ? (left > 0 ? `Room for ${left} more` : 'No room for more') : '');
     $('empty').hidden = any;
@@ -971,7 +992,7 @@
     put($('emptyText'), `They are cropped to fit and converted to ${COLORS[device.scheme]}, right here in your browser.`);
     put($('emptyRoom'), `This display has room for ${left}.`);
 
-    const { store, sources, alsoPlaying, choices } = device;
+    const { store, sources, alsoPlaying, choices, elsewhere, apart, tells } = device;
     $('storage').hidden = choices.length < 2;
     pills($('stores'), choices.map(info => [info.id, STORE_LABEL(info)]), pickStorage);
     press1($('stores'), store.id);
@@ -981,6 +1002,13 @@
     $('storeHint').hidden = !hint;
     put($('storeHint'), hint);
     $('openHint').hidden = device.claimed;
+    $('play').hidden = !elsewhere;
+    if (elsewhere) {
+      $('playBox').checked = !apart;
+      $('playBox').disabled = !tells || !!busy;
+      put($('playHint'), !tells ? `The slideshow of this display can only play from ${Plan.storeName(elsewhere)}.`
+        : apart ? 'The slideshow stays as it is. You only change the pictures in this memory.' : `After saving, it plays from here instead of ${Plan.storeName(elsewhere)}.`);
+    }
 
     const moved = Plan.movedItems(list.map(item => item.slot));
     const nodes = [];
@@ -1142,6 +1170,7 @@
   }
 
   function renderWhen() {
+    $('when').hidden = device.apart;
     const { reading } = device, { minutes, shuffle } = settings, saving = busy === 'saving';
     const label = m => (m < 60 ? `${m} min` : m === 1440 ? '1 day' : Plan.duration(m));
     pills($('every'), [...times().map(m => [m, label(m)]), ['other', 'Other'], ...(reading.buttons.length ? [['never', 'Never']] : [])], pickTime);
@@ -1194,15 +1223,15 @@
       label = total && !step ? `Sending… ${Math.floor((done + part) / total * 100)}%` : 'Saving…';
       button.style.setProperty('--ss-done', `${total ? (done + part) / total * 100 : 0}%`);
     } else {
-      const what = changes(), any = list.length > 0;
+      const what = changes(), any = list.length > 0, bad = wrong && any && !device.apart;
       if (failure && what.length) [title, hint] = ['Not everything is saved yet', `${failure}${!linked ? ' Connect it again and save the rest.' : failure === LOST ? ' Save again to send the rest.' : ''}`];
-      else if (wrong && any) [title, hint] = ['When shall the picture change?', wrong];
+      else if (bad) [title, hint] = ['When shall the picture change?', wrong];
       else if (what.length) [title, hint] = [`Not on the display yet: ${what.join(', ')}`, hintFor(any)];
-      else if (justSaved) [title, hint] = [list.length < 2 ? 'Saved' : settings.minutes ? 'Saved. The slideshow is running.' : 'Saved. The buttons change the picture.', 'You can close this page now.'];
-      else if (!any) [title, hint] = ['Add at least one picture', 'Then you can save the slideshow to the display.'];
+      else if (justSaved) [title, hint] = [device.apart || list.length < 2 ? 'Saved' : settings.minutes ? 'Saved. The slideshow is running.' : 'Saved. The buttons change the picture.', 'You can close this page now.'];
+      else if (!any) [title, hint] = ['Add at least one picture', `Then you can save ${device.apart ? 'it' : 'the slideshow'} to the display.`];
       else [title, hint] = ['Everything is saved', 'Your changes will be listed here.'];
       if (adding) hint = 'Opening your pictures…';
-      ready = what.length > 0 && linked && !busy && !adding && !(wrong && any);
+      ready = what.length > 0 && linked && !busy && !adding && !bad;
     }
     put($('saveTitle'), title);
     put($('saveHint'), hint);
@@ -1222,7 +1251,7 @@
     const plan = Plan.arrange(slots, list.map(place));
     const fresh = list.filter(item => place(item).slot == null).length, again = plan.ok ? plan.writes.length - fresh : 0;
     return [again > 0 && `For this order, ${Plan.count(again, fresh ? 'more picture' : 'picture')} ${again === 1 ? 'is' : 'are'} sent again.`,
-      !stored().length || !onDevice ? 'The slideshow then starts with picture 1.' : settingsChanged() ? 'The slideshow then starts again with picture 1.'
+      device.apart ? 'The slideshow stays as it is.' : !stored().length || !onDevice ? 'The slideshow then starts with picture 1.' : settingsChanged() ? 'The slideshow then starts again with picture 1.'
         : 'Nothing is sent before you save.'].filter(Boolean).join(' ');
   }
 
@@ -1257,6 +1286,7 @@
     $('chooseButton').onclick = addTile.onclick = () => choose();
     $('files').onchange = event => add([...event.target.files], replacing);
     $('backButton').onclick = () => step(-1);
+    $('playBox').onchange = event => pickPlay(event.target.checked);
     $('sleepBox').onchange = event => pickSleep(event.target.checked);
     $('forwardButton').onclick = () => step(1);
     $('saveButton').onclick = save;
