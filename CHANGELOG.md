@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.34.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.33.0...1.34.0) (2026-12-30)
+
+
+### Features
+
+* link the slideshow page from the BLE Tester instead of its own storage tools ([4634a53](https://github.com/OpenDisplay/opendisplay.org/commit/4634a53e5612018d66a884c38ec5e57e578e3543))
+* link the slideshow page from the BLE Tester instead of its own storage tools ([6fe029a](https://github.com/OpenDisplay/opendisplay.org/commit/6fe029a75ebc9be48d49bfc4447f91ada674f376))
+* wipe a memory and manage pictures outside the slideshow on the slideshow page ([846e221](https://github.com/OpenDisplay/opendisplay.org/commit/846e221e34d5cce8923b708baf9741836b7bfcf5))
+* wipe a memory and manage pictures outside the slideshow on the slideshow page ([014cae0](https://github.com/OpenDisplay/opendisplay.org/commit/014cae01a1fdb018db16d91bae01b13ebfb3d527))
+
+
+### Bug Fixes
+
+* keep the slideshow and its settings safe while another memory is managed ([5cd4fdd](https://github.com/OpenDisplay/opendisplay.org/commit/5cd4fdd2eee5c823de7ecca9749df86eb894cbe3))
+* keep the slideshow where it is when its memory is no longer listed ([608c2dc](https://github.com/OpenDisplay/opendisplay.org/commit/608c2dcb3034f5537192e5152e2c67dc3b6efcb7))
+* list a renamed display on the slideshow page when a link names it ([6b1a83e](https://github.com/OpenDisplay/opendisplay.org/commit/6b1a83e3813bbf88ef5163ffef82fad3ac779f6e))
+
 ## [1.33.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.32.0...1.33.0) (2026-12-30)
 
 
