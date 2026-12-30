@@ -127,7 +127,8 @@
   /** Takes over a new order if the display can be brought to it. */
   function setList(wanted) {
     const plan = Plan.arrange(slots, wanted.map(place));
-    if (plan.ok) {
+    // Taking a picture out is always possible: the display may have less room now than when they were added.
+    if (plan.ok || wanted.length < list.length) {
       list = wanted;
       if (!list.includes(chosen)) chosen = null;
       edited();
@@ -183,7 +184,8 @@
 
   /** Adds pictures to the list, or puts the first one in the place of `instead`. */
   async function add(files, instead = null) {
-    const target = device, unreadable = [];
+    const { id, kind } = device, unreadable = [];
+    const isSame = () => device.id === id && device.kind === kind;   // it may be read again meanwhile
     let left = 0;
     adding++;
     renderSave();
@@ -191,7 +193,7 @@
       if (!instead && Plan.placeForOne(slots, list.map(place)) < 0) { left++; continue; }
       let source;
       try { source = await crop(file); } catch (e) { unreadable.push(file.name); continue; }
-      if (device !== target) break;   // another display was connected meanwhile
+      if (!isSame()) break;   // another display was connected meanwhile
       const item = { name: nameOf(file), look: 'auto', light: 100, source, thumb: null, slot: null, digest: null, saved: null };
       const at = instead ? list.indexOf(instead) : Plan.placeForOne(slots, list.map(place));
       if (at < 0) { left++; continue; }
@@ -202,7 +204,7 @@
     const texts = [];
     if (left) texts.push(`There’s no room for ${left === files.length ? 'more pictures' : `${left} of these pictures`}.`);
     if (unreadable.length) texts.push(`This browser can’t open ${unreadable.join(', ')}. Use JPG, PNG or WebP.`);
-    if (texts.length && device === target) note(texts.join(' '));
+    if (texts.length && isSame()) note(texts.join(' '));
     renderSave();
   }
 
@@ -481,7 +483,12 @@
       press = null;
       onDevice = found.reading.now;
       if (!kept || kept.clean) startSettings();
-      if (kept) takeOver(found.slots, kept.before);
+      if (kept && before.store.id !== found.store.id) {
+        // It plays from another memory now, for example because its card was taken out.
+        list = list.filter(item => item.slot == null);
+        takeOver(found.slots, []);
+        note(`The display now uses ${Plan.storeName(found.store)}. These are the pictures in it.`);
+      } else if (kept) takeOver(found.slots, kept.before);
       else {
         slots = found.slots;
         list = stored().map(entryOf);
@@ -511,6 +518,7 @@
   /** Goes on with the pictures of another storage of the display. It plays from there once that is saved. */
   async function pickStorage(id) {
     if (busy || !linked || id === device.store.id) return;
+    if (adding) { note('Your pictures are still being opened. Try again in a moment.'); return; }
     const mine = link, { wanted } = device;
     if (pictureChanges().length && (!await dialog({
       title: 'Change the memory?',
@@ -518,6 +526,7 @@
       yes: 'Change it'
     }) || busy || mine !== link)) return;
     busy = 'reading';
+    $('pictures').inert = true;   // the list is about to be replaced
     render();
     try {
       const storage = await inTurn(check => readStorage({ ...device, wanted: id }, check));
@@ -535,6 +544,7 @@
       device.wanted = wanted;
       if (mine === link) note(`The other memory could not be read. ${error.message}`);
     } finally {
+      $('pictures').inert = false;
       if (busy === 'reading') busy = '';
       render();
     }
@@ -542,7 +552,7 @@
 
   function startSettings() {
     settings = Plan.firstSettings(device.reading);
-    wrong = '';
+    checkSettings();
     otherTime = settings.minutes != null && !times().includes(settings.minutes);
     typeTime();
   }
@@ -743,6 +753,8 @@
     let restart = !stored().length;   // the display shows the first picture then
     try {
       const done = await inTurn(async check => {
+        // Settings that can't be saved have to show before pictures are replaced.
+        if (list.length && settingsChanged()) Plan.writeSettings(await request(readConfig), settings, device.target);
         if (!await prepareStorage(check)) return false;
         takeOver(await request(() => ble.stores.listSlots(device.store)), stored());
         const plan = Plan.arrange(slots, list.map(place));
@@ -1086,7 +1098,7 @@
 
   function checkSettings() {
     const { minutes, next, prev } = settings;
-    wrong = Number.isNaN(minutes) ? `Enter a whole number, up to ${Plan.duration(Plan.maxMinutes(settings.sleep))}.`
+    wrong = Number.isNaN(minutes) || minutes > Plan.maxMinutes(settings.sleep) ? `Enter a whole number, up to ${Plan.duration(Plan.maxMinutes(settings.sleep))}.`
       : minutes == null && next == null && prev == null ? 'Pick a time, or a button on the display.'
         : minutes == null && settings.sleep && !device.reading.deepSleep.buttonsWake ? 'Pick a time. The buttons can’t wake this display.' : '';
   }
