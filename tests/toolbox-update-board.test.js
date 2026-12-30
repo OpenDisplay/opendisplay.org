@@ -79,6 +79,10 @@ async function toolbox() {
   };
   return t;
 }
+/** The build that the presets name for a board. A firmware release may give a board another one. */
+const PRESETS = JSON.parse(fs.readFileSync(path.join(TOOLBOX, 'simple_config_presets.json'), 'utf8'));
+const buildOf = id => PRESETS.boards.find(board => board.id === id).install.board;
+const STICKY = buildOf('reterminal-sticky');
 const NAME = { ee04: 'Seeed EE04 (ESP32-S3)', 'reterminal-sticky': 'Seeed reTerminal Sticky (ESP32-S3)', 'tlsr-tag-20-bwry': 'Telink TLSR825x tag, 2.0" BWRY' };
 
 test('the page asks when the settings of the display are for another board', async () => {
@@ -92,11 +96,11 @@ test('the page asks when the settings of the display are for another board', asy
     assert.ok(question.text.includes(NAME['reterminal-sticky']));
     for (const known of ['Kitchen', NAME.ee04]) assert.ok(question.lines.includes(known), known);
     assert.ok(question.okLabel.includes(NAME.ee04) && question.altLabel.includes(NAME['reterminal-sticky']));
-    assert.deepEqual([t.board(), t.offered()], { ok: ['ee04', 's3-n16r8'], alt: ['reterminal-sticky', 's3-n32r8'], no: ['reterminal-sticky', null] }[now], now);
+    assert.deepEqual([t.board(), t.offered()], { ok: ['ee04', 's3-n16r8'], alt: ['reterminal-sticky', STICKY], no: ['reterminal-sticky', null] }[now], now);
     if (now === 'ok') assert.equal(t.parts(), (version[0] > 2 ? 'ep75-800x480' : '') + ',battery-2000');   // no panel is offered for 2.x
     if (now === 'alt') {
       await t.tick('tbUpdateSkipBackup', true);
-      assert.deepEqual([t.asked.length, t.offered()], [1, 's3-n32r8'], 'the same question does not come again');
+      assert.deepEqual([t.asked.length, t.offered()], [1, STICKY], 'the same question does not come again');
     }
     if (now !== 'no') continue;
     assert.match(t.page.$('#tbToast').textContent, /^Nothing was installed\./);
@@ -116,14 +120,14 @@ test('no question for the right board, nor for one that gets the same firmware',
   ]) {
     const t = await toolbox(), settings = t.settings(set);
     await t.update(picked, { settings });
-    assert.deepEqual([t.asked.length, t.board(), t.offered()], [0, set, offered], set + ' ' + picked);
+    assert.deepEqual([t.asked.length, t.board(), t.offered()], [0, set, offered && buildOf(set)], set + ' ' + picked);
   }
 });
 
 test('no question for a display that runs the firmware of the picked board, also with the settings of another one', async () => {
   const t = await toolbox(), settings = t.settings('ee04');
-  await t.update('reterminal-sticky', { build: 's3-n32r8', settings });
-  assert.deepEqual([t.asked.length, t.board(), t.offered()], [0, 'reterminal-sticky', 's3-n32r8']);
+  await t.update('reterminal-sticky', { build: STICKY, settings });
+  assert.deepEqual([t.asked.length, t.board(), t.offered()], [0, 'reterminal-sticky', STICKY]);
 });
 
 test('settings that name no board: the page asks if the picked one is right', async () => {
@@ -137,7 +141,7 @@ test('settings that name no board: the page asks if the picked one is right', as
       assert.match(question.text, build ? /^The firmware for this board is not the one OD111111 runs now\. / : /^The Toolbox can’t tell which board OD111111 has\. /);
     }
     assert.equal(t.board(), picked);
-    assert.equal(t.offered(), questions && now === 'no' ? null : { ee04: 's3-n16r8', 'reterminal-sticky': 's3-n32r8' }[picked] || null, now);
+    assert.equal(t.offered(), questions && now === 'no' ? null : { ee04: 's3-n16r8', 'reterminal-sticky': STICKY }[picked] || null, now);
   }
 });
 
@@ -177,7 +181,7 @@ test('another board that is picked after that is compared as well', async () => 
 });
 
 test('settings that cannot be read: the page asks before an install without saving', async () => {
-  for (const [build, questions] of [['', 1], ['s3-n32r8', 0]]) {
+  for (const [build, questions] of [['', 1], [STICKY, 0]]) {
     const t = await toolbox();
     await t.update('reterminal-sticky', { build });
     assert.deepEqual([t.asked.length, t.offered()], [0, null]);
@@ -185,10 +189,10 @@ test('settings that cannot be read: the page asks before an install without savi
     await t.tick('tbUpdateSkipBackup', true);
     assert.equal(t.asked.length, questions, build);
     assert.equal(t.page.$('#tbUpdateSkipBackup').checked, !questions);
-    assert.equal(t.offered(), questions ? null : 's3-n32r8');
+    assert.equal(t.offered(), questions ? null : STICKY);
     t.answer.now = 'ok';
     await t.tick('tbUpdateSkipBackup', true);
-    assert.deepEqual([t.asked.length, t.offered()], [questions * 2, 's3-n32r8']);
+    assert.deepEqual([t.asked.length, t.offered()], [questions * 2, STICKY]);
   }
 });
 
@@ -220,7 +224,7 @@ test('from the page of a display: its own board without a question, and never th
   await t.press('tbStartBleBtn');
   await t.press('tbHomeUpdateBtn');
   await t.tick('tbUpdateSkipBackup', true);
-  assert.deepEqual([t.screen(), t.asked.length, t.board(), t.offered()], ['firmware', 0, 'reterminal-sticky', 's3-n32r8']);
+  assert.deepEqual([t.screen(), t.asked.length, t.board(), t.offered()], ['firmware', 0, 'reterminal-sticky', STICKY]);
   t.page.run("setMode('setup'); showScreen('start')");
   t.radio.next = { id: 'OD222222', name: 'OD222222', settings: unknown };
   await t.press('tbStartBleBtn');
@@ -235,7 +239,7 @@ test('from the page of a display: its own board without a question, and never th
 
 test('settings saved on the page of a display count for its update', async () => {
   // Without the presets the pins still tell the board of a Sticky; the user picks it on the next page.
-  for (const [board, named, build] of [['ee04', true, 's3-n16r8'], ['reterminal-sticky', false, 's3-n32r8']]) {
+  for (const [board, named, build] of [['ee04', true, 's3-n16r8'], ['reterminal-sticky', false, STICKY]]) {
     const t = await toolbox(), settings = t.settings(board, named);
     t.radio.next = { id: 'OD111111', name: 'OD111111', settings };
     await t.press('tbStartBleBtn');
@@ -289,7 +293,7 @@ test('what was allowed for one display does not count for the next one', async (
     const t = await toolbox(), own = t.settings(board), other = t.settings('nrf54lm20-xiao');
     await t.update(board, { settings: own });
     await t.tick('tbUpdateSkipBackup', true);
-    assert.deepEqual([t.asked.length, t.allowed()[1], t.offered()], [0, board === 'nrf54l15-xiao', board === 'nrf54l15-xiao' ? null : 's3-n32r8']);
+    assert.deepEqual([t.asked.length, t.allowed()[1], t.offered()], [0, board === 'nrf54l15-xiao', board === 'nrf54l15-xiao' ? null : STICKY]);
     await t.page.run('bleLib.disconnect()');
     const meanwhile = [], look = () => { meanwhile.push([...t.allowed(), t.offered(), ...['tbUpdateSkipBackup', 'tbUpdateBackupBtn'].map(id => t.page.$('#' + id).disabled)]); };
     t.radio.next = { id: 'OD222222', name: 'OD222222', settings: next === 'cannot be read' ? null : other, taken: look, reading: look };
