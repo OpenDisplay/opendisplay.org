@@ -432,7 +432,10 @@
     const state = Plan.storeStatus(info);
     if (state === 'no-card') {
       return stop('The display finds no SD card', 'Its pictures go to an SD card. Insert one that is formatted as FAT32 and try again: '
-        + 'new cards from 64 GB up usually come as exFAT.', AGAIN);
+        + 'new cards from 64 GB up usually come as exFAT.'
+        // Bluetooth updates keep the old flash layout, which has no place for the choice of a memory.
+        + (!tells && target === Plan.TARGET.ESP32 ? ' To use the built-in memory without a card, install the firmware again over USB in the Toolbox. '
+          + 'This works on displays with 16 or 32 MB of flash and erases the pictures in the built-in memory.' : ''), AGAIN);
     }
     if (state === 'unusable') return stop('The picture storage can’t be used', 'Switch the display off and on, then connect again.', AGAIN);
     const room = roomIn(info);
