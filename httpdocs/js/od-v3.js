@@ -260,13 +260,11 @@
   }
 
   /** Only setup and an identified 2.x migration may use a merged install. Null blocks USB. */
-  function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', board, preset, flows = {} } = {}) {
+  function esp32V3InstallFlow({ keepSettings = false, connected = false, deviceGen = 'unknown', flows = {} } = {}) {
     if (!keepSettings) return 'usb-install';
     if (!connected) return null;
     if (deviceGen === 'v2') return 'usb-install';
     if (deviceGen !== 'v3') return null;
-    // E1001 can run the same app on different partition tables, including under the generic preset mapping.
-    if (board === 's3-n32r8-e1001' || preset === 'reterminal-e1001') return null;
     const upd = flows && flows['usb-update'];
     if (!upd || upd.hosted !== true || upd.erasesConfig !== false || typeof upd.webManifest !== 'string' ||
         !upd.webManifest.trim() || upd.webManifest === flows['usb-install']?.webManifest || upd.types?.includes('merged')) return null;
@@ -275,12 +273,10 @@
 
   /**
    * Where the steps are for a display that another program updates over Bluetooth, or null when the Toolbox
-   * updates it. upgrade-3.html has a part for each. An E1001 moves to 3.x over USB: only its later updates count.
+   * updates it. upgrade-3.html has a part for each.
    */
-  function bluetoothUpdateGuide(board, deviceGen, target = targetFromInstallType(board?.installConfig?.type)) {
-    const part = target === 'bg22' || target === 'nrf52811' ? target
-      : board?.id === 'reterminal-e1001' && deviceGen === 'v3' ? board.id : null;
-    return part && '../upgrade-3.html#' + part;
+  function bluetoothUpdateGuide(board, target = targetFromInstallType(board?.installConfig?.type)) {
+    return target === 'bg22' || target === 'nrf52811' ? '../upgrade-3.html#' + target : null;
   }
 
   /**

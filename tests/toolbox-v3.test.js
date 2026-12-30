@@ -378,7 +378,7 @@ function espWizard() {
   const install = { hosted: true, webManifest: 'install.json', erasesConfig: true };
   const update = { hosted: true, webManifest: 'update.json', erasesConfig: false };
   const flows = { 'usb-install': install, 'ble-ota': { hosted: false } };
-  const boards = { 's3-n32r8-e1001': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
+  const boards = { 's3-n32r8-extuart': { flows }, 's3-n16r8': { flows: { 'usb-install': install, 'usb-update': update } } };
   Object.assign(ctx, {
     TOOLBOX_USB_INSTALL_TYPES: ['esp32'], toolboxCanShowUsbInstall: () => true,
     tbV3Index: async () => ({ version: '3.5.0', boards }), tbFwManifestBlob: null,
@@ -389,7 +389,7 @@ function espWizard() {
   vm.runInContext(['tbV3BoardKeys', 'tbV3Firmware', 'tbFirmwareOptions', 'tbV3Installable', 'tbV3Source',
     'handleDriverBoardChange', 'tbFirmwareSource', 'tbApplyFirmwareChoice', 'tbKeepSettingsManifestUrl', 'tbRefreshInstallFlow',
     'ensureToolboxBleLib', 'tbReadFirmwareVersion', 'tbShowNoFirmware3', 'tbKeepsSettings', 'updateFirmwareScreen'].map(cut).join('\n'), ctx);
-  const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-e1001' } };
+  const board = { id: 'reterminal-e1001', installConfig: { type: 'esp32', board: 's3-n32r8-extuart' } };
   ctx.simpleConfigSelections.driverBoard = board;
   return { ctx, get, board, button, container, boards, update };
 }
@@ -534,14 +534,20 @@ test('ESP32 keep-settings removes a previous install and blocks USB when no safe
     assert.equal(get('installFirmwareBtn').disabled, true);
     assert.equal(get('tbUpdateBackup').hidden, true);
     assert.equal(get('tbNoUsbInstallNote').hidden, false);
-    assert.match(get('tbNoUsbInstallNote').innerHTML, /No USB update.*settings.*stored images/);
+    assert.match(get('tbNoUsbInstallNote').textContent, /No USB update.*settings.*stored images/);
   }
-  await blocked();
-  board.installConfig.board = 's3-n16r8';
-  await blocked();
-  board.id = 'other';
+  await blocked();   // the release has no update for this build
+  boards['s3-n32r8-extuart'].flows['usb-update'] = update;
   await ctx.tbApplyFirmwareChoice(board);
   assert.match(button.manifest, /^blob:/);
+  assert.match(get('tbFwVersionText').textContent, /keep the settings.*can erase the pictures stored inside the display\. Pictures on an SD card stay/);
+  for (const [build, moves] of [['s3-n16r8', true], ['c3-n16', true], ['s3-n8r8', false], ['c3-n4', false]]) {
+    boards[build] = { flows: { 'usb-install': boards['s3-n16r8'].flows['usb-install'], 'usb-update': update } };
+    board.installConfig.board = build;
+    await ctx.tbApplyFirmwareChoice(board);
+    assert.match(button.manifest, /^blob:/);
+    assert.equal(/erase the pictures/.test(get('tbFwVersionText').textContent), moves, build);
+  }
   assert.equal(ctx.tbFwKeepSettingsManifest, true);
   assert.equal(container.style.display, 'block');
   assert.equal(get('installFirmwareBtn').disabled, false);

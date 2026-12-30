@@ -4331,9 +4331,7 @@ function tbShowNoFirmware3(board, on) {
     note.textContent = 'Connect the display over Bluetooth so the Toolbox can check its firmware before a USB update. If the version could not be read, disconnect and reconnect.';
     tbRenderUpdateBackupStep();
   } else if (gen === 'v3') {
-    const guide = OpenDisplayV3.bluetoothUpdateGuide(board, gen);
-    note.innerHTML = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead'
-      + (guide ? ': see <a href="' + guide + '">how to update it</a>.' : '.');
+    note.textContent = 'No USB update can safely keep this display’s settings and stored images. Use a Bluetooth firmware update instead.';
     document.getElementById('tbUpdateBackup').hidden = true;
     document.getElementById('installFirmwareBtn').disabled = true;
   } else note.innerHTML = 'Firmware 3 for this board can\u2019t be installed from this page yet, and the Toolbox no longer installs or sets up firmware 2.x. '
@@ -5985,7 +5983,7 @@ async function tbFirmwareOptions(board) {
   const v3 = await tbV3Firmware(cfg);
   const versions = v3 && tbV3Installable(cfg, v3.entry)
     ? [{ tag: v3.version, prerelease: false, bundled: true, generation: 'v3', v3: v3.entry }] : [];
-  return { cfg, preset: board.id, versions, latest: versions.length ? versions[0].tag : null };
+  return { cfg, versions, latest: versions.length ? versions[0].tag : null };
 }
 // Can this page install the 3.x image for this board over USB? Driven by the release manifest's
 // flows (v3/index.json, from Firmware_Unified docs/RELEASE_ARTEFACTS.md). A flow that is not
@@ -6009,11 +6007,13 @@ function tbV3Source(options, v) {
     // usb-update keeps NVS (config + key) and is only for a device that already runs 3.x: the one
     // connected over Bluetooth now, never one remembered from earlier (M5). Only setup and an identified
     // 2.x -> 3.x migration use usb-install.
-    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), board: cfg.board, preset: options.preset, flows });
+    const key = OpenDisplayV3.esp32V3InstallFlow({ keepSettings: tbKeepsSettings(), connected: !!(bleLib && bleLib.isConnected), deviceGen: tbDeviceGeneration(), flows });
     if (!key) return null;
     const flow = flows[key];
     return { version: v.tag, url: 'v3/' + flow.webManifest, bundled: true, generation: 'v3', erasesConfig: flow.erasesConfig,
       keepsFor: key === 'usb-update' ? (toolboxDeviceName() || 'the connected display') : null,
+      // The partition table of the 16 and 32 MB builds changed after 3.4.0: the pictures of a display with the old one lose their place.
+      movesPictures: key === 'usb-update' && /-n(16|32)/.test(cfg.board),
       factory: key === 'usb-install' ? OpenDisplayV3.factoryConfigRegion(flow) : null };
   }
   const inst = flows['usb-install'];
@@ -6119,7 +6119,8 @@ async function tbApplyFirmwareChoice(board) {
   document.getElementById('tbFwVersionText').textContent = src.version ? 'Version ' + src.version
     + ' (firmware 3). See the upgrade guide before installing.'
     + (down ? ' ' + down : '')
-    + (src.keepsFor ? ' It should keep the settings of ' + src.keepsFor + ' (not yet tried on a device): plug in that display, not another one.' : '') : '';
+    + (src.keepsFor ? ' It should keep the settings of ' + src.keepsFor + ' (not yet tried on a device): plug in that display, not another one.' : '')
+    + (src.movesPictures ? ' It can erase the pictures stored inside the display. Pictures on an SD card stay.' : '') : '';
   if (down) addLog(down, 'warning');
   const select = document.getElementById('tbFwVersionSelect');
   select.innerHTML = '';
@@ -6168,7 +6169,7 @@ function renderFirmwareCard(board, latest) {
   // nRF54 installs from this page are the mass-erasing merged .hex, so every update loses the settings.
   const alwaysErases = target === 'nrf54';
   const erases = alwaysErases || target === 'esp32' || target === 'nrf52840';
-  tbHomeUpdateGuide = OpenDisplayV3.bluetoothUpdateGuide(board, deviceGen, target);
+  tbHomeUpdateGuide = OpenDisplayV3.bluetoothUpdateGuide(board, target);
   const keepNote = tbHomeUpdateGuide
     ? 'This display is updated over Bluetooth with another program, not from this page.'
     : alwaysErases
