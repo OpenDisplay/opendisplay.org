@@ -425,6 +425,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
 .tool-ui .bt-btn.is-done{background:var(--od-ok);border-color:var(--od-ok);color:#fff}
 .tool-ui .bt-btn.is-failed{background:transparent;border-color:var(--od-error);color:var(--od-error)}
 .tool-ui button.bt-btn:disabled{background:var(--od-paper-2);border-color:var(--od-paper-line);color:var(--fg4)}
+.tool-ui a.bt-btn{text-decoration:none}
 .tool-ui label.bt-btn{display:inline-flex;margin:0;font-size:15px}
 .tool-ui .bt-btn:focus-visible,.bt-file:focus-visible + .bt-btn{outline:none;box-shadow:var(--shadow-focus)}
 .bt-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -561,7 +562,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
 .bt-field textarea,.bt-field input,.bt-field select{width:100%;box-sizing:border-box}
 .bt-card .bt-field + .bt-field{margin-top:4px}
 #partialDemoPanel .bt-field{margin-bottom:8px}
-#imageStoragePanel [hidden],#imageStoragePanel p:empty,#imageStoragePanel ul:empty{display:none!important}
 .bt-inline{display:flex;align-items:center;gap:10px}
 .bt-inline--grow input{flex:1;min-width:0}
 .bt-inline input[type=number]{width:96px}
@@ -623,10 +623,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
     </div>
     <div id="btUnsupported" class="bt-notice" role="alert" hidden></div>
 
-    <div id="storageWarning" class="bt-notice" role="alert" hidden>
-        <p id="storageWarningText"></p>
-        <button type="button" class="bt-btn bt-btn--outline" onclick="this.parentElement.hidden = true">Dismiss</button>
-    </div>
 
     <section id="connectionPanel" class="col panel bt-conn" aria-label="Connection">
         <div class="bt-conn__row">
@@ -1046,34 +1042,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 </div>
             </section>
 
-            <section id="imageStoragePanel" class="col panel bt-card connected-only" aria-labelledby="imageStorageTitle">
+            <section id="slideshowPanel" class="col panel bt-card connected-only" aria-labelledby="slideshowTitle">
                 <div class="bt-card__head">
-                    <h2 id="imageStorageTitle">Image storage</h2>
+                    <span class="bt-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="14" height="14" rx="2"/><path d="M17 21H5a2 2 0 0 1-2-2V7"/></svg></span>
+                    <h2 id="slideshowTitle">Stored pictures</h2>
+                    <p>Keep pictures in the display and let it change them by itself. You need firmware 3.5.0 or newer.</p>
                 </div>
-                <div class="ble-controls">
-                    <div class="bt-field">
-                        <label for="imageStoreSelect">Store</label>
-                        <select id="imageStoreSelect" data-storage="store"></select>
-                        <p class="draw-hint" data-storage="info"></p>
-                    </div>
-                    <div class="bt-field" data-storage="slotField" hidden>
-                        <label for="imageStoreSlot">Image slot</label>
-                        <select id="imageStoreSlot" data-storage="slot"></select>
-                    </div>
-                    <div class="bt-presets" data-storage="actions" hidden>
-                        <button type="button" class="bt-btn bt-btn--primary" data-storage="upload">Store current image</button>
-                        <button type="button" class="bt-btn bt-btn--outline" data-storage="display">Display stored image</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="erase">Erase slot</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="eraseAll">Erase all images in store</button>
-                        <button type="button" class="bt-btn bt-btn--outline" data-storage="adopt">Adopt store</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="initialize">Initialize without scrub</button>
-                        <button type="button" class="bt-btn bt-btn--danger" data-storage="scrub">Initialize with full scrub</button>
-                    </div>
-                    <div class="bt-actions">
-                        <button type="button" class="bt-btn bt-btn--outline" data-storage="refresh">Refresh storage</button>
-                    </div>
-                    <p class="bt-hint" data-storage="risk" hidden>This display is unclaimed. Anyone in Bluetooth range or on its network can replace or erase its stored images. Claim it to prevent this.</p>
-                    <p class="bt-hint" role="status" data-storage="message"></p>
+                <div class="bt-actions">
+                    <a id="slideshowLink" class="bt-btn bt-btn--outline" href="../slideshow/index.html">Set up a slideshow</a>
                 </div>
             </section>
 
@@ -1164,14 +1140,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
       <script src="/js/od-v3.js"></script>
       <script src="/js/od-calibration.js"></script>
       <script src="/js/od-frame-layout.js"></script>
-      <script src="/js/od-stores.js"></script>
-      <script src="/js/od-store-manager.js"></script>
       <script type="module" src="/js/dither.js"></script>
       <script src="/js/opendisplay-msd.js"></script>
       <script src="/js/opendisplay-battery.js"></script>
     <script>
         let bleLib;
-        let storageManager;
         let displayConnectionGeneration = 0;
         widthInput = 800;
         heightInput = 480;
@@ -1567,6 +1540,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const displayPanel = document.getElementById('displayPanel');
             const deviceControlWrap = document.getElementById('deviceControlWrap');
             const advertisingPanelWrap = document.getElementById('advertisingPanelWrap');
+            const slideshowPanel = document.getElementById('slideshowPanel');
             const nfcPanelWrap = document.getElementById('nfcPanelWrap');
             if (connectBtn) connectBtn.style.display = connected ? 'none' : '';
             if (uploadBtn) uploadBtn.classList.toggle('visible', connected);
@@ -1574,10 +1548,10 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             if (displayPanel) displayPanel.classList.toggle('visible', connected);
             if (deviceControlWrap) deviceControlWrap.classList.toggle('visible', connected);
             if (advertisingPanelWrap) advertisingPanelWrap.classList.toggle('visible', connected);
+            if (slideshowPanel) slideshowPanel.classList.toggle('visible', connected);
             if (nfcPanelWrap) nfcPanelWrap.classList.toggle('visible', connected && deviceHasNfcConfig);
             if (!connected) {
                 displayConnectionGeneration++;
-                storageManager?.disconnect();
                 pendingAdvertisingRead = null;
                 const connName = document.getElementById('connName');
                 if (connName) connName.textContent = '';
@@ -2572,7 +2546,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 btn.disabled = !!deviceBusyReason;
             });
             if (!deviceBusyReason && typeof updatePartialDemoBwNote === 'function') updatePartialDemoBwNote();
-            void storageManager?.onBusyChange();
             if (!quiet && bleLib && bleLib.isConnected) setStatus(deviceBusyReason || 'Connected', true);
         }
         // Button feedback for device commands: "Sending…", then a short confirmation or "Failed".
@@ -2635,16 +2608,12 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }
             if (!confirm('Clear stored configuration on the device? This cannot be undone.')) return;
             addLog('Clearing stored config (0x0045)...', 'info');
-            const hadStorageProtocol = deviceIdent?.protoMinor >= 10;
             const generation = displayConnectionGeneration;
             const current = () => ble === bleLib && ble.isConnected && displayConnectionGeneration === generation;
-            if (hadStorageProtocol) {
-                storageManager.disconnect();
-                setDeviceBusy('clearing configuration…');
-            }
+            setDeviceBusy('clearing configuration…');
             let cleared = false;
             try {
-                if (hadStorageProtocol) await waitForDisplayAdvertisingRead();
+                await waitForDisplayAdvertisingRead();
                 if (!current()) return;
                 try {
                     await ble.clearConfig();
@@ -2665,16 +2634,14 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             } catch (error) {
                 addLog('Clear config error: ' + error.message, 'error');
             } finally {
-                if (current() && (cleared || hadStorageProtocol)) setTimeout(async () => {
+                if (current()) setTimeout(async () => {
                     if (!current()) return;
                     try {
                         if (cleared) await readDynamicConfig();
                     } catch (error) {
                         addLog('Config read failed: ' + error.message, 'error');
                     }
-                    if (!hadStorageProtocol || !current()) return;
-                    setDeviceBusy(null);
-                    await discoverImageStorage(generation);
+                    if (current()) setDeviceBusy(null);
                 }, cleared ? 500 : 0);
             }
         }
@@ -4319,117 +4286,15 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                 btn.innerHTML = labelHtml;
             }, 2500);
         }
-        async function storeCurrentImage() {
-            const manager = storageManager;
-            const ble = bleLib;
-            const generation = displayConnectionGeneration;
-            const current = () => ble === bleLib && generation === displayConnectionGeneration;
-            let target;
-            try {
-                target = manager.uploadTarget();
-            } catch (error) {
-                addLog(error.message, 'error');
-                return;
-            }
-
-            const mode = selectedDriveMode();
-            const named = (mode?.passes || 1) > 1;
-            const { BACKEND, ERROR, FLAG, GUARD, SLOT_STATE } = OpenDisplayStores;
-            let refreshStore = false;
-            let settled = false;
-            const complete = async (ok, error) => {
-                if (settled) return;
-                settled = true;
-                if (!current()) {
-                    if (error) addLog(error.message, 'error');
-                    return;
-                }
-                setDeviceBusy(null, true);
-                if (error) {
-                    addLog(error.message, 'error');
-                    setStatus(error.message, !!ble.isConnected, true);
-                } else if (ok) {
-                    const message = `Image stored on ${target.label} in slot ${target.slot}.`;
-                    addLog(message, 'success');
-                    setStatus(message, true);
-                }
-                if (refreshStore || error?.code === ERROR.STALE) {
-                    await manager.refreshAfterUpload(target, error);
-                }
-            };
-
-            try {
-                const supported = named ? target.info.flags & FLAG.WRITE_NAMED
-                    : !mode?.modeIndex && (target.info.flags & (FLAG.WRITE_DIRECT | FLAG.WRITE_PIPE));
-                if (!supported) {
-                    throw new Error('The selected store cannot save an image in this drive mode.');
-                }
-                const verifyTarget = () => {
-                    if (!current() || !ble.isConnected || mode !== selectedDriveMode()) {
-                        throw new Error('The connection or selected drive mode changed. Select the destination again.');
-                    }
-                };
-                setDeviceBusy('Inspecting storage…');
-                await waitForDisplayAdvertisingRead();
-                verifyTarget();
-                const slot = await ble.stores.inspectSlot(target.info, target.slot);
-                verifyTarget();
-                const destination = `${target.deviceName}, ${target.label}, slot ${target.slot}`;
-                let guard;
-                let confirmation;
-                if (slot.state === SLOT_STATE.FREE && slot.role === 0 && slot.availability !== 8) {
-                    guard = GUARD.EMPTY;
-                    if (named) confirmation = `Store the image using "${mode.name}" on ${destination}?`;
-                } else if (!named && slot.state === SLOT_STATE.VALID && slot.role === 0
-                    && slot.fingerprint === 0 && (slot.availability === 0 || slot.availability === null)) {
-                    guard = GUARD.EXACT;
-                    confirmation = `Overwrite the existing image on ${destination}? Its contents are erased when the upload starts.`;
-                } else if (named && target.info.backend === BACKEND.SD && slot.role === 0
-                    && slot.state === SLOT_STATE.BAD && slot.availability === 7
-                    && slot.mode === mode.modeIndex && slot.passes === mode.passes) {
-                    guard = GUARD.RESTART;
-                    confirmation = `Restart the unfinished "${mode.name}" upload on ${destination} from the beginning?`;
-                } else {
-                    throw new Error(`The selected slot on ${target.label} cannot accept this image. Choose an empty slot.`);
-                }
-                if (named && (slot.availability === null || slot.availability === 8)) {
-                    throw new Error('The device did not provide the named storage details required for this slot.');
-                }
-                if (named && mode.experimental) {
-                    confirmation = OpenDisplayBLE.experimentalModeWarning(mode) + '\n\n' + confirmation;
-                }
-                if (confirmation && !window.confirm(confirmation)) {
-                    await complete(false, null);
-                    return;
-                }
-                refreshStore = true;
-                setDeviceBusy('Storing image…');
-                await sendDirectWriteAuto({
-                    storeTarget: { info: target.info, slot, guard },
-                    storeMode: mode,
-                    storeBle: ble,
-                    storeConnectionCurrent: current,
-                    quietLog: true,
-                    onStatusChange: message => {
-                        if (current()) setStatus(message, !!ble.isConnected);
-                    },
-                    onComplete: (ok, error) => void complete(ok, error)
-                });
-            } catch (error) {
-                await complete(false, error);
-            }
-        }
-
         async function sendDirectWriteAuto(extraOptions) {
             extraOptions = extraOptions || {};
-            if (extraOptions.storeImage) return storeCurrentImage();
             const canvas = document.getElementById('myCanvas');
             if (!canvas || canvas.width === 0 || canvas.height === 0) {
                 addLog("Cannot upload: Canvas not ready.", 'error');
                 extraOptions.onComplete?.(false, new Error('Canvas not ready'));
                 return;
             }
-            if (!extraOptions.storeTarget && deviceEncryptionRequired && bleLib && !bleLib.encryptionSession.authenticated) {
+            if (deviceEncryptionRequired && bleLib && !bleLib.encryptionSession.authenticated) {
                 void (async () => {
                     try {
                         await ensureDeviceAuthenticated();
@@ -4477,10 +4342,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             // encoder ever saw them.
             const ditherLib = await OpenDisplayBLE.ditherReady();
             const ditherScheme = previewColorScheme();   // after the wait: it asks the loaded dither.js
-            if (extraOptions.storeTarget && !extraOptions.storeConnectionCurrent()) {
-                extraOptions.onComplete(false, new Error('Connection changed before sending the image.'));
-                return;
-            }
             let dither;
             try {
                 dither = ditherBaseAndCompositeInk(
@@ -4505,7 +4366,7 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             // A multi-pass mode encodes against the DEVICE's measured palette and
             // tells the device which mode to drive; colour scheme 10 selects that
             // path. Everything else keeps the existing behaviour untouched.
-            const driveMode = extraOptions.storeTarget ? extraOptions.storeMode : selectedDriveMode();
+            const driveMode = selectedDriveMode();
             let effectiveScheme = colorScheme;
             const driveExtra = {};
             if (driveMode) driveExtra.driveModeInfo = driveModeInfo(driveMode);
@@ -4535,10 +4396,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         + `stored on this unit for mode '${driveMode.name}'`, 'info');
                 }
             }
-            const uploadBle = extraOptions.storeBle || bleLib;
-            return uploadBle.sendCanvasToDisplay(canvas, effectiveScheme, {
+            return bleLib.sendCanvasToDisplay(canvas, effectiveScheme, {
                 ...driveExtra,
-                storeTarget: extraOptions.storeTarget,
                 rotation: displayRotation,
                 originalWidth: widthInput,
                 originalHeight: heightInput,
@@ -4699,36 +4558,11 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             }
         }
         
-        function discoverImageStorage(generation) {
-            if (displayConnectionGeneration !== generation || !bleLib.isConnected || !(deviceIdent?.protoMinor >= 10)) return;
-            const { name, id } = bleLib.device || {};
-            const identity = id && (name ? name + ' (Bluetooth ID ' + id + ')' : 'Bluetooth ID ' + id);
-            return storageManager.connect(bleLib.stores, identity);
-        }
-
-        function reportStorageError(error, target) {
-            addLog('Image storage error: ' + error.message, 'error');
-            if (error.kind !== 'ambiguous') return;
-            const warning = document.getElementById('storageWarning');
-            document.getElementById('storageWarningText').textContent =
-                (target ? target + '. ' : '') + error.message + ' Do not retry before inspection.';
-            warning.hidden = false;
-            warning.scrollIntoView({ block: 'nearest' });
-        }
-
         function ensureDisplayBleLib(namePrefix) {
             if (bleLib) {
                 bleLib.deviceNamePrefix = namePrefix;
                 return bleLib;
             }
-            storageManager = new OpenDisplayStoreManager(document.getElementById('imageStoragePanel'), {
-                confirm: message => window.confirm(message),
-                isBusy: () => !!deviceBusyReason,
-                waitForRead: waitForDisplayAdvertisingRead,
-                setBusy: reason => setDeviceBusy(reason, true),
-                upload: () => sendDirectWriteAuto({ storeImage: true }),
-                onError: reportStorageError
-            });
             bleLib = new OpenDisplayBLE({
                 deviceNamePrefix: namePrefix,
                 maxReconnectAttempts: 5,
@@ -4749,7 +4583,6 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
                         await readFirmwareVersion();
                         if (displayConnectionGeneration !== generation) return;
                         await readDeviceIdent();
-                        await discoverImageStorage(generation);
                     }, 450);
                 },
                 onDisconnect: () => {
@@ -5183,6 +5016,8 @@ button.color-swatch.selected:hover{box-shadow:0 0 0 2px var(--accent)!important}
             const key = device && (!connected || connected.name) ? getEncryptionKeyFromUrl(connected || device).toUpperCase() : '';
             if (key && !/^0+$/.test(key)) url.searchParams.set('key', key);
             a.href = url.toString();
+            const slideshow = document.getElementById('slideshowLink');
+            if (slideshow) slideshow.href = '../slideshow/index.html' + url.search;
         }
         // Name the device on the Connect button when the link (e.g. from the device page) says which one.
         function showConnectTarget() {
