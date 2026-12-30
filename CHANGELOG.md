@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.33.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.32.0...1.33.0) (2026-12-30)
+
+
+### Features
+
+* add a page to set up the slideshow of a display ([1cbc3fe](https://github.com/OpenDisplay/opendisplay.org/commit/1cbc3fe6721bec5a3cd3cba07521ccfc1c350633))
+* add a page to set up the slideshow of a display ([3d5a44f](https://github.com/OpenDisplay/opendisplay.org/commit/3d5a44f779c2b1ff9ce832f305a292407804f820))
+* **ble:** use the picture slots of displays without the storage commands ([173ec1f](https://github.com/OpenDisplay/opendisplay.org/commit/173ec1fadab8e8882f29083e6816a9fde0747c4b))
+* choose the memory the slideshow plays from ([ef38acc](https://github.com/OpenDisplay/opendisplay.org/commit/ef38acc021752744f76584c942f8a92c4fa73fcf))
+* say how to use the built-in memory without an SD card ([02cd3f3](https://github.com/OpenDisplay/opendisplay.org/commit/02cd3f3f648344728ad1c95cb07f3b2c108f6d74))
+* switch deep sleep between pictures on and off ([ddbe61f](https://github.com/OpenDisplay/opendisplay.org/commit/ddbe61f4f05e0e2b48df04b33de683e8056e1f85))
+* **toolbox:** say that a claimed display shows its key ([a4ab732](https://github.com/OpenDisplay/opendisplay.org/commit/a4ab732995856ff47fac52416a026a598aac6ca5))
+* **toolbox:** say that a claimed display shows its key ([4cc3aa6](https://github.com/OpenDisplay/opendisplay.org/commit/4cc3aa6722eb22d32c2ef0de5899a3d6b6f300ba))
+* **toolbox:** set how long a display waits after switching its panel on ([119ba41](https://github.com/OpenDisplay/opendisplay.org/commit/119ba41821e7f546ecdfb1a668aa041e835293a2))
+* **toolbox:** set how long a display waits after switching its panel on ([539fb44](https://github.com/OpenDisplay/opendisplay.org/commit/539fb44fc30194f954b82caec0d4cf2595f012a1))
+* **toolbox:** set up the reTerminal Sticky for the low power mode of firmware 3.5.0 ([38d33fb](https://github.com/OpenDisplay/opendisplay.org/commit/38d33fb6980f1cd2603a0a5d10fdf64a7766ec9a))
+* **toolbox:** set up the reTerminal Sticky for the low power mode of firmware 3.5.0 ([d79ec5c](https://github.com/OpenDisplay/opendisplay.org/commit/d79ec5c1a07b5f2fb68238bb3082c8d8ac88c695))
+* **toolbox:** update a reTerminal E1001, E1003, E1004 or Sticky over USB, with its new memory layout ([9cfddb2](https://github.com/OpenDisplay/opendisplay.org/commit/9cfddb22dab59db9c2fdbb7c300d3c63b34f6e6d))
+* **toolbox:** warn about lost pictures in the USB update of every 16 MB display ([4c07a1c](https://github.com/OpenDisplay/opendisplay.org/commit/4c07a1caa7f16d265ea22e6cdbcfa2da3c6291ee))
+* **toolbox:** warn about lost pictures in the USB update of every 32 MB display ([97c2384](https://github.com/OpenDisplay/opendisplay.org/commit/97c23842ba7769f72e7b34a3475d734676f735a8))
+* **toolbox:** warn before a USB update that can erase the pictures stored in the display ([b06dbad](https://github.com/OpenDisplay/opendisplay.org/commit/b06dbad378aaf457183306de552bae5847bf7fbe))
+
+
+### Bug Fixes
+
+* close four gaps on the slideshow page ([22d0de2](https://github.com/OpenDisplay/opendisplay.org/commit/22d0de2966da82b8b29566d981af11c82def6da9))
+* **docs:** an unclaimed display takes firmware updates from anyone, also from 3.5 on ([31562cd](https://github.com/OpenDisplay/opendisplay.org/commit/31562cd80b5e4d3c95ffa6ad3c5aa0f947b8dce9))
+* **docs:** an unclaimed display takes firmware updates from anyone, also from 3.5 on ([fea670f](https://github.com/OpenDisplay/opendisplay.org/commit/fea670fd92105400b426b15a82d1b5752a3539b8))
+* **docs:** the slideshow note names the firmware it needs on solar power ([6a6c550](https://github.com/OpenDisplay/opendisplay.org/commit/6a6c55069e6024ba34480544f80df352be9ed1ea))
+* keep pictures and settings safe on the slideshow page ([9265eac](https://github.com/OpenDisplay/opendisplay.org/commit/9265eac51c0893e8e89b8cefcc8557a55efb7cd7))
+* sync OpenDisplay/Firmware_Unified 3.5.0 ([0f7396a](https://github.com/OpenDisplay/opendisplay.org/commit/0f7396ad4ea248d5583e6ecc67cd67071b369509))
+* sync OpenDisplay/Firmware_Unified 3.5.0 ([96f343b](https://github.com/OpenDisplay/opendisplay.org/commit/96f343b45376ce3798a9f37eb702d7895ae692ad))
+* **toolbox:** offer a new display also on boards where nobody has seen it yet ([bfa3638](https://github.com/OpenDisplay/opendisplay.org/commit/bfa36389300e31fcf3eb15faf7ee8325003e8302))
+* **toolbox:** offer a new display also on boards where nobody has seen it yet ([43b31ee](https://github.com/OpenDisplay/opendisplay.org/commit/43b31ee8b8f8cd11d8da53d1a350673b1deac044))
+* **toolbox:** write the reserved bytes of the settings back as they were read ([8db3488](https://github.com/OpenDisplay/opendisplay.org/commit/8db34887e5a4d3bdb3ed580cc26e5d525c2ab0f3))
+
+
+### Code Refactoring
+
+* **toolbox:** say that the kind of board counts for an untested display ([3227140](https://github.com/OpenDisplay/opendisplay.org/commit/32271403a23449ab3d8da1bf4c2a21ed7efd4ce3))
+* **toolbox:** the display returns its Wi-Fi password and Find My keys again ([e1a68ad](https://github.com/OpenDisplay/opendisplay.org/commit/e1a68ad05535fdf3fdc56f4c47e01c59cbfe733e))
+* **toolbox:** the display returns its Wi-Fi password and Find My keys again ([e70b92f](https://github.com/OpenDisplay/opendisplay.org/commit/e70b92f0df3c00f3f12d54649a8cca55b13f5a03))
+
 ## [1.32.0](https://github.com/OpenDisplay/opendisplay.org/compare/1.31.1...1.32.0) (2026-12-28)
 
 
