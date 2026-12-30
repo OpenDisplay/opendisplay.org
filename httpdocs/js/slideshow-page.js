@@ -44,6 +44,7 @@
 
   let list = [];             // the wanted pictures, in order
   let settings = null;       // the wanted slideshow settings
+  let untouched = null;      // the settings as they were before somebody changed them here
   let wrong = '';            // what is wrong with them
   let otherTime = false;     // whether the time is typed in
   let chosen = null;         // the picture whose settings are open
@@ -123,6 +124,8 @@
   }
   const pictureChanges = () => changes(false);
   const unsaved = () => !!device && changes().length > 0;
+  /** Also counts settings that wait while only the pictures of another memory are managed. */
+  const losesWork = () => unsaved() || (!!device?.apart && settingsChanged() && !Plan.sameSettings(settings, untouched));
 
   function edited() {
     failure = '';
@@ -479,7 +482,7 @@
       if (answer.problem) { problem = answer.problem; return; }
       const { found } = answer;
       const before = device, same = before && before.id === found.id && before.kind === found.kind;
-      if (before && !same && unsaved() && !await dialog({
+      if (before && !same && losesWork() && !await dialog({
         title: `Continue with ${found.name}?`,
         text: [`The changes you haven’t saved are for ${before.name}. They are lost when you continue.`],
         yes: 'Continue'
@@ -562,13 +565,14 @@
 
   /** Whether the slideshow moves to the memory that was chosen, or only its pictures are managed. */
   function pickPlay(play) {
-    Object.assign(device, { play, apart: !play, sources: play ? [device.store.id] : null });
+    Object.assign(device, { play, wanted: device.store.id, apart: !play, sources: play ? [device.store.id] : null });
     edited();
   }
 
   function startSettings() {
     settings = Plan.firstSettings(device.reading);
     checkSettings();
+    untouched = { ...settings };
     otherTime = settings.minutes != null && !times().includes(settings.minutes);
     typeTime();
   }
@@ -720,7 +724,7 @@
     const state = Plan.storeStatus(info);
     if (state === 'ready') return true;
     if (state !== 'setup' && state !== 'adopt') throw new Error('The picture storage can’t be used right now.');
-    const what = Plan.storeName(info), Where = `${what[0].toUpperCase()}${what.slice(1)} of ${device.name}`;
+    const what = Plan.storeName(info);
     const question = state === 'adopt' ? {
       title: `Use ${what} for your pictures?`,
       text: [`${device.name} doesn’t manage the pictures there yet. Pictures that are already there stay, and from then on this page can change and remove them.`],
@@ -728,22 +732,22 @@
     } : {
       title: 'Set up the picture storage?',
       text: [
-        `${Where} ${{
+        `The picture storage in ${what} of ${device.name} ${{
           [STATE.BLANK]: 'has never been used for pictures.',
           [STATE.INCOMPATIBLE]: 'holds pictures that were saved with other settings or other firmware. With those the display could show them again.'
         }[info.state] || 'holds something that the display doesn’t recognize.'}`,
-        `Setting it up erases ${{ [STATE.BLANK]: 'whatever may be there', [STATE.INCOMPATIBLE]: 'them' }[info.state] || 'it'} for good. Without the option below, traces of old data stay in the memory until new pictures overwrite them.`
+        `Setting it up erases ${{ [STATE.BLANK]: 'whatever may be there', [STATE.INCOMPATIBLE]: 'them' }[info.state] || 'it'} for good. Without the option below, traces of old data stay in this storage until new pictures overwrite them.`
       ],
       yes: 'Set up and save',
-      option: 'Also erase all old data. This takes longer, for a large memory several minutes.'
+      option: 'Also erase all old data in the picture storage. This takes longer, for a large one several minutes.'
     };
     const answer = await dialog(question);
     if (!answer) return false;
     check();
-    job.step = answer.checked ? 'Erasing the whole memory…' : 'Setting up the storage…';
+    job.step = answer.checked ? 'Erasing the picture storage…' : 'Setting up the storage…';
     render();
     const now = await request(() => stores.info(id));
-    if (now.state !== info.state || Plan.storeStatus(now) !== state) throw new Error('The storage has changed meanwhile. Look at the list and save again.');
+    if (now.state !== info.state || String(now.binding) !== String(info.binding) || Plan.storeStatus(now) !== state) throw new Error('The storage has changed meanwhile. Look at the list and save again.');
     if (state === 'adopt') await request(() => stores.adopt(now));
     else await stores.initialize(now, { confirmed: true, scrub: !!answer.checked });
     await readAgain(check);
@@ -835,6 +839,7 @@
       await request(() => ble.writeConfig(config));
       device.reading = Plan.readSettings(await request(readConfig), device.target);
       onDevice = device.reading.now;
+      untouched = { ...settings };
       if (settingsChanged()) throw new Error('The display did not keep the new settings. Try again.');
       await readAgain(check);
     }
@@ -935,7 +940,11 @@
       if (problem.action === TOOLBOX) box.append(make('p', {}, make('a', { href: '../toolbox/index.html', textContent: 'Open the Toolbox' })));
       const other = problem.action?.manage;
       if (other) box.append(make('button', { type: 'button', className: 'ss-btn', textContent: `Manage the pictures in ${Plan.storeName(other)}`,
-        onclick: () => { apartFrom = { display: ble.device?.id, store: other.id }; readDisplay(); } }), ' ');
+        onclick: () => {
+          apartFrom = { display: ble.device?.id, store: other.id };
+          if (device?.id === ble.device?.id) device.wanted = other.id;
+          readDisplay();
+        } }), ' ');
       if (problem.action === AGAIN || other) box.append(make('button', { type: 'button', className: 'ss-btn', textContent: 'Try again', onclick: tryAgain }));
     }
   }
@@ -1268,7 +1277,8 @@
     list = stored().map(entryOf);
     chosen = null;
     startSettings();
-    edited();
+    if (device.elsewhere && device.sources) pickPlay(false);   // the slideshow stays where it is
+    else edited();
   }
 
   // ---- what people do on the page -------------------------------------------------------------
@@ -1355,7 +1365,7 @@
     for (const type of ['dragover', 'drop']) window.addEventListener(type, event => { if (isFile(event)) event.preventDefault(); });
 
     for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, () => { usedAt = Date.now(); }, { passive: true });
-    window.addEventListener('beforeunload', event => { if (job || unsaved()) event.preventDefault(); });
+    window.addEventListener('beforeunload', event => { if (job || losesWork()) event.preventDefault(); });
   }
 
   function restyle(patch) {

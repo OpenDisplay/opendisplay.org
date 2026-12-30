@@ -174,10 +174,16 @@ test('the storage the slideshow plays from is filled; without a card another one
   const noCard = { ...card, state: STATE.ABSENT, flags: FLAG.LEGACY, slots: 0 };
   const legacy = { mode: 0, ids: [] };
   assert.equal(Plan.pickStore([inner, card], legacy, room).info, card);
-  assert.deepEqual(Plan.pickStore([inner, noCard], legacy, room), { info: inner, sources: [0], alsoPlaying: [], choices: [inner], elsewhere: null, apart: false });
+  assert.deepEqual(Plan.pickStore([inner, noCard], legacy, room), { info: inner, sources: [0], alsoPlaying: [], choices: [inner], elsewhere: noCard, apart: false });
+  // The card is out, and the slideshow shall stay on it.
+  assert.deepEqual(Plan.pickStore([inner, noCard], legacy, room, null, false), { info: inner, sources: null, alsoPlaying: [], choices: [inner], elsewhere: noCard, apart: true });
   assert.deepEqual(Plan.pickStore([inner, noCard], null, room), { info: noCard, sources: null, alsoPlaying: [], choices: [inner], elsewhere: null, apart: false });
   assert.equal(Plan.storeStatus(noCard), 'no-card');
   assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room), { info: inner, sources: null, alsoPlaying: [card], choices: [inner, card], elsewhere: null, apart: false });
+  // Both play: the chosen one is shown, and nothing moves.
+  for (const play of [true, false]) {
+    assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0, 1] }, room, 1, play), { info: card, sources: null, alsoPlaying: [inner], choices: [inner, card], elsewhere: null, apart: false });
+  }
   // Somebody chose the other one: it has to be set, and then plays alone.
   assert.deepEqual(Plan.pickStore([inner, card], legacy, room, 0), { info: inner, sources: [0], alsoPlaying: [], choices: [inner, card], elsewhere: card, apart: false });
   assert.deepEqual(Plan.pickStore([inner, card], { mode: 1, ids: [0] }, room, 0), { info: inner, sources: null, alsoPlaying: [], choices: [inner, card], elsewhere: null, apart: false });

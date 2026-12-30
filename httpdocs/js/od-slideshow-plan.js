@@ -47,7 +47,7 @@
    * or null, and `sources` in the answer is what has to be set then. `choices` are the storages to choose
    * from, and `wanted` is the id of the one somebody chose. The slideshow moves there if `play` is set and
    * the display can do that; otherwise the answer says `apart`: only the pictures in it are managed.
-   * `elsewhere` is the storage that plays instead of a chosen one, or null.
+   * `elsewhere` is the storage that the slideshow is set to when that is not this one, or null.
    */
   function pickStore(infos, status, roomIn, wanted = null, play = true) {
     const usable = info => ['ready', 'setup', 'adopt'].includes(storeStatus(info)) && roomIn(info) > 0;
@@ -55,10 +55,13 @@
       ? status.ids.map(id => infos.find(info => info.id === id)).filter(Boolean)
       : infos.filter(info => info.flags & FLAG.LEGACY);
     const choices = infos.filter(usable);
-    const info = playing.find(usable), other = choices.find(({ id }) => id === wanted);
-    if (info && (!other || other === info)) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices, elsewhere: null, apart: false };
-    const apart = !!other && !(play && status), next = other || (status ? [...choices] : []).sort((a, b) => roomIn(b) - roomIn(a))[0];
-    if (next) return { info: next, sources: apart ? null : [next.id], alsoPlaying: [], choices, elsewhere: (other && (info || playing[0])) || null, apart };
+    const other = choices.find(({ id }) => id === wanted), info = other ? playing.find(one => one === other) : playing.find(usable);
+    if (info) return { info, sources: null, alsoPlaying: playing.filter(one => one !== info), choices, elsewhere: null, apart: false };
+    const next = other || (status ? [...choices] : []).sort((a, b) => roomIn(b) - roomIn(a))[0];
+    if (next) {
+      const elsewhere = playing.find(usable) || playing[0] || null, apart = !status || (!play && !!elsewhere);
+      return { info: next, sources: apart ? null : [next.id], alsoPlaying: [], choices, elsewhere, apart };
+    }
     return { info: playing[0] || infos[0] || null, sources: null, alsoPlaying: [], choices, elsewhere: null, apart: false };
   }
 
